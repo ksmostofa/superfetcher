@@ -38,3 +38,14 @@ python3 site/build.py                   # the site and README.md, from bench/*.j
 For the record, run the `benchmark` workflow. Its rules are in `docs/BENCHMARK.md`;
 changing them means a new version number. Keep its results with
 `python3 bench/score.py FOLDER --save bench/v1.json "date and run"`.
+
+## Other devices
+
+* **Android:** `android/` is a small app around the same program. `android/build.sh` builds it,
+  `tests/android.sh` tries it on a phone or emulator that `adb` can see.
+* **Browsers:** `tests/browsers.py` clicks real links in Firefox and Chrome with the button installed.
+* **Mac and Windows:** `tests/links.sh` and `tests/windows.ps1`.
+* **Packages:** `packages.yaml` makes the Debian, RPM, Arch and Alpine packages. `release.yml` installs
+  each one in a container of its own system. It publishes only when a tag `v...` is pushed.
+* **IDM and FDM** in the benchmark: `sh bench/get-rivals.sh ~/.cache/fl-bench/rivals`, then
+  `PROFILE_DIR=quick sh bench/quick.sh 1 IDM`. One FDM at a time: it refuses to run twice.
