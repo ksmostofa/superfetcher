@@ -1,6 +1,6 @@
 //! Small shared helpers.
 use aws_lc_rs::digest::{Context, SHA256};
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, path::Path};
 
 pub type Res<T> = Result<T, Fail>;
 
@@ -87,13 +87,19 @@ impl Sha {
 }
 
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
-    let (mut f, mut h, mut buf) = (File::open(path)?, Sha::new(), vec![0; 1 << 20]);
-    loop {
-        match f.read(&mut buf)? {
-            0 => return Ok(h.hex()),
-            n => h.update(&buf[..n]),
-        }
+    sha256_of(&File::open(path)?)
+}
+
+/// Through the handle we already have: on Windows a locked file cannot be read by another.
+pub fn sha256_of(f: &File) -> std::io::Result<String> {
+    let (size, mut at, mut h, mut buf) = (f.metadata()?.len(), 0, Sha::new(), vec![0; 1 << 20]);
+    while at < size {
+        let n = (size - at).min(buf.len() as u64) as usize;
+        read_at(f, &mut buf[..n], at)?;
+        h.update(&buf[..n]);
+        at += n as u64;
     }
+    Ok(h.hex())
 }
 
 pub fn hex(b: &[u8]) -> String {

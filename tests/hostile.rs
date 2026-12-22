@@ -398,7 +398,7 @@ fn an_expired_link_continues_with_a_new_one() {
     let (b, data) = (Box_::new("relink"), bytes(30 * MB, 1));
     let slow = Duration::from_millis(12);
     // The first address starts refusing everything partway through.
-    let (old, _) = serve(Rules { dies: Some(14), slow, ..Default::default() }, &[("f.bin", &data)]);
+    let (old, _) = serve(Rules { dies: Some(6), slow, ..Default::default() }, &[("f.bin", &data)]);
     let (new, site) = serve(Rules { slow, ..Default::default() }, &[("f.bin", &data)]);
     let o = b.run(&[&format!("{old}/f.bin")]);
     assert_eq!(o.status.code(), Some(1));

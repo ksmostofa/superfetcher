@@ -41,7 +41,10 @@ pub fn throttle(n: usize) {
     }
     let until = {
         let mut next = NEXT.lock().unwrap();
-        let at = next.unwrap_or_else(Instant::now).max(Instant::now()) + Duration::from_secs_f64(n as f64 / limit as f64);
+        let now = Instant::now();
+        // Sleeping often runs over; up to a quarter second of that may be made up.
+        let due = next.unwrap_or(now).max(now.checked_sub(Duration::from_millis(250)).unwrap_or(now));
+        let at = due + Duration::from_secs_f64(n as f64 / limit as f64);
         *next = Some(at);
         at
     };

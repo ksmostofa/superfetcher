@@ -248,7 +248,8 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     let known = if o.fresh { vec![] } else { index::load() };
     // If this may already be here, look before asking for any of it.
     let guess = url_name(url);
-    let seen = !o.fresh && known.iter().any(|e| url.starts_with(&e.url) || e.path.file_name().is_some_and(|n| *n == *guess));
+    let seen = !o.fresh && known.iter().any(|e| url.starts_with(&e.url) || e.path.file_name().is_some_and(|n| *n == *guess))
+        || !o.fresh && !index::relatives(&guess, o.out.as_deref().and_then(Path::parent).unwrap_or(&o.dir), &known).is_empty();
     let ask = if seen { 1 } else { PROBE };
     let first = probe(net, url, ask)?;
     let name = file_name(url, &first.res);
@@ -547,7 +548,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     }
     let got = match hashed {
         Some(h) => h,
-        None => sha256_file(&part)?,
+        None => sha256_of(&file)?,
     };
     if let Some(want) = &sum
         && got != *want
