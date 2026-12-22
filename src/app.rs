@@ -133,8 +133,8 @@ pub fn run(args: &[String]) -> Res<()> {
         }
     }
     let downloads = home().join("Downloads");
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0});
-    for k in ["dir", "at_once", "limit"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "zone": 0});
+    for k in ["dir", "at_once", "limit", "quality", "subs", "night", "zone"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
@@ -207,8 +207,12 @@ pub fn ask(method: &str, path: &str, body: &Value) -> Option<Value> {
 fn schedule(q: &Shared) {
     let mut g = q.lock().unwrap();
     let limit = g.settings["at_once"].as_u64().unwrap_or(3) as usize;
+    let (quality, subs) = (g.settings["quality"].as_u64().unwrap_or(0), g.settings["subs"] == true);
+    // From one to six at night, by the clock of whoever turned this on.
+    let hour = (now() as i64 - g.settings["zone"].as_i64().unwrap_or(0) * 60).rem_euclid(86400) / 3600;
+    let open = g.settings["night"] != true || (1..6).contains(&hour);
     while g.running.len() < limit {
-        let Some(i) = g.items.iter_mut().find(|i| i["state"] == "waiting") else { return };
+        let Some(i) = g.items.iter_mut().find(|i| i["state"] == "waiting" && (open || i["now"] == true)) else { return };
         let id = i["id"].as_u64().unwrap_or(0);
         let me = std::env::current_exe();
         let child = me.and_then(|me| {
@@ -216,6 +220,15 @@ fn schedule(q: &Shared) {
             c.args(["--json", "--child", "-d", i["dir"].as_str().unwrap_or(".")]);
             if i["audio"] == true {
                 c.arg("--audio");
+            }
+            if quality > 0 {
+                c.args(["--quality", &quality.to_string()]);
+            }
+            if subs {
+                c.arg("--subs");
+            }
+            if let Some(w) = i["only"].as_str() {
+                c.args(["--only", w]);
             }
             if let Some(old) = i["replaces"].as_str() {
                 c.args(["--replaces", old]);
@@ -254,7 +267,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
         let Some(i) = g.item(id) else { continue };
         let kind = v["event"].as_str().unwrap_or("").to_string();
         for k in ["name", "done", "total", "bytes_per_second", "seconds_left", "connections", "network_bytes", "reused_bytes",
-            "seconds", "path", "size", "sha256", "verified_against", "note"] {
+            "seconds", "path", "size", "sha256", "verified_against", "note", "files"] {
             if !v[k].is_null() {
                 i[k] = v[k].clone();
             }
@@ -514,12 +527,38 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                 g.settings["limit"] = n.into();
                 g.share_limit();
             }
+            if let Some(n) = body["quality"].as_u64().filter(|n| *n < 10_000) {
+                g.settings["quality"] = n.into();
+            }
+            for k in ["subs", "night"] {
+                if body[k].is_boolean() {
+                    g.settings[k] = body[k].clone();
+                }
+            }
+            if let Some(z) = body["zone"].as_i64().filter(|z| z.abs() <= 14 * 60) {
+                g.settings["zone"] = z.into();
+            }
             if let Some(d) = body["dir"].as_str().map(str::trim).filter(|d| !d.is_empty()) {
                 let d = d.strip_prefix('~').map_or(PathBuf::from(d), |r| home().join(r.trim_start_matches('/')));
                 if !d.is_absolute() || fs::create_dir_all(&d).is_err() {
                     return send("400 Bad Request", "text/plain", "That folder cannot be used");
                 }
                 g.settings["dir"] = d.to_string_lossy().into();
+            }
+            g.save();
+            send("200 OK", "application/json", "{}")
+        }
+        ("POST", "/api/only") => {
+            let which: Vec<String> = body["files"].as_array().into_iter().flatten().filter_map(Value::as_u64).map(|n| n.to_string()).collect();
+            let (id, which) = (body["id"].as_u64().unwrap_or(0), which.join(","));
+            let mut g = q.lock().unwrap();
+            if which.is_empty() {
+                return send("400 Bad Request", "text/plain", "Keep at least one file, or remove the download");
+            }
+            let Some(i) = g.item(id) else { return send("404 Not Found", "text/plain", "") };
+            i["only"] = which.clone().into();
+            if let Some(i) = g.running.get_mut(&id).and_then(|c| c.stdin.as_mut()) {
+                let _ = writeln!(i, "only {which}");
             }
             g.save();
             send("200 OK", "application/json", "{}")
@@ -551,6 +590,7 @@ fn act(g: &mut Queue, id: Option<u64>, action: &str) {
         }
         // Not until the paused run has let go, or its end would be taken for this one's.
         ("resume", "paused" | "failed") if !g.running.contains_key(&id) => g.item(id).unwrap()["state"] = "waiting".into(),
+        ("resume", "waiting") => g.item(id).unwrap()["now"] = true.into(),
         ("remove", _) => {
             hush(g);
             g.items.retain(|i| i["id"] != id);

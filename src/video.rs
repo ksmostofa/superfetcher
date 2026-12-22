@@ -101,7 +101,17 @@ fn fetch(tool: &Path, url: &str, o: &Opts, files: &Path, stream: bool, ui: &mut 
         "download:@p %(info.id)s/%(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s"]);
     c.arg("-P").arg(files);
     if o.audio {
-        c.arg("-x");
+        c.args(["-x", "--embed-thumbnail"]);
+    } else {
+        c.arg("--embed-chapters");
+        if o.quality > 0 {
+            c.args(["-S", &format!("res:{}", o.quality)]);
+        }
+        if o.subs {
+            // English, and the language of this computer.
+            let own: String = std::env::var("LANG").unwrap_or_default().chars().take_while(char::is_ascii_lowercase).collect();
+            c.args(["--write-subs", "--embed-subs", "--sub-langs", &format!("en.*{}", if own.len() == 2 && own != "en" { format!(",{own}.*") } else { String::new() })]);
+        }
     }
     let limit = LIMIT.load(SeqCst);
     if limit > 0 {

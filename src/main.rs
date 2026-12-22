@@ -5,6 +5,7 @@ mod fetch;
 mod ftp;
 mod index;
 mod mcp;
+mod metalink;
 mod net;
 mod race;
 mod torrent;
@@ -31,8 +32,8 @@ use util::*;
 const HELP: &str = "\
 superfetcher: a downloader that skips the bytes you already have
 
-Takes links to files, pages with a video (with yt-dlp installed), magnet links
-and .torrent files.
+Takes links to files, pages with a video (with yt-dlp installed), magnet links,
+.torrent files and Metalink files.
 
   superfetcher URL...              save into the current folder
   superfetcher URL -o FILE         save to an exact path, replacing it only on success
@@ -47,25 +48,36 @@ and .torrent files.
       --from FILE        an older version to reuse parts of (ZIP-based formats)
       --mirror URL       another source for the same file; needs a known checksum
       --audio            only the sound of a video
+      --quality N        at most N lines of picture, such as 1080
+      --subs             put the subtitles in the video
+      --only WHICH       some files of a torrent: 1,3 or '*.pdf' (? lists them)
       --raw              save the page or .torrent itself, not the video or files
   -c, --connections N    most connections to use (default 32, or 64 over satellite)
       --limit SPEED      most to use per second, like 500K or 2M
+      --proxy URL        go through a proxy: http://, socks4:// or socks5://
       --replaces URL     continue a download whose link expired, using this new one
       --fresh            download everything, reuse nothing
       --json             one JSON object per line on stdout
   -q, --quiet            print only errors
   -V, --version
 
-Run the same command again to resume. Proxies come from the usual environment
-variables; GITHUB_TOKEN raises GitHub's checksum lookup limit.
+Run the same command again to resume. Without --proxy, the usual environment
+variables count; GITHUB_TOKEN raises GitHub's checksum lookup limit.
 
 Exit codes: 0 done, 1 network, 2 usage, 3 not found, 4 wrong checksum,
 5 disk, 130 interrupted (can be resumed)";
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Opts {
     /// Only the sound of a video.
     audio: bool,
+    /// The most lines a video may have, such as 1080. 0: the best there is.
+    quality: u32,
+    subs: bool,
+    /// Which files of a torrent: numbers or patterns.
+    only: Option<String>,
+    /// What to call it, when the server does not decide.
+    name: Option<String>,
     /// Save what the address holds, not what it leads to.
     raw: bool,
     urls: Vec<String>,
@@ -125,6 +137,18 @@ fn speed(s: &str) -> Option<u64> {
     (n.is_finite() && n >= 0.).then_some((n * unit) as u64)
 }
 
+/// Everything we start, yt-dlp and curl included, looks for its proxy in the environment.
+fn proxy(url: &str) -> Res<()> {
+    if !["http://", "https://", "socks4://", "socks5://", "socks5h://"].iter().any(|s| url.starts_with(s)) {
+        return fail(USAGE, "A proxy looks like http://host:port or socks5://host:port");
+    }
+    for k in ["ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "http_proxy", "https_proxy"] {
+        // SAFETY: called while reading the arguments, before any thread exists.
+        unsafe { std::env::set_var(k, url) };
+    }
+    Ok(())
+}
+
 fn parse() -> Res<Opts> {
     let mut o = Opts { dir: ".".into(), connections: 0, ..Default::default() };
     if let Some(Value::Object(h)) = std::env::var("SUPERFETCHER_HEADERS").ok().and_then(|h| serde_json::from_str(&h).ok()) {
@@ -162,6 +186,13 @@ fn parse() -> Res<Opts> {
             },
             "--replaces" => o.replaces = Some(value()?),
             "--audio" => o.audio = true,
+            "--quality" => match value()?.trim_end_matches('p').parse() {
+                Ok(n) => o.quality = n,
+                _ => return fail(USAGE, "A quality looks like 1080 or 720"),
+            },
+            "--subs" => o.subs = true,
+            "--only" => o.only = Some(value()?),
+            "--proxy" => proxy(&value()?)?,
             "--raw" => o.raw = true,
             "--fresh" => o.fresh = true,
             "--json" => o.json = true,
@@ -193,7 +224,7 @@ fn parse() -> Res<Opts> {
         if ftp::is_ftp(u) {
             continue;
         }
-        if torrent::is_magnet(u) || u.ends_with(".torrent") && Path::new(u).is_file() {
+        if torrent::is_magnet(u) || (u.ends_with(".torrent") || metalink::is(u)) && Path::new(u).is_file() {
             continue;
         }
         if !u.contains("://") {
@@ -252,11 +283,14 @@ fn main() {
                 if let Some(n) = line.strip_prefix("limit ").and_then(|n| n.parse().ok()) {
                     LIMIT.store(n, SeqCst);
                 }
+                if let Some(w) = line.strip_prefix("only ") {
+                    *torrent::ONLY.lock().unwrap() = Some(w.into());
+                }
             }
             STOP.store(true, SeqCst);
         });
     }
-    let net = Arc::new(Net::new(o.headers.clone()));
+    let net = Arc::new(Net::new(o.headers.clone(), &o.urls));
     let mut code = 0;
     for url in &o.urls {
         if let Err(f) = get(&net, url, &o) {
@@ -313,6 +347,29 @@ fn wait(t: Lookup) -> Option<String> {
     t.is_finished().then(|| t.join().ok()).flatten().flatten()
 }
 
+/// The files a Metalink file lists, one after the other.
+fn listed(net: &Arc<Net>, text: &str, o: &Opts) -> Res<()> {
+    let items = metalink::read(text)?;
+    if items.len() > 1 && o.out.as_ref().is_some_and(|p| !p.is_dir()) {
+        return fail(USAGE, "This list has several files; use -d instead of -o");
+    }
+    for i in items {
+        let mut last = Ok(());
+        for (n, url) in i.urls.iter().enumerate() {
+            // With a checksum all mirrors help at once. Without one they are only spares.
+            let mirrors = if i.sha256.is_some() { i.urls.iter().filter(|u| *u != url).take(4).cloned().collect() } else { vec![] };
+            let o = Opts { name: Some(i.name.clone()), sha256: o.sha256.clone().or(i.sha256.clone()), mirrors, raw: true, ..o.clone() };
+            last = get(net, url, &o);
+            match &last {
+                Err(f) if [NETWORK, NOT_FOUND].contains(&f.code) && n + 1 < i.urls.len() => {}
+                _ => break,
+            }
+        }
+        last?;
+    }
+    Ok(())
+}
+
 fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     // Torrents and videos end up as files or folders of their own naming.
     let into = match &o.out {
@@ -323,6 +380,9 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     if ftp::is_ftp(url) {
         fs::create_dir_all(&into)?;
         return ftp::get(url, o, &into);
+    }
+    if !url.contains("://") && metalink::is(url) {
+        return listed(net, &fs::read_to_string(url)?, o);
     }
     if torrent::is_magnet(url) || !url.contains("://") {
         fs::create_dir_all(&into)?;
@@ -345,7 +405,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     // Connecting takes a round trip or two and asking one more, at each address on the way.
     let trips = if first.url.starts_with("https") { 3. } else { 2. } * if host(&first.url) == host(url) { 1. } else { 2. };
     let trip = asked.elapsed().as_secs_f64() / trips;
-    let name = file_name(url, &first.res);
+    let name = o.name.clone().unwrap_or_else(|| file_name(url, &first.res));
     let kind = header(&first.res, "content-type").unwrap_or("").to_lowercase();
     if !o.raw && (kind.starts_with("application/x-bittorrent") || name.to_lowercase().ends_with(".torrent")) {
         fs::create_dir_all(&into)?;
@@ -353,6 +413,12 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         let whole = net.open(url, None, None).or_else(|e| fail(NETWORK, e))?;
         whole.res.into_body().into_reader().take(32 << 20).read_to_end(&mut b)?;
         return torrent::get(url, Some(b), o, &into);
+    }
+    if !o.raw && (kind.starts_with("application/metalink") || metalink::is(&name)) {
+        let mut b = String::new();
+        let whole = net.open(url, None, None).or_else(|e| fail(NETWORK, e))?;
+        whole.res.into_body().into_reader().take(4 << 20).read_to_string(&mut b)?;
+        return listed(net, &b, o);
     }
     // A stream is a list of pieces; what people want is the video they make up.
     let is_stream = kind.contains("mpegurl") || kind.starts_with("application/dash") || name.ends_with(".m3u8") || name.ends_with(".mpd");

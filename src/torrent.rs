@@ -2,7 +2,54 @@
 //! while it downloads and stops when it is done.
 use crate::{Opts, deliver, fetch::{LIMIT, STOP}, ui::Ui, util::*};
 use librqbit::{AddTorrent, AddTorrentOptions, Session, SessionOptions, limits::LimitsConfig};
-use std::{num::NonZeroU32, path::Path, sync::atomic::Ordering::SeqCst, time::{Duration, Instant}};
+use std::{collections::HashSet, fs, num::NonZeroU32, path::{Path, PathBuf}, sync::{Mutex, atomic::Ordering::SeqCst}, time::{Duration, Instant}};
+
+/// Which files to get, when that changes while it runs.
+pub static ONLY: Mutex<Option<String>> = Mutex::new(None);
+
+/// `*` stands for anything; capitals do not matter.
+fn like(pattern: &str, name: &str) -> bool {
+    let (p, mut n) = (pattern.to_lowercase(), &*name.to_lowercase());
+    let parts: Vec<&str> = p.split('*').collect();
+    if parts.len() == 1 {
+        return n == p;
+    }
+    for (i, part) in parts.iter().enumerate() {
+        if i == 0 {
+            let Some(r) = n.strip_prefix(part) else { return false };
+            n = r;
+        } else if i == parts.len() - 1 {
+            return n.ends_with(part);
+        } else {
+            let Some(at) = n.find(part) else { return false };
+            n = &n[at + part.len()..];
+        }
+    }
+    true
+}
+
+/// "1,3" or "*.pdf,*.epub" as positions in the list.
+fn chosen(which: &str, files: &[(PathBuf, u64)]) -> HashSet<usize> {
+    which.split(',').map(str::trim).filter(|w| !w.is_empty()).flat_map(|w| {
+        let n = w.parse::<usize>().ok();
+        files.iter().enumerate().filter(move |(i, f)| match n {
+            Some(n) => n == i + 1,
+            None => like(w, &f.0.to_string_lossy()) || f.0.file_name().is_some_and(|x| like(w, &x.to_string_lossy())),
+        }).map(|f| f.0)
+    }).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn choices() {
+    let f: Vec<_> = ["a/One.PDF", "a/two.txt", "three.pdf.part"].map(|p| (PathBuf::from(p), 1)).into();
+    let get = |w| { let mut v: Vec<_> = chosen(w, &f).into_iter().collect(); v.sort(); v };
+    assert_eq!(get("*.pdf"), [0]);
+    assert_eq!(get("3, 1"), [0, 2]);
+    assert_eq!(get("*t*o*"), [1]);
+    assert_eq!(get("two.txt,a/*"), [0, 1]);
+    assert!(get("nothing").is_empty() && get("9").is_empty() && get("").is_empty());
+}
 
 pub fn is_magnet(url: &str) -> bool {
     url.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("magnet:"))
@@ -23,6 +70,14 @@ pub fn get(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> {
 
 fn plain(e: impl std::fmt::Display) -> Fail {
     Fail { code: NETWORK, msg: format!("The torrent could not be opened: {e}") }
+}
+
+/// Drops folders with nothing in them. `remove_dir` refuses all others.
+fn prune(dir: &Path) {
+    for d in fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        prune(&d);
+        let _ = fs::remove_dir(d);
+    }
 }
 
 fn limits() -> LimitsConfig {
@@ -66,6 +121,21 @@ async fn run(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> 
     let h = added.into_handle().ok_or_else(|| plain("it is empty"))?;
     let name = h.name().map_or(label, |n| crate::net::clean_name(&n));
     ui.rename(&name);
+    let all: Vec<(PathBuf, u64)> = h.with_metadata(|m| m.file_infos.iter().map(|f| (f.relative_filename.clone(), f.len)).collect()).map_err(plain)?;
+    if all.len() > 1 {
+        ui.event(serde_json::json!({"event": "files", "files": all.iter().map(|f| serde_json::json!({"name": f.0, "size": f.1})).collect::<Vec<_>>()}));
+    }
+    // What is wanted, and what the engine has been told so far.
+    let (mut wish, mut picked): (Option<HashSet<usize>>, Option<HashSet<usize>>) = (None, None);
+    if let Some(w) = o.only.as_deref() {
+        let s = chosen(w, &all);
+        if s.is_empty() {
+            session.stop().await;
+            let list: String = all.iter().enumerate().map(|(i, f)| format!("\n{:>4}  {:>7}  {}", i + 1, crate::ui::size(f.1), f.0.display())).collect();
+            return fail(USAGE, format!("Pick from these with --only, by number or name:{list}"));
+        }
+        wish = Some(s);
+    }
     let (mut limit, mut moved, mut last) = (LIMIT.load(SeqCst), Instant::now(), 0);
     loop {
         let s = h.stats();
@@ -74,9 +144,27 @@ async fn run(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> 
         }
         let fetched = s.live.as_ref().map_or(0, |l| l.snapshot.fetched_bytes);
         ui.progress(s.progress_bytes, fetched, Some(s.total_bytes), s.live.as_ref().map_or(0, |l| l.snapshot.peer_stats.live as usize));
-        if s.finished {
+        let change = ONLY.lock().unwrap().take();
+        if let Some(w) = change.map(|w| chosen(&w, &all)).filter(|w| !w.is_empty()) {
+            wish = Some(w);
+        }
+        let mut told = false;
+        if let Some(w) = wish.take_if(|w| picked.as_ref() != Some(w)) {
+            // It refuses while it is still starting. Then ask again in a moment.
+            told = true;
+            match session.update_only_files(&h, &w).await {
+                Ok(()) => picked = Some(w),
+                Err(_) => wish = Some(w),
+            }
+        }
+        if s.finished && !told {
             session.stop().await;
             drop(lock);
+            // Pieces do not end where files do, so parts of the others came along.
+            if let Some(p) = &picked {
+                all.iter().enumerate().filter(|(i, _)| !p.contains(i)).for_each(|(_, f)| drop(fs::remove_file(files.join(&f.0))));
+                prune(&files);
+            }
             // One file goes out as itself, several as a folder.
             let inside: Vec<_> = std::fs::read_dir(&files)?.flatten().map(|e| e.path()).collect();
             let made = match &inside[..] {

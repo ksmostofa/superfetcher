@@ -44,25 +44,32 @@ const KNOWN: &[(&str, &str, &str, &str, Args)] = &[
     ("FluxDown", "its own choice", "fluxdown", "fluxdown ", |u, d, f| list!["add", "--local", "-d", d, "-o", f, u]),
 ];
 
-/// Small, middle and large on each server. Published files that never change.
+/// Tiny, small, middle and large on each server. Published files that never change.
 type File = (&'static str, u64, &'static str);
-const SITES: [(&str, &str, [File; 3]); 3] = [
+const RIPGREP: File = ("https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-x86_64-unknown-linux-musl.tar.gz", 2_263_077, "1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599");
+const SITES: [(&str, &str, [File; 4]); 3] = [
     ("GitHub", "a big cloud", [
-        ("https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-x86_64-unknown-linux-musl.tar.gz", 2_263_077, "1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599"),
+        RIPGREP,
+        RIPGREP,
         ("https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz", 31_010_528, "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad"),
         ("https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst", 92_556_012, "eff872bb6a82e410bc3299ebde0ab017db93baace8635215644c27ed1a9c5cdf"),
     ]),
     ("Node.js", "a network with copies near you", [
+        ("https://nodejs.org/dist/v22.11.0/win-x64/node.lib", 2_674_874, "3581a06b68c4584d146372113eaa8c4d102127222e5041195ba38f185eef419c"),
         ("https://nodejs.org/dist/v22.11.0/node-v22.11.0-headers.tar.gz", 8_780_269, "0d42dc3b3377f49e495976dc0e4f5c3a7ffb1d714050d2f247afdbbc0898dae5"),
         ("https://nodejs.org/dist/v22.11.0/node-v22.11.0-linux-x64.tar.xz", 29_235_364, "83bf07dd343002a26211cf1fcd46a9d9534219aad42ee02847816940bf610a72"),
         ("https://nodejs.org/dist/v22.11.0/node-v22.11.0.pkg", 85_920_939, "8d658eda7699d580ccc268ca8a40ced5aeecef5bb4d19c4187e92eebac5d68ec"),
     ]),
     ("VideoLAN", "one ordinary server in France", [
+        ("https://download.videolan.org/pub/videolan/vlc/0.2.92/vlc-0.2.92.tar.gz", 1_061_644, "f009e093827b8f7f2a2c4c0919ccd40cfe5184dd7feae82e1fe86ee1084f87fe"),
         ("https://download.videolan.org/pub/videolan/vlc/0.8.6i/win32/vlc-0.8.6i-win32.exe", 9_398_688, "afd20c08ebf2f73e0d1ad6a341699207728eacaa57ce8bb797fb4abb5aaf3166"),
         ("https://download.videolan.org/pub/videolan/vlc/3.0.21/vlc-3.0.21.tar.xz", 25_649_288, "24dbbe1d7dfaeea0994d5def0bbde200177347136dbfe573f5b6a4cee25afbb0"),
         ("https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/vlc-3.0.21-universal.dmg", 85_154_196, "50380e56f81d630e3531426a265abf8b3dee6c0822bb7c9e30b532c7d69a65c0"),
     ]),
 ];
+
+/// What the everyday trouble takes in all, in seconds.
+const BAD_DAYS: f64 = 100.;
 
 const TROUBLE: [(&str, &str); 7] = [
     ("killed", "The computer loses power halfway"),
@@ -234,12 +241,13 @@ fn run(rounds: u64) -> Res<()> {
     if speed < 1000. {
         return fail(NETWORK, "The internet cannot be reached");
     }
-    let pick = if speed < 3e6 { 0 } else if speed < 2e7 { 1 } else { 2 };
+    let pick = if speed < 4e5 { 0 } else if speed < 3e6 { 1 } else if speed < 2e7 { 2 } else { 3 };
     let sites: Vec<Value> = SITES.iter().map(|s| json!({"name": s.0, "about": s.1, "size": s.2[pick].1, "runs": {}})).collect();
     set(|s| {
         s["phase"] = "race".into();
         s["sites"] = sites.into();
         s["line"] = (speed as u64).into();
+        s["left"] = left(s, tools.len()).into();
     });
     for round in 1..=rounds {
         for (n, site) in SITES.iter().enumerate() {
@@ -282,6 +290,7 @@ fn run(rounds: u64) -> Res<()> {
                     }
                     runs.as_array_mut().unwrap().push(if right { secs.into() } else { Value::Null });
                     s["step"] = (s["step"].as_u64().unwrap_or(0) + 1).into();
+                    s["left"] = left(s, tools.len()).into();
                 });
                 let _ = fs::remove_dir_all(&home);
                 thread::sleep(Duration::from_millis(400)); // let the line go quiet
@@ -290,6 +299,17 @@ fn run(rounds: u64) -> Res<()> {
     }
     trouble(&tools, &dir);
     finish()
+}
+
+/// Seconds of racing still to come: each server as it went so far, or as the line suggests.
+fn left(s: &Value, tools: usize) -> u64 {
+    let (line, rounds) = (s["line"].as_f64().unwrap_or(1e6), s["rounds"].as_u64().unwrap_or(1) as usize);
+    let race: f64 = s["sites"].as_array().into_iter().flatten().map(|site| {
+        let runs: Vec<f64> = site["runs"].as_object().into_iter().flatten().flat_map(|t| t.1.as_array().into_iter().flatten()).map(|x| x.as_f64().unwrap_or(LIMIT / 2.)).collect();
+        let usual = if runs.is_empty() { site["size"].as_f64().unwrap_or(0.) / line + 1. } else { runs.iter().sum::<f64>() / runs.len() as f64 };
+        (tools * rounds).saturating_sub(runs.len()) as f64 * (usual + 0.5)
+    }).sum();
+    (race + BAD_DAYS) as u64
 }
 
 fn finish() -> Res<()> {
@@ -302,12 +322,12 @@ fn finish() -> Res<()> {
 
 /// Four connections for four seconds. Only decides which size of file is worth racing.
 fn line_speed() -> f64 {
-    let (begin, got, net) = (Instant::now(), AtomicU64::new(0), Net::new(vec![]));
+    let (begin, got, net) = (Instant::now(), AtomicU64::new(0), Net::new(vec![], &[]));
     thread::scope(|s| {
         for part in 0..4 {
             let (net, got) = (&net, &got);
             s.spawn(move || {
-                let (url, size, _) = SITES[1].2[1];
+                let (url, size, _) = SITES[1].2[2];
                 let from = size / 4 * part;
                 let Ok(mut o) = net.open(url, Some((from, from + size / 4)), None) else { return };
                 let (mut r, mut buf) = (o.res.body_mut().as_reader(), vec![0; 65536]);
@@ -492,6 +512,7 @@ fn trouble(tools: &[Tool], dir: &Path) {
         s["trouble"] = TROUBLE.iter().map(|t| json!({"about": t.1, "tools": {}})).collect::<Vec<_>>().into();
     });
     for (n, (mode, _)) in TROUBLE.iter().enumerate() {
+        set(|s| s["left"] = (((TROUBLE.len() - n) as f64 * BAD_DAYS / TROUBLE.len() as f64) as u64).into());
         thread::scope(|s| {
             for t in tools {
                 let (old, new, sum) = (old.clone(), new.clone(), sum.clone());

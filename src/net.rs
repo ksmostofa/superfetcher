@@ -9,6 +9,8 @@ const SUMS: &str = "text/plain, */*;q=0.1";
 pub struct Net {
     agent: Agent,
     headers: Vec<(String, String)>,
+    /// The hosts the user named; only they get the headers.
+    hosts: Vec<String>,
 }
 
 /// Where a URL really leads, and what the server said about the file.
@@ -65,7 +67,8 @@ fn sha_header(r: &Response<Body>) -> Option<String> {
 }
 
 impl Net {
-    pub fn new(headers: Vec<(String, String)>) -> Self {
+    pub fn new(headers: Vec<(String, String)>, urls: &[String]) -> Self {
+        let hosts = urls.iter().map(|u| host(u).to_string()).collect();
         let agent = Agent::config_builder()
             .max_redirects(0)
             .max_redirects_will_error(false)
@@ -77,7 +80,7 @@ impl Net {
             .user_agent(concat!("superfetcher/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
-        Net { agent, headers }
+        Net { agent, headers, hosts }
     }
 
     /// GET with redirects followed by hand. Custom headers (tokens, cookies)
@@ -92,7 +95,7 @@ impl Net {
                     q = q.header("If-Range", tag);
                 }
             }
-            if host(&url) == host(start) {
+            if host(&url) == host(start) && self.hosts.iter().any(|h| h == host(&url)) {
                 for (k, v) in &self.headers {
                     q = q.header(k, v);
                 }

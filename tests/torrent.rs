@@ -35,8 +35,8 @@ fn tracker(port: Arc<AtomicU16>) -> String {
     url
 }
 
-fn run(dir: &Path, source: &str) -> (Option<i32>, String) {
-    let o = Command::new(env!("CARGO_BIN_EXE_superfetcher")).args([source, "--json"]).current_dir(dir).env("XDG_DATA_HOME", dir.join("data")).output().unwrap();
+fn run(dir: &Path, source: &str, more: &[&str]) -> (Option<i32>, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_superfetcher")).args([source, "--json"]).args(more).current_dir(dir).env("XDG_DATA_HOME", dir.join("data")).output().unwrap();
     (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr))
 }
 
@@ -71,16 +71,33 @@ async fn files_folders_and_magnets() {
     fs::write(get.join("single.bin"), "mine").unwrap();
     let (g, r, m) = (get.clone(), root.clone(), magnets.clone());
     tokio::task::spawn_blocking(move || {
-        let (code, said) = run(&g, r.join("single.bin.torrent").to_str().unwrap());
+        let (code, said) = run(&g, r.join("single.bin.torrent").to_str().unwrap(), &[]);
         assert_eq!(code, Some(0), "{said}");
         assert!(said.contains("\"verified_against\":\"torrent\""), "{said}");
-        let (code, said) = run(&g, &m[1]);
+        let (code, said) = run(&g, &m[1], &[]);
         assert_eq!(code, Some(0), "{said}");
+        // One file of several, and nothing of the others.
+        let some = g.join("some");
+        fs::create_dir_all(&some).unwrap();
+        let (code, said) = run(&some, &m[1], &["--only", "B.*"]);
+        assert_eq!(code, Some(0), "{said}");
+        assert!(said.contains("\"event\":\"files\""), "{said}");
+        let (code, said) = run(&some, &m[1], &["--only", "?"]);
+        assert_eq!(code, Some(2), "{said}");
+        assert!(said.contains("a.bin") && said.contains("b.bin"), "{said}");
     }).await.unwrap();
     assert_eq!(fs::read(get.join("single.bin")).unwrap(), b"mine");
     assert!(fs::read(get.join("single-1.bin")).unwrap() == one);
     assert!(fs::read(get.join("album/a.bin")).unwrap() == two);
     assert!(fs::read(get.join("album/disc/b.bin")).unwrap() == three);
+    let mut found = vec![];
+    fn walk(d: &Path, v: &mut Vec<std::path::PathBuf>) {
+        for e in fs::read_dir(d).unwrap().flatten().map(|e| e.path()).filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with('.')) {
+            if e.is_dir() { if e.file_name().unwrap() != "data" { walk(&e, v) } } else { v.push(e) }
+        }
+    }
+    walk(&get.join("some"), &mut found);
+    assert!(found.len() == 1 && fs::read(&found[0]).unwrap() == three, "{found:?}");
     let left: Vec<_> = fs::read_dir(&get).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).filter(|n| n.starts_with('.')).collect();
     assert!(left.is_empty(), "{left:?}");
     s.stop().await;

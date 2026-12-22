@@ -135,6 +135,24 @@ fn queue_pause_resume_restart() {
 }
 
 #[test]
+fn at_night_only_what_cannot_wait_starts() {
+    let (base, dir) = (files(), temp("night"));
+    let app = App::start(dir.clone());
+    // Wherever this runs, pretend that it is noon there.
+    let hour = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 3600 % 24) as i64;
+    app.call("POST", "/api/settings", json!({"dir": app.dir.join("out"), "night": true, "zone": (hour - 12) * 60}));
+    app.call("POST", "/api/add", json!({"urls": [format!("{base}/a.bin"), format!("{base}/b.bin")]}));
+    app.call("POST", "/api/act", json!({"id": 2, "action": "resume"}));
+    app.wait(1, "done");
+    assert_eq!(app.wait(0, "waiting")["state"], "waiting");
+    // Two in the morning.
+    app.call("POST", "/api/settings", json!({"zone": if hour > 16 { hour - 26 } else { hour - 2 } * 60}));
+    app.wait(0, "done");
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn only_the_owner_gets_in() {
     let app = App::start(temp("auth"));
     let own = format!("127.0.0.1:{}", app.port);

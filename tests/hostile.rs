@@ -32,6 +32,8 @@ struct Site {
     peak: AtomicUsize,
     refused: AtomicUsize,
     hits: AtomicUsize,
+    /// Requests that carried the login.
+    told: AtomicUsize,
     rules: Rules,
     down: Mutex<Option<Instant>>,
 }
@@ -94,6 +96,9 @@ fn one(s: &Site, c: &TcpStream) -> Option<()> {
             "x-secret" => secret = true,
             _ => {}
         }
+    }
+    if secret {
+        s.told.fetch_add(1, SeqCst);
     }
     let k = &s.rules;
     let mut reply = |code: &str, head: &str, body: &[u8]| {
@@ -574,3 +579,16 @@ fn mirrors_share_the_work_and_bad_ones_are_skipped() {
     assert!(s2.sent.load(SeqCst) > 5 * MB);
 }
 
+
+#[test]
+fn metalinks_use_every_mirror_and_leak_no_login() {
+    let (b, data) = (Box_::new("metalink"), bytes(9 * MB, 1));
+    let (far, other) = serve(Rules::default(), &[("x/f.bin", &data)]);
+    let list = |sum: &str| format!(r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="../../f.bin"><hash type="sha-256">{sum}</hash><url priority="1">{far}/gone</url><url priority="2">{far}/x/f.bin</url></file></metalink>"#);
+    let (url, site) = serve(Rules::default(), &[("good.meta4", list(&sha(&data)).as_bytes()), ("bad.meta4", list(&"0".repeat(64)).as_bytes())]);
+    good(&b.run(&[&format!("{url}/good.meta4"), "-H", "X-Secret: 1"]));
+    assert!(b.read("f.bin") == data);
+    assert!(site.told.load(SeqCst) > 0 && other.told.load(SeqCst) == 0, "a login went to a server the user did not name");
+    assert_eq!(b.run(&[&format!("{url}/bad.meta4"), "-o", "g.bin"]).status.code(), Some(4));
+    assert!(!b.0.join("out/g.bin").exists());
+}
