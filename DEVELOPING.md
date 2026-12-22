@@ -49,3 +49,6 @@ changing them means a new version number. Keep its results with
   each one in a container of its own system. It publishes only when a tag `v...` is pushed.
 * **IDM and FDM** in the benchmark: `sh bench/get-rivals.sh ~/.cache/fl-bench/rivals`, then
   `PROFILE_DIR=quick sh bench/quick.sh 1 IDM`. One FDM at a time: it refuses to run twice.
+
+**The site ahead of a release:** `python3 site/build.py --soon` marks what the public release does not have yet, and serves
+installers that work with it. For the release itself, build without it.

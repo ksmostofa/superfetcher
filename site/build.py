@@ -51,14 +51,34 @@ for t in sorted(order, key=lambda t: -score[t][1]):
 fill = {'dog': part('dog').replace(' hidden', ''), 'leap': (site / 'leap.svg').read_text(), 'got-it': (site / 'got-it.svg').read_text(), 'qr': (site / 'qr.svg').read_text(), 'race': json.dumps(race),
         'updates': ups, 'troubles': grid, 'headline': headline, 'verdict': verdict, 'logo': part('logo')}
 text = (site / 'template.html').read_text()
+# The rules and the raw results are on the site itself, so the links work before a release too.
+text = text.replace('https://github.com/ksmostofa/superfetcher/blob/main/docs/BENCHMARK.md', 'rules.txt').replace('https://github.com/ksmostofa/superfetcher/blob/main/bench/v1.json', 'results.json')
+# --soon: the page is ahead of the release people can download, and says so.
+if '--soon' in sys.argv:
+    def swap(pattern, new):
+        global text
+        text, n = re.subn(pattern, lambda m: new, text, flags=re.S)
+        assert n, pattern
+    later = '<div class="box"><span>Comes with version 0.2, soon.</span></div>'
+    swap(r' Or <a href="[^"]*">take a package</a>[^<]*', '')
+    swap(r'It adds the app to your (Start )?menu\.', 'Then run <code>superfetcher app</code>.')
+    for os in ('android', 'iphone', 'browser'):
+        swap(rf'(?<=<div class="way" data-for="{os}" hidden>).*?(?=</div>\n)', later)
+    swap(r'(?=\n  \{\{leap\}\})', '\n  <p class="small soon">This page, with its results, shows version 0.2, which is nearly ready. Today you get 0.1.0: fast, safe downloads and small updates, but not yet torrents, videos, races, phones or the browser button.</p>')
 for k, v in fill.items():
     text = text.replace('{{' + k + '}}', v)
 assert '{{' not in text, text[text.index('{{'):][:40]
 (out / 'index.html').write_text(text)
-for a, b in (('ui/icon.svg', 'icon.svg'), ('ui/inter.woff2', 'inter.woff2'), ('docs/app.png', 'app.png'), ('docs/race.png', 'race.png'), ('install.sh', 'install'), ('install.ps1', 'install.ps1'), ('site/card.png', 'card.png')):
+for a, b in (('ui/icon.svg', 'icon.svg'), ('ui/inter.woff2', 'inter.woff2'), ('docs/app.png', 'app.png'), ('docs/race.png', 'race.png'), ('install.sh', 'install'), ('install.ps1', 'install.ps1'), ('site/card.png', 'card.png'), ('docs/BENCHMARK.md', 'rules.txt'), ('bench/v1.json', 'results.json')):
     if (root / a).exists():
         shutil.copy(root / a, out / b)
-(out / '_headers').write_text("/install\n  Content-Type: text/plain; charset=utf-8\n/install.ps1\n  Content-Type: text/plain; charset=utf-8\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n")
+if '--soon' in sys.argv:  # 0.1.0 has no "setup": it is not in a menu yet
+    for f in ('install', 'install.ps1'):
+        t = (out / f).read_text()
+        t = re.sub(r'(?m)^.*superfetcher(\.exe)?" setup\n(echo\n)?', '', t).replace('Open it from your app menu, or run', 'Run').replace('Open it from the Start menu, or run', 'Run')
+        assert ' setup' not in t
+        (out / f).write_text(t)
+(out / '_headers').write_text("/rules.txt\n  Content-Type: text/plain; charset=utf-8\n/install\n  Content-Type: text/plain; charset=utf-8\n/install.ps1\n  Content-Type: text/plain; charset=utf-8\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n")
 
 # README: the same numbers as tables.
 sys.argv = ['score.py', str(root / 'bench/v1.json')]
