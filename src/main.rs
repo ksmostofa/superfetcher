@@ -331,7 +331,6 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     let ask = if seen { 1 } else { PROBE };
     let first = probe(net, url, ask)?;
     let name = file_name(url, &first.res);
-    let took = first.took;
     let kind = header(&first.res, "content-type").unwrap_or("").to_lowercase();
     if !o.raw && (kind.starts_with("application/x-bittorrent") || name.to_lowercase().ends_with(".torrent")) {
         fs::create_dir_all(&into)?;
@@ -511,6 +510,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                 }
             }
         }
+        let served = first.url.clone();
         let mut sources = vec![Source { origin: url.into(), url: Mutex::new(first.url.clone()), tag: tag.clone() }];
         if !o.mirrors.is_empty() {
             if sum.is_none() {
@@ -531,8 +531,11 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         }
         let first: fetch::First = (Box::new(first.res.into_body().into_reader()), ask);
         let mut first = Some(first);
+        // Servers behind one name share their limits, so the name is what is remembered.
+        let server = host(&served).to_string();
+        let lesson = if o.fresh { None } else { index::recall(&server) };
         loop {
-            let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), o.connections, took);
+            let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), lesson.map_or(o.connections, |l| l.most.min(o.connections)), lesson);
             let over = Arc::new(AtomicBool::new(false));
             let enough = Arc::new(AtomicBool::new(false));
             // Hash the finished front of the file while the rest is still arriving.
@@ -594,6 +597,9 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                 used = before + n;
                 ui.progress(have, used, Some(size), conns);
             });
+            if !o.fresh && let Some(l) = job.lesson() {
+                index::learn(&server, l);
+            }
             if r.is_ok() {
                 *closed.lock().unwrap() = true; // no need to wait for a save that no longer matters
             }

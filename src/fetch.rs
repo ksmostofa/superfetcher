@@ -4,7 +4,7 @@
 //! runs dry they split the slowest worker's remainder, and near the end they
 //! duplicate it, so one bad connection cannot hold up the finish. Connections
 //! are added only while they raise throughput.
-use crate::{net::*, util::*};
+use crate::{index::Lesson, net::*, util::*};
 use std::{
     collections::HashMap,
     fs::File,
@@ -73,6 +73,8 @@ struct State {
     delay: f64,
     /// Trying out extra connections: keep their pieces short in case they are not kept.
     trial: bool,
+    /// The tuner has compared at least two counts and picked one.
+    settled: bool,
     workers: usize,
     target: usize,
     ceiling: usize,
@@ -104,14 +106,14 @@ pub struct Job {
 pub type First = (Box<dyn Read + Send>, u64);
 
 impl Job {
-    pub fn new(net: Arc<Net>, sources: Vec<Source>, file: File, size: u64, done: Ranges, max: usize, took: Duration) -> Arc<Self> {
+    pub fn new(net: Arc<Net>, sources: Vec<Source>, file: File, size: u64, done: Ranges, max: usize, lesson: Option<Lesson>) -> Arc<Self> {
         let mut todo = done.gaps(size);
         todo.reverse();
         let now = Instant::now();
         let s = State {
             todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, // A distant server needs more connections to fill the line. Near one, extra
             // connections only crowd each other while they get up to speed.
-            target: if took > Duration::from_millis(130) { 8 } else { 4 }.min(max), trial: false, delay: 0.2, ceiling: max,
+            target: lesson.map_or(4, |l| l.good).min(max), trial: false, settled: false, delay: 0.2, ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -119,6 +121,12 @@ impl Job {
 
     pub fn done(&self) -> Ranges {
         self.s.lock().unwrap().done.clone()
+    }
+
+    /// What this download showed about the server, if it ran long enough to show anything.
+    pub fn lesson(&self) -> Option<Lesson> {
+        let s = self.s.lock().unwrap();
+        (s.settled || s.ceiling < self.most).then(|| Lesson { good: s.target.min(s.ceiling), most: s.ceiling })
     }
 
     /// How much of the file is complete from the start.
@@ -150,7 +158,7 @@ impl Job {
                 });
             }
         }
-        let mut tuner = Tuner { since: Instant::now(), mark: None, last: 0., before: None, rest: Duration::ZERO };
+        let mut tuner = Tuner { since: Instant::now(), mark: None, last: 0., before: None, rest: Duration::ZERO, kept: false };
         loop {
             {
                 let mut s = self.s.lock().unwrap();
@@ -364,6 +372,8 @@ struct Tuner {
     /// (connections, bytes per second) before the current trial.
     before: Option<(usize, f64)>,
     rest: Duration,
+    /// A trial has begun; another one means the first was kept.
+    kept: bool,
 }
 
 impl Tuner {
@@ -392,15 +402,21 @@ impl Tuner {
             Some((count, old)) if rate < old * 1.15 => {
                 s.target = count.min(s.ceiling);
                 s.trial = false;
+                s.settled = true;
                 self.rest = Duration::from_secs(20);
             }
             // A trial takes a while to pay off. Near the end it only gets in the way.
             _ if s.target < s.ceiling && (size - s.done.total()) as f64 > rate * 4. => {
+                s.settled |= self.kept;
+                self.kept = true;
                 self.before = Some((s.target, rate));
                 s.target = (s.target * 2).min(s.ceiling);
                 s.trial = true;
             }
-            _ => s.trial = false,
+            _ => {
+                s.settled |= self.kept;
+                s.trial = false;
+            }
         }
         (self.since, self.mark) = (Instant::now(), None);
     }

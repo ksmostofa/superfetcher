@@ -82,6 +82,44 @@ impl Entry {
     }
 }
 
+/// What a server taught us: how many connections it rewarded, and the most it put up with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lesson {
+    pub good: usize,
+    pub most: usize,
+}
+
+const LESSON_DAYS: u64 = 4;
+
+fn today() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400)
+}
+
+fn lessons() -> Option<(PathBuf, Value)> {
+    let file = data_dir()?.join("servers.json");
+    let v = fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or(json!({}));
+    Some((file, v))
+}
+
+pub fn recall(host: &str) -> Option<Lesson> {
+    let v = &lessons()?.1[host];
+    // Lines and servers change, so old lessons are dropped.
+    (v["day"].as_u64()? + LESSON_DAYS >= today()).then_some(())?;
+    Some(Lesson { good: v["good"].as_u64()?.clamp(1, 32) as usize, most: v["most"].as_u64()?.clamp(1, 128) as usize })
+}
+
+/// Best effort, like the index: losing a lesson only costs a little time.
+pub fn learn(host: &str, l: Lesson) {
+    let Some((file, mut v)) = lessons() else { return };
+    let all = v.as_object_mut().expect("checked above");
+    all.retain(|_, x| x["day"].as_u64().is_some_and(|d| d + LESSON_DAYS >= today()));
+    all.insert(host.into(), json!({"good": l.good, "most": l.most, "day": today()}));
+    let new = file.with_extension(format!("{}.new", std::process::id()));
+    if fs::write(&new, v.to_string()).is_ok() {
+        let _ = fs::rename(&new, &file);
+    }
+}
+
 const ZIPS: [&str; 13] =
     ["zip", "whl", "jar", "war", "apk", "aar", "ipa", "vsix", "nupkg", "xpi", "epub", "docx", "xlsx"];
 

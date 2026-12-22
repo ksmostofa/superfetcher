@@ -30,6 +30,7 @@ struct Site {
     sent: AtomicUsize,
     live: AtomicUsize,
     peak: AtomicUsize,
+    refused: AtomicUsize,
     hits: AtomicUsize,
     rules: Rules,
     down: Mutex<Option<Instant>>,
@@ -147,6 +148,7 @@ fn one(s: &Site, c: &TcpStream) -> Option<()> {
     }
     let _leave = Leave(&s.live);
     if k.max_live.is_some_and(|m| live > m) {
+        s.refused.fetch_add(1, SeqCst);
         return reply("429 Too Many Requests", "Retry-After: 0\r\n", b"");
     }
     if k.hang == Some(hit) {
@@ -452,6 +454,21 @@ fn proxies_are_used() {
     good(&o);
     assert!(b.read("f.bin") == data);
     assert!(used.load(SeqCst) > 0, "the proxy was bypassed");
+}
+
+#[test]
+fn it_learns_what_a_server_puts_up_with() {
+    let (b, data) = (Box_::new("learn"), bytes(24 * MB, 1));
+    let (url, site) = serve(Rules { max_live: Some(3), slow: Duration::from_millis(5), ..Default::default() }, &[("f.bin", &data)]);
+    let u = format!("{url}/f.bin");
+    good(&b.run(&[&u]));
+    let first = site.refused.swap(0, SeqCst);
+    // Forget the file but not the lesson.
+    fs::remove_file(b.0.join("out/f.bin")).unwrap();
+    good(&b.run(&[&u]));
+    assert!(b.read("f.bin") == data);
+    let second = site.refused.load(SeqCst);
+    assert!(first > 0 && second < first, "refused {first} times, then {second}");
 }
 
 #[test]

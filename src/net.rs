@@ -16,8 +16,6 @@ pub struct Opened {
     pub url: String,
     pub res: Response<Body>,
     pub sha256: Option<String>,
-    /// How long the last hop took to answer, connecting included.
-    pub took: Duration,
 }
 
 pub fn host(url: &str) -> &str {
@@ -99,7 +97,6 @@ impl Net {
                     q = q.header(k, v);
                 }
             }
-            let asked = std::time::Instant::now();
             let res = q.call().map_err(|e| e.to_string())?;
             sha256 = sha256.or_else(|| sha_header(&res));
             match (res.status().as_u16(), header(&res, "location")) {
@@ -110,7 +107,7 @@ impl Net {
                     }
                     url = next;
                 }
-                _ => return Ok(Opened { url, res, sha256, took: asked.elapsed() }),
+                _ => return Ok(Opened { url, res, sha256 }),
             }
         }
         Err("Too many redirects".into())
