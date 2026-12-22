@@ -83,4 +83,4 @@ for name, start in (('Firefox', firefox), ('Chrome', chromium)):
     if len(sys.argv) > 1 and sys.argv[1].lower() != name.lower(): continue
     try: check(name, start)
     except Exception as e: wrong.append(f'{name}: {type(e).__name__}: {str(e)[:600]}')
-sys.exit('\n'.join(wrong))
+sys.exit('\n'.join(wrong) or 0)

@@ -1,0 +1,3 @@
+# On this one kind of Linux, programs are not self-contained unless asked.
+[target.riscv64gc-unknown-linux-musl]
+rustflags = ["-C", "target-feature=+crt-static"]
