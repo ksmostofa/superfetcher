@@ -111,6 +111,7 @@ pub fn recall(host: &str) -> Option<Lesson> {
 /// Best effort, like the index: losing a lesson only costs a little time.
 pub fn learn(host: &str, l: Lesson) {
     let Some((file, mut v)) = lessons() else { return };
+    let _ = file.parent().map(fs::create_dir_all);
     let all = v.as_object_mut().expect("checked above");
     all.retain(|_, x| x["day"].as_u64().is_some_and(|d| d + LESSON_DAYS >= today()));
     all.insert(host.into(), json!({"good": l.good, "most": l.most, "day": today()}));
