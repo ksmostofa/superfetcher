@@ -38,4 +38,7 @@ def pick(part=''):
     for t in want:
         if not installed(t):
             print(f'not installed, so not tested: {t}', flush=True)
-    return [t for t in want if installed(t)]
+    have = [t for t in want if installed(t)]
+    if not have:
+        sys.exit('nothing to test')
+    return have

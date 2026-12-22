@@ -48,7 +48,7 @@ and .torrent files.
       --mirror URL       another source for the same file; needs a known checksum
       --audio            only the sound of a video
       --raw              save the page or .torrent itself, not the video or files
-  -c, --connections N    most connections to use (default 32)
+  -c, --connections N    most connections to use (default 32, or 64 over satellite)
       --limit SPEED      most to use per second, like 500K or 2M
       --replaces URL     continue a download whose link expired, using this new one
       --fresh            download everything, reuse nothing
@@ -76,6 +76,7 @@ pub struct Opts {
     from: Option<PathBuf>,
     mirrors: Vec<String>,
     replaces: Option<String>,
+    /// 0: we decide.
     connections: usize,
     fresh: bool,
     json: bool,
@@ -125,7 +126,7 @@ fn speed(s: &str) -> Option<u64> {
 }
 
 fn parse() -> Res<Opts> {
-    let mut o = Opts { dir: ".".into(), connections: 32, ..Default::default() };
+    let mut o = Opts { dir: ".".into(), connections: 0, ..Default::default() };
     if let Some(Value::Object(h)) = std::env::var("SUPERFETCHER_HEADERS").ok().and_then(|h| serde_json::from_str(&h).ok()) {
         o.headers.extend(h.into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_string()))).filter(|(k, v)| !(k.clone() + v).contains(['\r', '\n'])));
     }
@@ -550,7 +551,9 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         let server = host(&served).to_string();
         let lesson = if o.fresh { None } else { index::recall(&server) };
         loop {
-            let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), lesson.map_or(o.connections, |l| l.most.min(o.connections)), lesson, trip);
+            // A connection can carry only so much per round trip, so half-second ones need more of them.
+            let most = if o.connections > 0 { o.connections } else if trip > 0.3 { 64 } else { 32 };
+            let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), lesson.map_or(most, |l| l.most.min(most)), lesson, trip);
             let over = Arc::new(AtomicBool::new(false));
             let enough = Arc::new(AtomicBool::new(false));
             // Hash the finished front of the file while the rest is still arriving.
