@@ -461,14 +461,14 @@ impl State {
         }
         if end - pos >= 2 * MIN_SPLIT {
             // Leave it what it can finish in the same time as everyone else.
-            let own = (slow.speed() * fair.max(0.5)) as u64;
-            let mid = pos + own.clamp(MIN_SPLIT / 4, (end - pos) / 2);
+            let own = (slow.speed() * fair.max(0.3)) as u64;
+            let mid = pos + own.clamp(4 << 10, (end - pos) / 2);
             slow.end = mid;
             // Back on the list in small pieces, so everyone idle can share it.
             self.todo.push((mid, end));
             return self.take();
         }
-        if slow.left() > 2. + 2. * fair {
+        if slow.left() > 2. * help + 1.5 * fair {
             slow.copied = true;
             let id = self.begin(pos, end);
             self.active.get_mut(&id)?.copied = true;
