@@ -17,9 +17,10 @@ use std::{
 const EXPIRED: &str = "This link no longer works. Paste a new one to continue where it stopped";
 
 const MAX_PIECE: u64 = 256 << 20;
-/// The smallest piece worth a connection. On long lines asking early beats asking for much.
+/// The smallest piece worth a connection. On long lines asking early beats asking for much:
+/// 96 KB is what a new connection sends in its first three rounds.
 fn least(trip: f64) -> u64 {
-    if trip > 0.1 { 128 << 10 } else { 256 << 10 }
+    if trip > 0.1 { 96 << 10 } else { 256 << 10 }
 }
 const STALL: Duration = Duration::from_secs(12);
 /// How long to keep trying with nothing arriving, e.g. while Wi-Fi reconnects.
@@ -123,7 +124,7 @@ impl Job {
             // Measured, not guessed, in bench/ with 8, 16, 24 and 32. The longer the round
             // trip, the slower each connection gets going, and the more of them it takes.
             // On short ones more only gets in the way of a video call. The tuner and past lessons adjust it.
-            target: lesson.map_or(if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(least(trip)).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, settled: false, delay: 0., least: least(trip), ceiling: max,
+            target: lesson.map_or(if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(least(trip)).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, settled: false, delay: trip, least: least(trip), ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -490,7 +491,8 @@ impl State {
             // everyone finishes together and little needs splitting: cutting a
             // request short wastes whatever is already on its way. But no piece so
             // small that the round trip to ask for it matters.
-            let speed = self.active.values().map(Active::speed).fold(0., f64::max);
+            // The first bytes come in a burst, which says nothing about speed yet.
+            let speed = self.active.values().map(|a| a.speed() * (a.start.elapsed().as_secs_f64().max(0.05) / self.wait()).min(1.)).fold(0., f64::max);
             let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
             let short = (speed * self.wait() * 5.) as u64;
             let len = (waiting * 3 / (4 * self.target.max(1) as u64)).max(short).clamp(self.least, MAX_PIECE);

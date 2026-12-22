@@ -274,8 +274,9 @@ fn main() {
     exit(code);
 }
 
-/// How much the first request asks for. Small files need no other.
-const PROBE: u64 = 512 << 10;
+/// How much the first request asks for. Small files need no other. A new connection
+/// sends 10 packets, then 20, 40, 80, 160: this is what fits in those five rounds.
+const PROBE: u64 = 432 << 10;
 
 fn probe(net: &Net, url: &str, ask: u64) -> Res<Opened> {
     let mut last = String::new();
