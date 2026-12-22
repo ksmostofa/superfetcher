@@ -37,6 +37,8 @@ struct State {
     active: HashMap<u64, Active>,
     done: Ranges,
     net: u64,
+    /// Bytes per second over everything, when last measured.
+    rate: f64,
     workers: usize,
     target: usize,
     ceiling: usize,
@@ -73,7 +75,7 @@ impl Job {
         todo.reverse();
         let now = Instant::now();
         let s = State {
-            todo, active: HashMap::new(), done, net: 0, workers: 0, target: 4.min(max), ceiling: max,
+            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, target: 4.min(max), ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -83,7 +85,12 @@ impl Job {
         self.s.lock().unwrap().done.clone()
     }
 
-    /// Runs to completion. `tick` is called about ten times a second with
+    /// How much of the file is complete from the start.
+    pub fn front(&self) -> u64 {
+        self.s.lock().unwrap().done.0.first().filter(|r| r.0 == 0).map_or(0, |r| r.1)
+    }
+
+    /// Runs to completion. `tick` is called often, with
     /// (bytes in place, bytes from the network, connections).
     pub fn run(self: &Arc<Self>, first: Option<First>, mut tick: impl FnMut(u64, u64, usize)) -> Res<()> {
         if let Some((body, len)) = first {
@@ -107,7 +114,7 @@ impl Job {
                 });
             }
         }
-        let (mut mark, mut mark_net, mut best, mut before, mut calm) = (Instant::now(), 0u64, 0f64, 0usize, 0u32);
+        let mut tuner = Tuner { since: Instant::now(), mark: None, before: None, rest: Duration::ZERO };
         loop {
             {
                 let mut s = self.s.lock().unwrap();
@@ -137,26 +144,7 @@ impl Job {
                     s.target = s.ceiling;
                     s.busy = Instant::now();
                 }
-                let dt = mark.elapsed().as_secs_f64();
-                if dt >= 1.5 {
-                    let rate = (s.net - mark_net) as f64 / dt;
-                    (mark, mark_net) = (Instant::now(), s.net);
-                    if rate > best * 1.1 {
-                        best = rate;
-                        before = s.target;
-                        s.target = (s.target * 2).min(s.ceiling);
-                        calm = 0;
-                    } else if before > 0 && s.target > before && calm == 0 {
-                        calm = 1; // one more interval: new connections start slowly
-                    } else {
-                        calm += 1;
-                        if calm == 2 && before > 0 {
-                            s.target = before; // the extra connections bought nothing
-                        } else if calm > 12 {
-                            (best, calm) = (rate * 0.9, 0); // conditions change; look again
-                        }
-                    }
-                }
+                tuner.step(&mut s);
                 let left = self.size - s.done.total();
                 let useful = (left / MIN_SPLIT + 1).min(s.target as u64) as usize;
                 while s.workers < useful {
@@ -165,7 +153,7 @@ impl Job {
                     thread::spawn(move || job.work());
                 }
             }
-            thread::sleep(Duration::from_millis(if self.size < 4 << 20 { 10 } else { 50 }));
+            thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -313,6 +301,47 @@ impl Job {
     }
 }
 
+/// Finds how many connections this path rewards: try double, keep it only if
+/// throughput clearly rises, otherwise go back and leave it alone for a while.
+struct Tuner {
+    since: Instant,
+    mark: Option<(Instant, u64)>,
+    /// (connections, bytes per second) before the current experiment.
+    before: Option<(usize, f64)>,
+    rest: Duration,
+}
+
+impl Tuner {
+    fn step(&mut self, s: &mut State) {
+        // New connections start slowly, so ignore the first second after a change.
+        if self.since.elapsed() < self.rest + Duration::from_secs(1) {
+            return;
+        }
+        let Some((at, net)) = self.mark else {
+            self.mark = Some((Instant::now(), s.net));
+            return;
+        };
+        if at.elapsed() < Duration::from_millis(1500) {
+            return;
+        }
+        let rate = (s.net - net) as f64 / at.elapsed().as_secs_f64();
+        s.rate = rate;
+        self.rest = Duration::ZERO;
+        match self.before {
+            Some((count, old)) if rate < old * 1.15 => {
+                s.target = count.min(s.ceiling);
+                self.before = None;
+                self.rest = Duration::from_secs(20);
+            }
+            _ => {
+                self.before = Some((s.target, rate));
+                s.target = (s.target * 2).min(s.ceiling);
+            }
+        }
+        (self.since, self.mark) = (Instant::now(), None);
+    }
+}
+
 enum Trouble {
     Retry(String),
     Busy(Duration),
@@ -345,7 +374,7 @@ impl State {
             // Shrink pieces as the work runs out, so little needs splitting later:
             // cutting a request short wastes whatever is already on its way.
             let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
-            let share = (waiting / self.target.max(1) as u64).max(MIN_SPLIT);
+            let share = (waiting / (2 * self.target.max(1) as u64)).max(MIN_SPLIT);
             let len = ((speed * 4.) as u64).clamp(MIN_PIECE, MAX_PIECE).min(share);
             // Do not leave a crumb behind.
             let cut = if b - a > len + len / 4 { a + len } else { b };
@@ -354,10 +383,15 @@ impl State {
             }
             return Some((self.begin(a, cut), a, cut));
         }
+        // If everyone will finish at about the same time, helping only moves work
+        // around and wastes what is in flight. Help those who are really behind.
+        let open: u64 = self.active.values().map(|a| a.end - a.pos).sum();
+        let speed = self.active.values().map(Active::speed).sum::<f64>().max(self.rate).max(1000.);
+        let fair = open as f64 / speed;
         let slow = self.active.values_mut().filter(|a| !a.copied && a.end > a.pos)
             .max_by(|a, b| a.left().total_cmp(&b.left()))?;
         let (pos, end) = (slow.pos, slow.end);
-        if slow.left() < 1. || slow.start.elapsed() < Duration::from_secs(1) {
+        if slow.left() < 1. + 2. * fair || slow.start.elapsed() < Duration::from_secs(1) {
             return None; // it may finish before help could arrive
         }
         if end - pos >= 2 * MIN_SPLIT {
@@ -365,7 +399,7 @@ impl State {
             slow.end = mid;
             return Some((self.begin(mid, end), mid, end));
         }
-        if slow.left() > 2. {
+        if slow.left() > 2. + 2. * fair {
             slow.copied = true;
             let id = self.begin(pos, end);
             self.active.get_mut(&id)?.copied = true;

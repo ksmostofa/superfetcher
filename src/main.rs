@@ -10,6 +10,7 @@ mod zip;
 use fetch::{Job, STOP, Source};
 use net::*;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -296,7 +297,6 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     let how = |published: bool| if o.sha256.is_some() { Some("given") } else { published.then_some("published") };
 
     let tmp = |ext: &str| {
-        use sha2::{Digest, Sha256};
         let id = hex(&Sha256::digest(url.as_bytes())[..5]);
         let base: String = shown.chars().take(60).collect();
         dir.join(format!(".{base}.{id}.{ext}"))
@@ -341,6 +341,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         }
     }
 
+    let mut hashed = None;
     let mut used = 0; // bytes from the network
     let mut reused = Ranges::default();
     let size = if let (Some((_, size)), true) = (ranged, total != Some(0)) {
@@ -397,7 +398,32 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         loop {
             let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), o.connections);
             let over = Arc::new(AtomicBool::new(false));
+            // Hash the finished front of the file while the rest is still arriving.
+            let hash = {
+                let (job, over, file) = (job.clone(), over.clone(), file.try_clone()?);
+                thread::spawn(move || -> std::io::Result<String> {
+                    let (mut h, mut at, mut buf) = (Sha256::new(), 0, vec![0; 1 << 20]);
+                    while at < size {
+                        let ready = job.front();
+                        if ready - at < buf.len() as u64 && ready < size {
+                            if over.load(SeqCst) {
+                                return Err(std::io::ErrorKind::Interrupted.into());
+                            }
+                            thread::sleep(Duration::from_millis(10));
+                            continue;
+                        }
+                        let n = (ready - at).min(buf.len() as u64) as usize;
+                        read_at(&file, &mut buf[..n], at)?;
+                        h.update(&buf[..n]);
+                        at += n as u64;
+                    }
+                    Ok(hex(&h.finalize()))
+                })
+            };
+            // Held while writing the notes, and set once they must not come back.
+            let closed = Arc::new(Mutex::new(false));
             let save = {
+                let closed = closed.clone();
                 let (job, over, file, notes) = (job.clone(), over.clone(), file.try_clone()?, notes.clone());
                 let (tag, sum) = (tag.clone(), sum.clone());
                 thread::spawn(move || {
@@ -410,7 +436,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                         let done = job.done();
                         // A finished file needs no notes. Otherwise data reaches the disk before
                         // the note that says it did, so a power cut cannot leave false claims.
-                        if done.total() < size && file.sync_data().is_ok() {
+                        if done.total() < size && file.sync_data().is_ok() && let Ok(closed) = closed.lock() && !*closed {
                             let v = json!({"size": size, "tag": tag, "sha256": sum, "done": done.0});
                             let new = notes.with_extension("new");
                             if fs::write(&new, v.to_string()).is_ok() {
@@ -428,18 +454,22 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                 used = before + n;
                 ui.progress(have, used, Some(size), conns);
             });
+            if r.is_ok() {
+                *closed.lock().unwrap() = true; // no need to wait for a save that no longer matters
+            }
             over.store(true, SeqCst);
-            let _ = save.join();
             if let Err(f) = r {
+                let _ = save.join();
                 let pct = job.done().total() * 100 / size;
                 ui.say(&format!("Paused at {pct}%. Run it again to continue."));
                 return Err(f);
             }
+            hashed = Some(hash.join().map_err(|_| Fail { code: DISK, msg: "Could not read the file back".into() })??);
             if reused.0.is_empty() {
                 break;
             }
             // Reuse was a well-founded guess. Prove it, or fetch those parts after all.
-            if Some(sha256_file(&part)?) == sum {
+            if hashed == sum {
                 break;
             }
             ui.say("The older version did not match after all; downloading those parts.");
@@ -468,7 +498,10 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     if sum.is_none() {
         sum = later.and_then(wait);
     }
-    let got = sha256_file(&part)?;
+    let got = match hashed {
+        Some(h) => h,
+        None => sha256_file(&part)?,
+    };
     if let Some(want) = &sum
         && got != *want
     {

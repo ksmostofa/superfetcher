@@ -376,6 +376,17 @@ fn a_repeat_without_a_checksum_relies_on_the_servers_version_tag() {
     assert!(b.read("new.bin") == bytes(20 * MB, 999));
 }
 
+#[test]
+fn a_site_that_answers_every_address_costs_nothing_extra() {
+    let (b, data) = (Box_::new("catchall"), bytes(6 * MB, 1));
+    let names = ["f.bin", "f.bin.sha256", "SHA256SUMS", "SHASUMS256.txt", "sha256sums.txt"];
+    let (url, site) = serve(Rules { slow: Duration::from_millis(5), ..Default::default() }, &names.map(|n| (n, &data[..])));
+    good(&b.run(&[&format!("{url}/f.bin")]));
+    assert!(b.read("f.bin") == data);
+    // The test server counts checksum files too, once they are sent through it.
+    assert!(site.sent.load(SeqCst) <= 6 * MB);
+}
+
 /// A ZIP of stored members: (name, time, data).
 fn zip(members: &[(&str, u32, &[u8])]) -> Vec<u8> {
     let (mut out, mut dir) = (vec![], vec![]);

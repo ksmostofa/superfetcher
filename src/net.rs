@@ -1,7 +1,10 @@
 //! HTTP plumbing: redirects we can inspect, exact ranges, published checksums.
 use crate::util::*;
-use std::time::Duration;
+use std::{io::Read, time::Duration};
 use ureq::{Agent, Body, http::Response};
+
+/// Asked for when the reply should be a list of checksums.
+const SUMS: &str = "text/plain, */*;q=0.1";
 
 pub struct Net {
     agent: Agent,
@@ -121,7 +124,23 @@ impl Net {
             }
             let mut r = q.config().timeout_global(Some(Duration::from_secs(10))).build().call().ok()?;
             if r.status() == 200 {
-                return r.body_mut().with_config().limit(limit).read_to_string().ok();
+                // Some sites answer every address with a page, or with something huge.
+                let size = header(&r, "content-length").and_then(|l| l.parse().ok()).unwrap_or(0u64);
+                if size > limit || accept == SUMS && header(&r, "content-type").is_some_and(|t| t.contains("html")) {
+                    return None;
+                }
+                let mut body = r.body_mut().with_config().limit(limit).reader();
+                let mut text = vec![];
+                if accept == SUMS {
+                    body.by_ref().take(64).read_to_end(&mut text).ok()?;
+                    // A comment or signature header may come first; anything else is no checksum file.
+                    let fits = is_sha256(&String::from_utf8_lossy(&text)) || text.starts_with(b"#") || text.starts_with(b"-----BEGIN PGP");
+                    if !fits {
+                        return None;
+                    }
+                }
+                body.read_to_end(&mut text).ok()?;
+                return String::from_utf8(text).ok();
             }
             let next = join(&url, header(&r, "location").filter(|_| r.status().is_redirection())?);
             if url.starts_with("https:") && !next.starts_with("https:") {
@@ -183,11 +202,11 @@ impl Net {
             return None;
         }
         let name = percent_decode(file);
-        let own = self.text(&format!("{clean}.sha256"), "text/plain", 1 << 16).and_then(|t| find_sum(&t, &name, true));
+        let own = self.text(&format!("{clean}.sha256"), SUMS, 1 << 16).and_then(|t| find_sum(&t, &name, true));
         own.or_else(|| {
             ["SHA256SUMS", "SHASUMS256.txt", "sha256sums.txt"]
                 .iter()
-                .find_map(|f| find_sum(&self.text(&format!("{dir}/{f}"), "text/plain", 4 << 20)?, &name, false))
+                .find_map(|f| find_sum(&self.text(&format!("{dir}/{f}"), SUMS, 1 << 20)?, &name, false))
         })
     }
 }

@@ -53,6 +53,10 @@ def serve():
             mode = self.path.split('/')[1]
             if mode == 'reset':
                 seen[0] = 0
+            if mode != 'reset' and not self.path.endswith('/f'):
+                self.send_response(404)
+                self.send_header('Content-Length', '0')
+                return self.end_headers()
             speed = {'capped': 300_000, 'dud': 20_000 if self.nth % 4 == 3 else None}.get(mode)
             m = re.match(r'bytes=(\d+)-(\d*)', self.headers.get('Range', ''))
             a, b = (int(m[1]), min(int(m[2] or SIZE - 1), SIZE - 1)) if m else (0, SIZE - 1)
@@ -89,10 +93,18 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument('--rounds', type=int, default=5)
     a.add_argument('--out', default='bench/controlled.json')
+    a.add_argument('--tool', default='')
+    a.add_argument('--line', default='')
     a.add_argument('--serve', action='store_true')
     a = a.parse_args()
     if a.serve:
         return serve()
+    for t in list(TOOLS):
+        if a.tool not in t:
+            del TOOLS[t]
+    for l in list(LINES):
+        if a.line not in l:
+            del LINES[l]
     want = hashlib.sha256(random.Random(1).randbytes(SIZE)).hexdigest()
     root, res, server = pathlib.Path(tempfile.mkdtemp(prefix='sf-bench-')), [], None
     try:
@@ -108,7 +120,7 @@ def main():
             sh('tc -n sfb qdisc replace dev sfb0 root netem delay 20ms')
             print(name, flush=True)
             for n in range(a.rounds):
-                order = list(TOOLS)[n % 3:] + list(TOOLS)[:n % 3]
+                order = list(TOOLS)[n % len(TOOLS):] + list(TOOLS)[:n % len(TOOLS)]
                 for tool in order:
                     out = root / 'f'
                     subprocess.run(['ip', 'netns', 'exec', 'sfb', '/usr/bin/curl', '-s', '-r', '0-0', '-o', '/dev/null', URL + 'reset/f'])

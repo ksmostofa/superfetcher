@@ -79,7 +79,11 @@ impl Ui {
         let every = Duration::from_millis(if self.mode == Mode::Json { 500 } else { 30_000 });
         match self.mode {
             Mode::Quiet => {}
-            Mode::Terminal => self.draw(pct, &amount, left),
+            Mode::Terminal if self.drawn && self.logged.elapsed() < Duration::from_millis(100) => {}
+            Mode::Terminal => {
+                self.logged = Instant::now();
+                self.draw(pct, &amount, left);
+            }
             _ if self.logged.elapsed() < every => {}
             Mode::Json => {
                 self.logged = Instant::now();
