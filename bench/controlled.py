@@ -148,8 +148,22 @@ def main():
                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                     killer = threading.Timer(300, p.kill)
                     killer.start()
+                    peak, status, use = [0], None, None
+
+                    def watch():  # ru_maxrss would also count this script, which the child was forked from
+                        while not peak[0] < 0:
+                            try:
+                                m = re.search(r'VmHWM:\s+(\d+)', open(f'/proc/{p.pid}/status').read())
+                                if m and '\nName:\tip\n' not in '\n' + open(f'/proc/{p.pid}/status').read():
+                                    peak[0] = max(peak[0], int(m[1]))
+                            except OSError:
+                                return
+                            time.sleep(.02)
+                    watcher = threading.Thread(target=watch)
+                    watcher.start()
                     said = p.stderr.read()
                     _, status, use = os.wait4(p.pid, 0)
+                    watcher.join()
                     killer.cancel()
                     code = p.returncode = os.waitstatus_to_exitcode(status)
                     secs = time.monotonic() - t
@@ -161,7 +175,7 @@ def main():
                         with open(out, 'rb') as f:
                             ok = hashlib.file_digest(f, 'sha256').hexdigest() == want[mode]
                     res.append(dict(line=name, round=n, tool=tool, seconds=round(secs, 2), network_bytes=rx() - before, ok=ok,
-                                    cpu_seconds=round(use.ru_utime + use.ru_stime, 2), peak_memory_mb=round(use.ru_maxrss / 1024, 1)))
+                                    cpu_seconds=round(use.ru_utime + use.ru_stime, 2), peak_memory_mb=round(peak[0] / 1024, 1)))
                     for f in root.iterdir():
                         shutil.rmtree(f) if f.is_dir() else f.unlink()
             for tool in TOOLS:

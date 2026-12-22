@@ -282,10 +282,16 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     // Waiting for the checksum is only worth it if something here could be reused.
     let promising = known.iter().any(|e| Some(e.size) == total) || (ranged.is_some() && !olds.is_empty());
     let mut later: Option<Lookup> = None;
+    // Set once there is a checksum to compare with, so hashing is worth its cost.
+    let wanted = Arc::new(AtomicBool::new(sum.is_some() || o.json));
     if sum.is_none() {
-        let (net2, url2) = (net.clone(), url.to_string());
+        let (net2, url2, wanted2) = (net.clone(), url.to_string(), wanted.clone());
         later = Some(thread::spawn(move || {
-            api.and_then(|t| t.join().ok().flatten()).or_else(|| net2.sibling_sha256(&url2))
+            let found = api.and_then(|t| t.join().ok().flatten()).or_else(|| net2.sibling_sha256(&url2));
+            if found.is_some() {
+                wanted2.store(true, SeqCst);
+            }
+            found
         }));
         if promising {
             sum = wait(later.take().unwrap());
@@ -436,16 +442,16 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
             let enough = Arc::new(AtomicBool::new(false));
             // Hash the finished front of the file while the rest is still arriving.
             let hash = {
-                let (job, over, enough, file) = (job.clone(), over.clone(), enough.clone(), file.try_clone()?);
+                let (job, over, enough, wanted, file) = (job.clone(), over.clone(), enough.clone(), wanted.clone(), file.try_clone()?);
                 thread::spawn(move || -> std::io::Result<String> {
                     let (mut h, mut at, mut buf) = (Sha::new(), 0, vec![0; 1 << 20]);
                     while at < size {
                         if enough.load(SeqCst) {
                             return Err(std::io::ErrorKind::Interrupted.into());
                         }
-                        let ready = job.front();
+                        let ready = if wanted.load(SeqCst) { job.front() } else { at };
                         if ready - at < buf.len() as u64 && ready < size {
-                            if over.load(SeqCst) {
+                            if over.load(SeqCst) && job.front() < size {
                                 return Err(std::io::ErrorKind::Interrupted.into());
                             }
                             thread::sleep(Duration::from_millis(10));

@@ -16,7 +16,7 @@ use std::{
 
 const EXPIRED: &str = "This link no longer works. Paste a new one to continue where it stopped";
 
-const MAX_PIECE: u64 = 64 << 20;
+const MAX_PIECE: u64 = 256 << 20;
 const MIN_SPLIT: u64 = 256 << 10;
 const STALL: Duration = Duration::from_secs(12);
 /// How long to keep trying with nothing arriving, e.g. while Wi-Fi reconnects.
@@ -69,6 +69,8 @@ struct State {
     net: u64,
     /// Bytes per second over everything, when last measured.
     rate: f64,
+    /// Seconds from asking to the first byte: the best seen so far.
+    delay: f64,
     workers: usize,
     target: usize,
     ceiling: usize,
@@ -105,7 +107,7 @@ impl Job {
         todo.reverse();
         let now = Instant::now();
         let s = State {
-            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, target: 8.min(max), ceiling: max,
+            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, target: if size > 100_000_000 { 16 } else { 8 }.min(max), delay: 0.2, ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -216,7 +218,12 @@ impl Job {
     fn request(&self, id: u64, a: u64, b: u64) -> Result<(), Trouble> {
         let src = &self.sources[id as usize % self.sources.len()];
         let url = src.url.lock().unwrap().clone();
+        let asked = Instant::now();
         let o = self.net.open(&url, Some((a, b)), src.tag.as_deref()).map_err(Trouble::Retry)?;
+        {
+            let mut s = self.s.lock().unwrap();
+            s.delay = s.delay.min(asked.elapsed().as_secs_f64()).max(0.005);
+        }
         match o.res.status().as_u16() {
             206 if content_range(&o.res) == Some((a, self.size)) => self.copy(id, Box::new(o.res.into_body().into_reader())),
             206 | 200 | 416 => Err(Trouble::Fatal(Fail {
@@ -416,8 +423,8 @@ impl State {
             // small that the round trip to ask for it matters.
             let speed = self.active.values().map(Active::speed).fold(0., f64::max);
             let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
-            let least = (speed * 0.7) as u64;
-            let len = (waiting / (2 * self.target.max(1) as u64)).max(least).clamp(MIN_SPLIT, MAX_PIECE);
+            let least = (speed * self.delay * 5.) as u64;
+            let len = (waiting * 3 / (4 * self.target.max(1) as u64)).max(least).clamp(MIN_SPLIT, MAX_PIECE);
             // Do not leave a crumb behind.
             let cut = if b - a > len + len / 4 { a + len } else { b };
             if cut < b {
@@ -433,7 +440,8 @@ impl State {
         let slow = self.active.values_mut().filter(|a| !a.copied && a.end > a.pos)
             .max_by(|a, b| a.left().total_cmp(&b.left()))?;
         let (pos, end) = (slow.pos, slow.end);
-        if slow.left() < 1. + 2. * fair || slow.start.elapsed() < Duration::from_secs(1) {
+        let help = (self.delay * 5.).max(0.3); // what it takes for help to get going
+        if slow.left() < help + 1.5 * fair || slow.start.elapsed().as_secs_f64() < help {
             return None; // it may finish before help could arrive
         }
         if end - pos >= 2 * MIN_SPLIT {
