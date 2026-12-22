@@ -35,7 +35,7 @@ h2 { font-size: clamp(28px, 4.4vw, 44px); line-height: 1.06; letter-spacing: -.0
 .ups { list-style: none; padding: 0; margin-top: 22px } .ups li { display: grid; grid-template-columns: minmax(150px, 220px) 1fr 84px; gap: 5px 16px; align-items: center; padding: 14px 0; border-top: 1px solid var(--hair) } .ups span { grid-row: span 2; font-weight: 600 } .ups i { height: 12px; width: var(--w); border-radius: 3px; background: radial-gradient(circle at 1.5px 1.5px, var(--ink) 1.05px, transparent 1.3px) 0 0/4px 4px } .ups i.us { background: var(--red) } .ups b { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums } .ups b.us { color: var(--red); font-weight: 720 }
 .end { text-align: center; padding-bottom: 96px } .end .get { margin: 150px auto 0; text-align: left } .end #dog { right: 50%; margin-right: -100px }
 @media (prefers-reduced-motion: reduce) { .disc { animation: none } }
-.go { justify-content: center; text-decoration: none; padding: 18px } .box { display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 20px; border: 2.5px solid var(--line); border-radius: 14px; background: var(--paper) }
+.box.go { justify-content: center; text-decoration: none; padding: 34px 18px 20px } .box { display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 20px; border: 2.5px solid var(--line); border-radius: 14px; background: var(--paper) }
 code { font: 500 15px/1.5 "Geist Mono", ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0 } .box code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none }
 .btn { text-decoration: none } .btn:hover { color: var(--paper) } .box span { flex: 1; min-width: 0 } .get .tabs { margin: 0 0 14px }
 button, .btn { font: inherit; font-weight: 600; color: var(--paper); background: var(--ink); border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer } button:hover, .btn:hover { background: var(--red); color: var(--paper) }
@@ -55,7 +55,9 @@ h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680 }
 .grid { margin-top: 28px; display: grid; gap: 6px } .grid > div { display: grid; grid-template-columns: 116px repeat(10, 1fr) 62px; gap: 6px; align-items: center } .grid i { height: 30px; border-radius: 5px; background: radial-gradient(circle at 1.5px 1.5px, var(--ink) 1.05px, transparent 1.3px) 0 0/4px 4px } .grid i.gave { background: none; box-shadow: inset 0 0 0 1.5px var(--hair) } .grid i.wrong { background: linear-gradient(to top right, transparent calc(50% - 1.5px), var(--ink) calc(50% - 1.5px) calc(50% + 1.5px), transparent calc(50% + 1.5px)) center/16px 16px no-repeat, linear-gradient(to bottom right, transparent calc(50% - 1.5px), var(--ink) calc(50% - 1.5px) calc(50% + 1.5px), transparent calc(50% + 1.5px)) center/16px 16px no-repeat; box-shadow: inset 0 0 0 1.5px var(--ink) } .grid i:hover { outline: 2px solid var(--ink); outline-offset: 1px } .grid b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums } .grid .us { font-weight: 720; color: var(--red) } .grid .us i { background: var(--red) }
 .yours { display: grid; grid-template-columns: 1fr minmax(0, 520px); gap: 32px 56px; align-items: center } .yours .box { margin-top: 26px } .yours img { width: 100%; height: auto; border: 2.5px solid var(--line); border-radius: 16px }
 .shot { display: block; width: 100%; height: auto; margin-top: 36px; border: 2.5px solid var(--line); border-radius: 16px } footer { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 32px 0 56px; border-top: 1px solid var(--hair); font-size: 15px; color: var(--soft) }
-@media (max-width: 800px) { .tiles > :last-child { grid-column: 1 / -1 } .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)) } .yours { grid-template-columns: 1fr } .side { grid-template-columns: 1fr } .side .scene { max-width: 420px } }
+/* Words in the middle, things to compare at the left. */
+.hero, .mid { text-align: center } .hero > p, .hero .get, .mid .lede, .hero .lede { margin-left: auto; margin-right: auto } .hero .tabs { justify-content: center } .hero .lanes { text-align: left } .hero .lanes b, .grid b { text-align: right } .box { text-align: left } .grid, .tiles { text-align: left } .mid > .small { text-align: center }
+@media (max-width: 800px) { .side, .yours { text-align: center } .side .lede, .yours .lede, .side .scene { margin-left: auto; margin-right: auto } } @media (max-width: 800px) { .tiles > :last-child { grid-column: 1 / -1 } .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)) } .yours { grid-template-columns: 1fr } .side { grid-template-columns: 1fr } .side .scene { max-width: 420px } }
 @media (max-width: 600px) { .tiles { gap: 28px 14px } .pic { height: 128px; padding: 10px } .pic.seg { flex-wrap: wrap } .seg b { padding: 5px 8px } .grid, .grid > div { gap: 3px } .grid > div { grid-template-columns: 88px repeat(10, 1fr) 40px; font-size: 14px } .grid i { height: 24px; border-radius: 3px } .lanes li { grid-template-columns: 92px 1fr 62px; gap: 10px; font-size: 15px } .ups li { grid-template-columns: 1fr 76px } .ups span { grid-row: auto; grid-column: 1/-1 } .frame { border-radius: 14px } }
 @media (prefers-color-scheme: dark) { .leap path[fill=currentColor] { color: #0b0b0d; stroke: #fff; stroke-width: 5; paint-order: stroke } .scene .ink { stroke: #fff; stroke-width: 3.5; paint-order: stroke } .leap .disc { stroke: #fff; stroke-width: 0 } }
 </style>
@@ -82,7 +84,7 @@ h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680 }
   </div>
 </div>
 
-<section>
+<section class="mid">
   <h2>When things go wrong</h2>
   <p class="lede">Ten everyday troubles, from a dying battery to a damaged file. Filled: you end up with the right file. Empty: it gave up. Crossed: a wrong file, called a success.</p>
   <div class="grid" role="table" aria-label="Which downloader ends up with the right file">{{troubles}}</div>
@@ -105,7 +107,7 @@ h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680 }
   <p class="small">Data downloaded for real updates, aria2 above and Superfetcher below in red. This works with ZIP-based files (.zip, .whl, .jar, .apk) that have a published checksum. Files packed as one block, such as .tar.gz, are downloaded in full.</p>
 </section>
 
-<section>
+<section class="mid">
   <h2>Paste a link. That’s it.</h2>
   <p class="lede">The rest is there when you need it, and out of the way when you don’t.</p>
   <img class="shot" src="app.png" width="1280" height="900" alt="Superfetcher showing a list of downloads" loading="lazy">

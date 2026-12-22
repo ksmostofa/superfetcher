@@ -48,7 +48,7 @@ jobs:
       - name: Packages for Linux
         if: matrix.arch
         run: |
-          v=2.43.4; curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v$v/nfpm_${v}_Linux_$(uname -m | sed s/aarch64/arm64/).tar.gz" | tar xz nfpm
+          v=2.49.2; curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v$v/nfpm_${v}_Linux_$(uname -m | sed s/aarch64/arm64/).tar.gz" | tar xz nfpm
           cp target/${{ matrix.target }}/release/superfetcher superfetcher
           export ARCH=${{ matrix.arch }} VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
           for kind in deb rpm apk archlinux; do ./nfpm package -f packages.yaml -p $kind -t dist/; done
