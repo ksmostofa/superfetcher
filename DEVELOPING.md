@@ -8,6 +8,11 @@
 | `zip.rs` | Finds what an old and a new ZIP have in common |
 | `index.rs` | Remembers finished downloads |
 | `app.rs` | The queue and the local web page in `ui/` |
+| `race.rs` | The race between downloaders on this computer |
+| `torrent.rs`, `video.rs`, `ftp.rs` | Torrents (librqbit), videos (yt-dlp), FTP (curl) |
+| `metalink.rs` | Lists of files with mirrors and checksums |
+| `deliver.rs` | Hands over what those three made, once it is complete |
+| `browser.rs` | `superfetcher setup`, and the link with `extension/` |
 | `mcp.rs` | The agent server |
 | `ui.rs` | Progress in the terminal, logs and JSON |
 
@@ -18,3 +23,18 @@ Rules worth keeping:
 - One connection's failure never slows another.
 - Every bug found in the wild becomes a test in `tests/hostile.rs`.
 - The look is defined in `ui/tokens.css` and `ui/themes.json`. `ui/check-contrast.py` must pass.
+- Logins go only to servers the user named, never to a mirror or a redirect.
+
+## Working on it
+
+```sh
+cargo test --profile quick              # everything, about a minute
+sh bench/quick.sh 3 superf              # all ten lines at once, about a minute (Linux; PROFILE_DIR=quick)
+python3 bench/life.py                   # the ten everyday troubles
+python3 ui/demo.py out.html             # the app's page with sample data
+python3 site/build.py                   # the site and README.md, from bench/*.json
+```
+
+For the record, run the `benchmark` workflow. Its rules are in `docs/BENCHMARK.md`;
+changing them means a new version number. Keep its results with
+`python3 bench/score.py FOLDER --save bench/v1.json "date and run"`.
