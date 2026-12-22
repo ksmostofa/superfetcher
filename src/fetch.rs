@@ -17,7 +17,10 @@ use std::{
 const EXPIRED: &str = "This link no longer works. Paste a new one to continue where it stopped";
 
 const MAX_PIECE: u64 = 256 << 20;
-const MIN_SPLIT: u64 = 256 << 10;
+/// The smallest piece worth a connection. On long lines asking early beats asking for much.
+fn least(trip: f64) -> u64 {
+    if trip > 0.1 { 128 << 10 } else { 256 << 10 }
+}
 const STALL: Duration = Duration::from_secs(12);
 /// How long to keep trying with nothing arriving, e.g. while Wi-Fi reconnects.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -74,6 +77,8 @@ struct State {
     peak: f64,
     /// Seconds from asking to the first byte: the best seen so far, or 0. Use `wait()`.
     delay: f64,
+    /// The smallest piece to hand out.
+    least: u64,
     /// Trying out extra connections: keep their pieces short in case they are not kept.
     trial: bool,
     /// The tuner has compared at least two counts and picked one.
@@ -118,7 +123,7 @@ impl Job {
             // Measured, not guessed, in bench/ with 8, 16, 24 and 32. The longer the round
             // trip, the slower each connection gets going, and the more of them it takes.
             // On short ones more only gets in the way of a video call. The tuner and past lessons adjust it.
-            target: lesson.map_or(if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(MIN_SPLIT).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, settled: false, delay: 0., ceiling: max,
+            target: lesson.map_or(if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(least(trip)).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, settled: false, delay: 0., least: least(trip), ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -202,7 +207,7 @@ impl Job {
                 }
                 tuner.step(&mut s, self.size);
                 let left = self.size - s.done.total();
-                let useful = (left / MIN_SPLIT + 1).min(s.target as u64) as usize;
+                let useful = (left / s.least + 1).min(s.target as u64) as usize;
                 while s.workers < useful {
                     s.workers += 1;
                     let job = self.clone();
@@ -393,7 +398,10 @@ struct Tuner {
 impl Tuner {
     fn step(&mut self, s: &mut State, size: u64) {
         // Long enough for several round trips, so slow starts can show themselves.
-        let window = Duration::from_secs_f64((s.wait() * 6.).clamp(0.25, 1.));
+        // Connections that all run at one steady speed are being held back by the server,
+        // each on its own. More of them is the answer, and the sooner the better.
+        let held = self.before.is_none() && !self.kept && s.held();
+        let window = Duration::from_secs_f64((s.wait() * 6.).clamp(0.25, 1.) / if held { 2. } else { 1. });
         let Some((at, net)) = self.mark else {
             if self.since.elapsed() >= self.rest + window {
                 self.mark = Some((Instant::now(), s.net));
@@ -408,7 +416,7 @@ impl Tuner {
         s.rate = rate;
         self.last = rate;
         self.mark = Some((Instant::now(), s.net));
-        if rising {
+        if rising && !held {
             return;
         }
         self.rest = Duration::ZERO;
@@ -447,6 +455,13 @@ enum Trouble {
 }
 
 impl State {
+    /// Every connection as fast as the next one, within a few percent.
+    fn held(&self) -> bool {
+        let v: Vec<f64> = self.active.values().filter(|a| a.start.elapsed().as_secs_f64() > 0.3).map(Active::speed).collect();
+        let (low, high) = v.iter().fold((f64::MAX, 0f64), |(l, h), x| (l.min(*x), h.max(*x)));
+        v.len() >= 4 && low > high * 0.9
+    }
+
     fn wait(&self) -> f64 {
         if self.delay > 0. { self.delay } else { 0.2 }
     }
@@ -477,9 +492,9 @@ impl State {
             // small that the round trip to ask for it matters.
             let speed = self.active.values().map(Active::speed).fold(0., f64::max);
             let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
-            let least = (speed * self.wait() * 5.) as u64;
-            let len = (waiting * 3 / (4 * self.target.max(1) as u64)).max(least).clamp(MIN_SPLIT, MAX_PIECE);
-            let len = if self.trial { len.min(least.max(1 << 20) * 2) } else { len };
+            let short = (speed * self.wait() * 5.) as u64;
+            let len = (waiting * 3 / (4 * self.target.max(1) as u64)).max(short).clamp(self.least, MAX_PIECE);
+            let len = if self.trial { len.min(short.max(1 << 20) * 2) } else { len };
             // Do not leave a crumb behind.
             let cut = if b - a > len + len / 4 { a + len } else { b };
             if cut < b {
@@ -495,7 +510,8 @@ impl State {
         // Silent for several round trips: most likely a lost packet, which can take a
         // connection seconds to get over. A small rest is quicker fetched again.
         let quiet = Duration::from_secs_f64((self.wait() * 3.).max(0.15));
-        if let Some(a) = self.active.values_mut().find(|a| !a.copied && a.end > a.pos && a.end - a.pos <= 2 * MIN_SPLIT && a.moved.elapsed() > quiet) {
+        let rest = 2 * self.least;
+        if let Some(a) = self.active.values_mut().find(|a| !a.copied && a.end > a.pos && a.end - a.pos <= rest && a.moved.elapsed() > quiet) {
             a.copied = true;
             let (pos, end) = (a.pos, a.end);
             let id = self.begin(pos, end);
@@ -515,7 +531,7 @@ impl State {
         if slow.left() < help + 1.5 * fair || slow.start.elapsed().as_secs_f64() < help {
             return None; // it may finish before help could arrive
         }
-        if end - pos >= 2 * MIN_SPLIT {
+        if end - pos >= rest {
             // Leave it what it can finish in the same time as everyone else.
             let own = (slow.speed() * fair.max(0.3)) as u64;
             let mid = pos + own.clamp(4 << 10, (end - pos) / 2);
