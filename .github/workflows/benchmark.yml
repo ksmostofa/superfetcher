@@ -23,3 +23,15 @@ jobs:
           { echo '```'; cat race.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with: { name: results, path: bench/controlled.json }
+  updates:
+    runs-on: ubuntu-24.04
+    if: inputs.tool == '' && inputs.line == ''
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable && cargo build --release --locked
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq aria2 wget
+      - run: |
+          python3 -u bench/bench.py --rounds 3 --only update,repeat | tee updates.txt
+          { echo '```'; cat updates.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: updates, path: bench/results.json }

@@ -80,3 +80,44 @@ peek = (f'<svg id="dog" viewBox="-14 -14 228 {H + 38:.0f}" role="img" aria-label
         f'<g fill="#fff" stroke="#0b0b0d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">{paw(34)}{paw(138)}</g></svg>')
 swap(ui / 'index.html', 'dog', peek)
 print('icon', len((ui / 'icon.svg').read_text()), 'bytes; dog', len(peek))
+
+# The leap, for the site: the dog and the frisbee are separate, so it can fly.
+rgb = np.asarray(Image.open(here / 'catch.png').convert('RGB')).astype(int)
+red = (rgb[..., 0] - rgb[..., 1] > 70)
+ink = rgb.max(2) < 120
+lab, n = nd.label(nd.binary_dilation(ink | red, iterations=2))
+mark = np.bincount(lab[red], minlength=n + 1).argmax()
+near = lab == mark
+k = 1000 / rgb.shape[1]
+body = nd.binary_fill_holes(nd.binary_dilation(ink & ~near, iterations=2))
+body = nd.binary_erosion(body, iterations=2)
+body = nd.binary_opening(body, iterations=6)
+disc = nd.binary_fill_holes(near & (ink | red))
+leap = (f'<svg class="leap" viewBox="60 100 880 360" role="img" aria-label="A spotted dog leaping after a red frisbee">'
+        f'<path class="paper" d="{trace(body, k)}"/><path fill="currentColor" d="{trace(ink & ~near, k, tidy=25)}"/>'
+        f'<g class="disc"><path fill="#0b0b0d" d="{trace(disc, k)}"/><path fill="#e8313f" d="{trace(near & red & ~ink, k, tidy=25)}"/></g></svg>')
+(here.parent / 'site/leap.svg').write_text(leap)
+print('leap', len(leap), 'bytes')
+
+
+def scene(name, label):
+    """A whole drawing as three flat layers: paper, red, ink. Cropped to its contents."""
+    rgb = np.asarray(Image.open(here / f'{name}.png').convert('RGB')).astype(int)
+    red = nd.binary_opening(rgb[..., 0] - rgb[..., 1] > 70, iterations=1)
+    ink = rgb.max(2) < 125
+    ys, xs = np.where(nd.binary_opening(ink | red, iterations=1))
+    x, y, w, h = xs.min() - 8, ys.min() - 8, np.ptp(xs) + 16, np.ptp(ys) + 16
+    k = 600 / w
+    solid = nd.binary_fill_holes(nd.binary_dilation(ink | red, iterations=2))
+    solid = nd.binary_opening(nd.binary_erosion(solid, iterations=2), iterations=7)
+    lab, n = nd.label(solid)
+    solid = lab == np.argmax(np.bincount(lab.ravel())[1:]) + 1
+    svg = (f'<svg class="scene" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 {h * k:.0f}" role="img" aria-label="{label}">'
+           f'<path fill="#fff" d="{trace(solid, k, x, y)}"/><path fill="#e8313f" d="{trace(nd.binary_dilation(red, iterations=2) & solid, k, x, y)}"/>'
+           f'<path class="ink" fill="#0b0b0d" d="{trace(ink, k, x, y, tidy=30)}"/></svg>')
+    (here.parent / f'site/{name}.svg').write_text(svg)
+    print(name, len(svg), 'bytes')
+
+
+scene('got-it', 'The dog lying down with a paw on its frisbee, unimpressed')
+scene('deliver', 'The dog bringing back the frisbee')

@@ -1,2 +1,4 @@
 /target
+/site/dist
 /bench/*.log
+__pycache__

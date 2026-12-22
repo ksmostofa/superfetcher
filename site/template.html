@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Superfetcher: a downloader that skips what you already have</title>
+<meta name="description" content="A fast, open source downloader for people and AI agents. It checks every file, survives bad connections, and fetches only what changed.">
+<meta property="og:title" content="Superfetcher"><meta property="og:description" content="Fetches fast. Fetches less."><meta property="og:image" content="https://superfetcher.pages.dev/card.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<style>
+@font-face { font-family: Inter; src: url(inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap }
+:root { --disc: #e8313f; --paper: #fff; --ink: #0b0b0d; --soft: #55555c; --line: #0b0b0d; --hair: #e4e4e7; --red: #d32535; --code: #f4f4f5; color-scheme: light }
+@media (prefers-color-scheme: dark) { :root { --paper: #101012; --ink: #f4f4f5; --soft: #a6a6ae; --line: #f4f4f5; --hair: #2b2b30; --red: #ff5c69; --code: #1a1a1d; color-scheme: dark } .halo { fill: #fff !important } }
+* { box-sizing: border-box; margin: 0 }
+body { background: var(--paper); color: var(--ink); font: 450 17px/1.55 Inter, system-ui, sans-serif; letter-spacing: -.011em; -webkit-font-smoothing: antialiased }
+a { color: inherit; text-underline-offset: 3px } a:hover { color: var(--red) }
+:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; border-radius: 4px }
+header, main, footer { width: min(1040px, 100% - 40px); margin: 0 auto }
+header { display: flex; align-items: center; gap: 10px; padding: 24px 0; font-weight: 640 } header svg { width: 38px; height: 38px } header a { margin-left: auto; font-weight: 500 }
+h1 { font-size: clamp(44px, 9.2vw, 104px); line-height: .96; letter-spacing: -.055em; font-weight: 780; text-wrap: balance }
+h2 { font-size: clamp(28px, 4.4vw, 44px); line-height: 1.06; letter-spacing: -.04em; font-weight: 740; text-wrap: balance }
+.hero { padding: clamp(28px, 5vw, 60px) 0 0 }
+.hero > p { max-width: 31em; margin: 24px 0 0; font-size: 20px; color: var(--soft) }
+.get { position: relative; margin-top: 32px; max-width: 640px }
+.leap { display: block; width: min(100%, 1040px); margin: 8px auto -5.5%; overflow: visible; position: relative; z-index: 1; pointer-events: none } .leap .paper { fill: #fff } .leap path[fill=currentColor] { color: #0b0b0d }
+.disc { transform-box: fill-box; transform-origin: center; animation: float 2.4s ease-in-out infinite alternate } @keyframes float { from { transform: translate(-6px, 5px) rotate(-2deg) } to { transform: translate(14px, -9px) rotate(5deg) } }
+#dog { position: absolute; right: 44px; bottom: calc(100% - 20px); width: 200px; pointer-events: none } .halo { fill: transparent }
+.frame { border: 2.5px solid var(--line); border-radius: 18px; background: var(--paper); padding: clamp(20px, 4vw, 44px) }
+.hero .frame { padding-top: clamp(44px, 7.5vw, 88px) }
+.side { display: grid; grid-template-columns: 1fr minmax(0, 460px); gap: 24px 48px; align-items: end } .side .scene { width: 100%; display: block }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 26px 0 8px } .tabs button { background: transparent; color: var(--soft); box-shadow: inset 0 0 0 1.5px var(--hair); padding: 7px 14px; font-size: 15px } .tabs button:hover { color: var(--ink) } .tabs [aria-pressed=true] { background: var(--ink); color: var(--paper) !important; box-shadow: none }
+.lanes { list-style: none; padding: 0; margin-top: 14px } .lanes li { display: grid; grid-template-columns: 116px 1fr 74px; gap: 14px; align-items: center; height: 44px } .lanes b { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600 }
+.lane { height: 16px; border-radius: 4px; background: var(--code); position: relative } .lane i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 4px; background: radial-gradient(circle at 1.5px 1.5px, var(--ink) 1.05px, transparent 1.3px) 0 0/4px 4px }
+.lanes .us { font-weight: 720; color: var(--red) } .us .lane i { background: var(--red) } .us .lane i::after { content: ""; position: absolute; right: -17px; top: -4px; width: 34px; height: 24px; border-radius: 50%; background: #e8313f; border: 2.5px solid #0b0b0d; box-shadow: inset 0 0 0 4px #e8313f, inset 0 0 0 5.5px #0b0b0d; transform: rotate(-12deg) }
+.ups { list-style: none; padding: 0; margin-top: 22px } .ups li { display: grid; grid-template-columns: minmax(150px, 220px) 1fr 84px; gap: 5px 16px; align-items: center; padding: 14px 0; border-top: 1px solid var(--hair) } .ups span { grid-row: span 2; font-weight: 600 } .ups i { height: 12px; width: var(--w); border-radius: 3px; background: radial-gradient(circle at 1.5px 1.5px, var(--ink) 1.05px, transparent 1.3px) 0 0/4px 4px } .ups i.us { background: var(--red) } .ups b { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums } .ups b.us { color: var(--red); font-weight: 720 }
+.end { text-align: center; padding-bottom: 96px } .end .get { margin: 150px auto 0; text-align: left } .end #dog { right: 50%; margin-right: -100px }
+@media (prefers-reduced-motion: reduce) { .disc { animation: none } }
+.box { display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 20px; border: 2.5px solid var(--line); border-radius: 14px; background: var(--paper) }
+code { font: 500 15px/1.5 "Geist Mono", ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0 } .box code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none }
+button { font: inherit; font-weight: 600; color: var(--paper); background: var(--ink); border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer } button:hover { background: var(--red); color: var(--paper) }
+.small { margin-top: 14px; font-size: 15px; color: var(--soft) }
+section { padding: clamp(48px, 7vw, 88px) 0 }
+.lede { max-width: 36em; margin-top: 16px; color: var(--soft) }
+.three { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 32px 40px; margin-top: 36px } h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680; margin-bottom: 6px } .three p { color: var(--soft); font-size: 16px }
+.shot { display: block; width: 100%; height: auto; margin-top: 36px; border: 2.5px solid var(--line); border-radius: 16px } footer { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 32px 0 56px; border-top: 1px solid var(--hair); font-size: 15px; color: var(--soft) }
+@media (max-width: 800px) { .side { grid-template-columns: 1fr } .side .scene { max-width: 420px } }
+@media (max-width: 600px) { .lanes li { grid-template-columns: 92px 1fr 62px; gap: 10px; font-size: 15px } .ups li { grid-template-columns: 1fr 76px } .ups span { grid-row: auto; grid-column: 1/-1 } .frame { border-radius: 14px } }
+@media (prefers-color-scheme: dark) { .leap path[fill=currentColor] { color: #0b0b0d; stroke: #fff; stroke-width: 5; paint-order: stroke } .scene .ink { stroke: #fff; stroke-width: 3.5; paint-order: stroke } .leap .disc { stroke: #fff; stroke-width: 0 } }
+</style>
+</head>
+<body>
+<header>{{logo}}Superfetcher<a href="https://github.com/ksmostofa/superfetcher">GitHub</a></header>
+<main>
+<div class="hero">
+  <h1>Fetches fast. Fetches less.</h1>
+  <p>A free, open source downloader for people and their AI agents. It checks every file it can, survives bad connections, and when you update something, it fetches only what changed.</p>
+  <div class="get"><div class="box"><code>curl -fsSL https://superfetcher.pages.dev/install | sh</code><button>Copy</button></div>
+  <p class="small">Linux and Mac. <a href="https://github.com/ksmostofa/superfetcher/releases/latest">Windows and other downloads</a></p></div>
+  {{leap}}
+  <div class="frame">
+    <h2>Race it</h2>
+    <p class="lede">{{verdict}}</p>
+    <div class="tabs" id="tabs"></div>
+    <ol class="lanes" id="lanes" aria-live="off"></ol>
+    <p class="small"><span id="about"></span> A replay of measured times: the middle of {{rounds}} rounds, on simulated lines on a GitHub server. <a href="https://github.com/ksmostofa/superfetcher/actions/workflows/benchmark.yml">Check it or run it yourself</a>.</p>
+  </div>
+</div>
+
+<section>
+  <div class="side"><div>
+  <h2>It already has most of it</h2>
+  <p class="lede">A new version is often mostly the same as the old one. Superfetcher finds those parts on your disk, fetches the rest, and proves the result against the published checksum.</p>
+  </div>{{got-it}}</div>
+  <ul class="ups">{{updates}}</ul>
+  <p class="small">Data downloaded for real updates, aria2 above and Superfetcher below in red. This works with ZIP-based files (.zip, .whl, .jar, .apk) that have a published checksum. Files packed as one block, such as .tar.gz, are downloaded in full.</p>
+</section>
+
+<section>
+  <h2>Paste a link. That’s it.</h2>
+  <img class="shot" src="app.png" width="1280" height="760" alt="Superfetcher showing a list of downloads" loading="lazy">
+  <div class="three">
+    <div><h3>It doesn’t give up</h3><p>Lost Wi-Fi, a crash, a stalled server: it carries on where it stopped. If a link expires, paste the new one.</p></div>
+    <div><h3>It doesn’t guess</h3><p>A file appears only when it is complete. Checksums from GitHub, PyPI, Hugging Face and checksum files are checked for you.</p></div>
+    <div><h3>Agents like it</h3><p>Run <code>superfetcher mcp</code> to give any AI agent a download tool, or add <code>--json</code> for output programs can read.</p></div>
+  </div>
+</section>
+
+<section class="end">
+  <h2>Go on, throw it something</h2>
+  <div class="get">{{dog}}<div class="box"><code>curl -fsSL https://superfetcher.pages.dev/install | sh</code><button>Copy</button></div></div>
+</section>
+</main>
+<footer><span>MIT licensed</span><a href="https://github.com/ksmostofa/superfetcher">Source</a><a href="https://github.com/ksmostofa/superfetcher/blob/main/README.md#limits">What it can’t do yet</a></footer>
+<script>
+document.querySelectorAll('.box button').forEach(b => b.onclick = async () => {
+  const c = b.previousElementSibling;
+  try { await navigator.clipboard.writeText(c.textContent); b.textContent = 'Copied' } catch { getSelection().selectAllChildren(c); b.textContent = 'Press Ctrl+C' }
+  setTimeout(() => b.textContent = 'Copy', 1800);
+});
+const race = {{race}}, $ = i => document.getElementById(i), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let run = 0;
+function start(n, play = !still) {
+  const { rows, about } = race[n], id = ++run, us = rows.find(r => r.tool === 'Superfetcher').seconds, fast = Math.min(...rows.map(r => r.seconds || 1e9));
+  const pace = fast / 2.6; // the winner takes 2.6 seconds on screen; everyone keeps their real proportions
+  [...$('tabs').children].forEach((b, i) => b.setAttribute('aria-pressed', i === n));
+  $('about').textContent = about[0].toUpperCase() + about.slice(1) + '.';
+  $('lanes').replaceChildren(...rows.map(r => { const li = document.createElement('li'); if (r.tool === 'Superfetcher') li.className = 'us'; li.innerHTML = '<span></span><div class="lane"><i></i></div><b></b>'; li.children[0].textContent = r.tool; return li }));
+  const t0 = performance.now();
+  (function step(t) {
+    if (id !== run) return;
+    const s = play ? Math.max(0, t - t0) / 1000 * pace : 1e9; let open = false;
+    rows.forEach((r, i) => { const li = $('lanes').children[i], done = !r.seconds || s >= r.seconds; li.querySelector('i').style.width = r.seconds ? Math.min(1, s / r.seconds) * 100 + '%' : 0; li.querySelector('b').textContent = !r.seconds ? 'failed' : (done ? r.seconds : s).toFixed(1) + ' s'; if (!done) open = true });
+    if (open && t - t0 < 14000) requestAnimationFrame(step); else if (open) start.end(n, id);
+  })(t0);
+}
+start.end = (n, id) => { if (id === run) start(n, false) };
+race.forEach((r, n) => { const b = document.createElement('button'); b.textContent = r.name; b.onclick = () => start(n); $('tabs').append(b) });
+start(0, false);
+new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { o.disconnect(); start(0) } }, { threshold: .6 }).observe($('lanes'));
+</script>
+</body>
+</html>
