@@ -46,12 +46,12 @@ Ten lines, ten everyday troubles, 10 downloaders. Superfetcher scores 93 of 100,
 |---:|---|---:|---:|---:|---:|---:|
 | 1 | Superfetcher | **93** | 75 | 100 | 99 | 97 |
 | 2 | Hydra | **87** | 59 | 90 | 99 | 99 |
-| 3 | axel | **87** | 74 | 80 | 98 | 94 |
-| 4 | FluxDown | **85** | 57 | 90 | 97 | 98 |
-| 5 | Gopeed | **85** | 56 | 90 | 98 | 97 |
-| 6 | Surge | **83** | 47 | 90 | 99 | 98 |
-| 7 | aria2 | **83** | 59 | 80 | 98 | 95 |
-| 8 | wget | **82** | 48 | 80 | 100 | 100 |
+| 3 | axel | **86** | 74 | 80 | 98 | 94 |
+| 4 | FluxDown | **86** | 58 | 90 | 97 | 98 |
+| 5 | Gopeed | **85** | 59 | 90 | 98 | 96 |
+| 6 | Surge | **83** | 47 | 90 | 99 | 97 |
+| 7 | aria2 | **83** | 60 | 80 | 98 | 94 |
+| 8 | wget | **82** | 48 | 80 | 100 | 99 |
 | 9 | Chrome | **80** | 40 | 80 | 99 | 100 |
 | 10 | curl | **79** | 48 | 70 | 99 | 100 |
 
@@ -59,48 +59,48 @@ Ten lines, ten everyday troubles, 10 downloaders. Superfetcher scores 93 of 100,
 
 | Line | Limit | Superfetcher | Hydra | axel | FluxDown | Gopeed | Surge | aria2 | wget | Chrome | curl |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Phone, 4G | 10.64 | **11.09** | 15.13 | **10.97** | 11.54 | 12.06 | 19.22 | 12.04 | 67.60 | 76.69 | 62.71 |
-| Cable | 10.53 | **10.64** | **10.71** | **10.67** | **10.90** | 11.02 | 12.35 | 11.98 | **10.60** | 11.59 | **10.61** |
-| Fibre | 10.49 | 11.90 | **10.68** | **10.67** | 10.87 | **10.78** | 15.31 | 15.04 | **10.54** | 15.04 | **10.54** |
-| Slow DSL | 10.56 | **10.64** | **10.84** | **10.73** | **10.82** | 10.92 | 10.89 | **10.72** | **10.55** | **10.77** | **10.55** |
-| Host with 4 connections at most | 10.53 | **10.68** | **10.71** | 11.01 | 16.57 | 14.08 | 11.85 | 11.11 | **10.61** | 11.01 | **10.61** |
-| Busy cafe Wi-Fi | 10.61 | **11.36** | 18.58 | **11.11** | 11.92 | 12.43 | 26.96 | 12.52 | 72.09 | 73.12 | 74.36 |
-| Another continent | 11.12 | **13.87** | 48.28 | 16.94 | 16.17 | 22.12 | 32.22 | 21.14 | failed | failed | failed |
-| Satellite, high orbit | 12.26 | **19.64** | 23.30 | 23.58 | 36.99 | 23.89 | 30.86 | 24.64 | 23.05 | 23.46 | 23.06 |
-| Satellite, low orbit | 10.59 | **12.46** | 62.82 | 17.37 | 35.58 | 19.55 | 31.20 | 19.77 | failed | failed | failed |
-| Host with 1 MB/s per connection | 10.53 | **10.97** | 31.39 | **10.68** | 12.86 | 11.06 | 12.85 | 11.84 | 125.07 | 125.50 | 125.07 |
+| Phone, 4G | 10.64 | **11.22** | 16.68 | **10.94** | 11.49 | 11.97 | 17.97 | 11.96 | 70.77 | 66.94 | 68.98 |
+| Host with 4 connections at most | 10.53 | **10.69** | **10.79** | 11.13 | 16.53 | 13.45 | 12.10 | 12.74 | **10.61** | 11.62 | **10.61** |
+| Cable | 10.53 | **10.61** | **10.79** | **10.70** | **10.89** | 11.00 | 12.10 | 11.68 | **10.60** | 11.68 | **10.61** |
+| Busy cafe Wi-Fi | 10.61 | 11.62 | 18.02 | **11.27** | 11.84 | 11.92 | 26.72 | 12.37 | 68.40 | 68.97 | 68.98 |
+| Another continent | 11.12 | **13.57** | 56.96 | 16.53 | 16.16 | 21.24 | 27.72 | 21.06 | failed | failed | failed |
+| Fibre | 10.49 | 11.88 | **10.65** | **10.68** | 10.87 | **10.79** | 15.06 | 14.98 | **10.53** | 14.88 | **10.54** |
+| Satellite, high orbit | 12.26 | **21.58** | 22.89 | 23.77 | 37.62 | 25.11 | 31.37 | 23.67 | 23.05 | 23.16 | 23.06 |
+| Satellite, low orbit | 10.59 | **12.42** | 65.32 | 17.30 | 32.37 | 19.39 | 29.95 | 19.48 | failed | failed | failed |
+| Host with 1 MB/s per connection | 10.53 | **10.94** | 31.39 | **10.67** | 12.75 | 11.02 | 12.60 | 11.87 | 125.07 | 125.48 | 125.08 |
+| Slow DSL | 10.56 | **10.64** | **10.76** | **10.73** | **10.76** | 11.09 | 10.88 | **10.70** | **10.55** | **10.64** | **10.56** |
 
 **Seconds for a document (2 MB)**
 
 | Line | Limit | Superfetcher | Hydra | axel | FluxDown | Gopeed | Surge | aria2 | wget | Chrome | curl |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Phone, 4G | 0.85 | **1.10** | 1.35 | 1.39 | 3.71 | 2.36 | 3.70 | 1.78 | 1.80 | 2.72 | 2.76 |
-| Cable | 0.24 | 0.34 | 0.36 | **0.28** | 0.41 | 0.68 | 0.59 | 0.49 | 0.32 | 0.40 | 0.32 |
-| Fibre | 0.06 | **0.11** | 0.14 | 0.15 | 0.18 | 0.32 | 0.30 | 0.15 | **0.11** | 0.27 | **0.11** |
-| Slow DSL | 2.89 | **2.94** | 3.01 | 3.05 | 2.98 | 3.15 | 3.12 | 2.98 | **2.89** | 3.02 | **2.89** |
-| Host with 4 connections at most | 0.24 | 0.41 | 0.36 | 0.76 | 0.40 | 0.71 | 0.59 | 0.48 | **0.32** | 0.62 | **0.32** |
-| Busy cafe Wi-Fi | 1.82 | 2.87 | 2.56 | **2.29** | 9.97 | 5.10 | 10.72 | 5.45 | 9.82 | 11.37 | 9.23 |
-| Another continent | 0.83 | **1.61** | 2.51 | 1.80 | 2.10 | 3.90 | 3.17 | 2.98 | 2.00 | 2.27 | 2.05 |
-| Satellite, high orbit | 2.22 | **4.23** | 7.94 | 4.40 | 5.53 | 9.83 | 8.07 | 7.47 | 5.45 | 5.56 | 5.45 |
-| Satellite, low orbit | 0.30 | 0.97 | **0.84** | **0.84** | 4.56 | 1.38 | 3.65 | 1.66 | 3.51 | 2.28 | 2.24 |
-| Host with 1 MB/s per connection | 0.24 | 0.51 | 0.65 | **0.29** | 2.15 | 1.33 | 2.35 | 1.20 | 2.07 | 2.28 | 2.08 |
+| Phone, 4G | 0.85 | **1.18** | **1.19** | 1.30 | 2.36 | 1.56 | 3.18 | 1.71 | 3.54 | 3.24 | 2.26 |
+| Host with 4 connections at most | 0.24 | 0.41 | 0.35 | 0.76 | 0.39 | 0.63 | 0.59 | 0.48 | **0.31** | 0.48 | **0.31** |
+| Cable | 0.24 | 0.33 | 0.36 | **0.29** | 0.39 | 0.62 | 0.59 | 0.49 | 0.32 | 0.46 | 0.32 |
+| Busy cafe Wi-Fi | 1.82 | **2.56** | 2.68 | **2.56** | 10.64 | 4.19 | 11.45 | 5.75 | 9.00 | 11.59 | 10.53 |
+| Another continent | 0.83 | **1.58** | 2.58 | 1.83 | 2.09 | 3.75 | 3.68 | 2.96 | 2.22 | 2.15 | 2.23 |
+| Fibre | 0.06 | **0.11** | 0.14 | 0.15 | 0.19 | 0.34 | 0.29 | 0.14 | **0.11** | 0.24 | **0.11** |
+| Satellite, high orbit | 2.22 | **4.43** | 7.95 | **4.40** | 5.54 | 9.93 | 8.08 | 7.46 | 5.45 | 5.56 | 5.45 |
+| Satellite, low orbit | 0.30 | 1.15 | 0.98 | **0.73** | 2.95 | 1.10 | 4.40 | 1.15 | 1.73 | 4.67 | 2.48 |
+| Host with 1 MB/s per connection | 0.24 | 0.51 | 0.65 | **0.28** | 2.14 | 1.28 | 2.34 | 1.11 | 2.07 | 2.15 | 2.07 |
+| Slow DSL | 2.89 | 2.97 | 3.00 | 3.05 | 2.97 | 3.23 | 3.13 | **2.95** | **2.88** | 2.98 | **2.89** |
 
 **Trouble: seconds until the right file**
 
 | What happens | Superfetcher | Hydra | axel | FluxDown | Gopeed | Surge | aria2 | wget | Chrome | curl |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Nothing goes wrong | 4.2 | 4.1 | 4.1 | 4.3 | 4.4 | 4.5 | 4.2 | 4.1 | 4.8 | 4.2 |
-| The computer loses power halfway | 4.7 | 6.5 | 6.5 | 6.7 | 6.8 | 6.7 | 6.6 | 4.5 | 7.7 | 4.5 |
-| Wi-Fi drops out for 6 seconds | 10.0 | 8.6 | 7.9 | 9.5 | 8.0 | 10.8 | 10.4 | 10.2 | 16.3 | 12.0 |
-| The server hangs up every 1.5 MB | 4.2 | 4.4 | 4.1 | 4.8 | 4.3 | 5.5 | 4.2 | 14.3 | gave up | gave up |
-| One connection goes quiet and stays quiet | 4.9 | 5.4 | 45.5 | 7.3 | 16.9 | 4.3 | 10.7 | 4.2 | 4.8 | 4.2 |
-| The server refuses more than 3 connections | 4.2 | 4.2 | 4.5 | 8.2 | 7.8 | 4.8 | 5.2 | 4.2 | 4.9 | 4.1 |
-| The server cannot resume | 4.2 | 4.2 | 4.1 | 4.4 | 4.3 | 4.6 | 4.5 | 4.1 | 4.9 | 4.1 |
-| The file is replaced while downloading | 8.9 | 4.2 | 4.1 | 6.4 | 4.3 | 4.4 | 4.2 | 4.1 | 4.8 | 4.2 |
-| An older file with the same name is already there | 4.2 | 4.1 | gave up | 4.2 | 4.6 | 4.3 | WRONG FILE | WRONG FILE | 4.9 | WRONG FILE |
+| Nothing goes wrong | 4.2 | 4.1 | 4.1 | 4.4 | 4.8 | 4.3 | 4.1 | 4.2 | 4.9 | 4.2 |
+| The computer loses power halfway | 4.7 | 6.5 | 6.5 | 6.7 | 7.0 | 6.7 | 6.4 | 4.5 | 8.0 | 4.5 |
+| Wi-Fi drops out for 6 seconds | 9.9 | 8.5 | 7.9 | 9.5 | 8.1 | 10.6 | 10.4 | 10.2 | 16.4 | 11.8 |
+| The server hangs up every 1.5 MB | 4.2 | 4.4 | 4.1 | 4.8 | 4.4 | 5.5 | 4.1 | 14.3 | gave up | gave up |
+| One connection goes quiet and stays quiet | 4.9 | 5.4 | 45.3 | 7.5 | 16.9 | 4.3 | 10.6 | 4.2 | 4.8 | 4.2 |
+| The server refuses more than 3 connections | 4.2 | 4.2 | 4.6 | 8.2 | 7.7 | 4.6 | 5.2 | 4.2 | 4.8 | 4.1 |
+| The server cannot resume | 4.2 | 4.2 | 4.2 | 4.3 | 4.4 | 4.3 | 4.4 | 4.2 | 4.8 | 4.1 |
+| The file is replaced while downloading | 8.9 | 4.1 | 4.1 | 6.4 | 4.4 | 4.3 | 4.1 | 4.1 | 5.0 | 4.1 |
+| An older file with the same name is already there | 4.2 | 4.1 | gave up | 4.2 | 4.4 | 4.3 | WRONG FILE | WRONG FILE | 4.8 | WRONG FILE |
 | The file arrives damaged, and a checksum is published beside it | 4.2 | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE |
 
-Middle result of 3 rounds; bold is the best, or within 3% of it. These are simulated lines on a GitHub server. [The rules](docs/BENCHMARK.md) were written before the first run, and [every single result](bench/v1.json) is public.
+Middle result of 5 rounds; bold is the best, or within 3% of it. These are simulated lines on a GitHub server. [The rules](docs/BENCHMARK.md) were written before the first run, and [every single result](bench/v1.json) is public.
 
 **Check it on your own network:** press the stopwatch in the app, or run `superfetcher race`. It races every downloader it finds on your computer, with the same real files, in random order. To repeat the table above, fork the project and press *Run workflow*.
 
