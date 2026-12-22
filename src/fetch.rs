@@ -178,7 +178,7 @@ impl Job {
                     s.target = s.ceiling;
                     s.busy = Instant::now();
                 }
-                tuner.step(&mut s);
+                tuner.step(&mut s, self.size);
                 let left = self.size - s.done.total();
                 let useful = (left / MIN_SPLIT + 1).min(s.target as u64) as usize;
                 while s.workers < useful {
@@ -365,7 +365,7 @@ struct Tuner {
 }
 
 impl Tuner {
-    fn step(&mut self, s: &mut State) {
+    fn step(&mut self, s: &mut State, size: u64) {
         // Long enough for several round trips, so slow starts can show themselves.
         let window = Duration::from_secs_f64((s.delay * 6.).clamp(0.25, 1.));
         let Some((at, net)) = self.mark else {
@@ -392,7 +392,8 @@ impl Tuner {
                 s.trial = false;
                 self.rest = Duration::from_secs(20);
             }
-            _ if s.target < s.ceiling => {
+            // A trial takes a while to pay off. Near the end it only gets in the way.
+            _ if s.target < s.ceiling && (size - s.done.total()) as f64 > rate * 4. => {
                 self.before = Some((s.target, rate));
                 s.target = (s.target * 2).min(s.ceiling);
                 s.trial = true;
