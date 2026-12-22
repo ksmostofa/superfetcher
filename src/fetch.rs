@@ -1,6 +1,6 @@
 //! Fetches the missing ranges of one file over an adaptive number of connections.
 //!
-//! Workers take pieces of about four seconds' work from a shared list. When it
+//! Workers take pieces from a shared list, largest first. When it
 //! runs dry they split the slowest worker's remainder, and near the end they
 //! duplicate it, so one bad connection cannot hold up the finish. Connections
 //! are added only while they raise throughput.
@@ -9,12 +9,13 @@ use std::{
     collections::HashMap,
     fs::File,
     io::Read,
-    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}},
+    sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::SeqCst}},
     thread,
     time::{Duration, Instant},
 };
 
-const MIN_PIECE: u64 = 1 << 20;
+const EXPIRED: &str = "This link no longer works. Paste a new one to continue where it stopped";
+
 const MAX_PIECE: u64 = 64 << 20;
 const MIN_SPLIT: u64 = 256 << 10;
 const STALL: Duration = Duration::from_secs(12);
@@ -22,6 +23,32 @@ const STALL: Duration = Duration::from_secs(12);
 const PATIENCE: Duration = Duration::from_secs(60);
 
 pub static STOP: AtomicBool = AtomicBool::new(false);
+/// Bytes per second for the whole program; 0 means no limit. May change at any time.
+pub static LIMIT: AtomicU64 = AtomicU64::new(0);
+
+/// How much to read at once. Small under a limit, so every connection keeps moving.
+pub fn gulp(buf: &mut [u8]) -> &mut [u8] {
+    let n = if LIMIT.load(SeqCst) > 0 { buf.len().min(8 << 10) } else { buf.len() };
+    &mut buf[..n]
+}
+
+/// Call after receiving `n` bytes: waits until the limit allows more.
+pub fn throttle(n: usize) {
+    static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
+    let limit = LIMIT.load(SeqCst);
+    if limit == 0 {
+        return;
+    }
+    let until = {
+        let mut next = NEXT.lock().unwrap();
+        let at = next.unwrap_or_else(Instant::now).max(Instant::now()) + Duration::from_secs_f64(n as f64 / limit as f64);
+        *next = Some(at);
+        at
+    };
+    while !STOP.load(SeqCst) && LIMIT.load(SeqCst) == limit && let Some(left) = until.checked_duration_since(Instant::now()) {
+        thread::sleep(left.min(Duration::from_millis(50)));
+    }
+}
 
 struct Active {
     pos: u64,
@@ -75,7 +102,7 @@ impl Job {
         todo.reverse();
         let now = Instant::now();
         let s = State {
-            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, target: 4.min(max), ceiling: max,
+            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, target: 8.min(max), ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -201,7 +228,16 @@ impl Job {
                 if c == 401 || c == 403 || c == 404 || c == 410 {
                     // Signed links expire; ask the original address for a new one.
                     if let Ok(o) = self.net.open(&src.origin, Some((a, a + 1)), None) {
+                        let ok = o.res.status().is_success();
                         *src.url.lock().unwrap() = o.url;
+                        // Some servers say 403 when they mean "too many connections".
+                        let alone = self.s.lock().unwrap().active.len() <= 1;
+                        if !ok && !alone {
+                            return Err(Trouble::Busy(Duration::from_secs(1)));
+                        }
+                        if !ok {
+                            return Err(Trouble::Fatal(Fail { code: NETWORK, msg: EXPIRED.into() }));
+                        }
                     }
                 }
                 Err(Trouble::Retry(format!("The server answered {c}")))
@@ -210,9 +246,10 @@ impl Job {
     }
 
     fn copy(&self, id: u64, mut body: Box<dyn Read + Send>) -> Result<(), Trouble> {
-        let mut buf = vec![0; 128 << 10];
+        let mut buf = vec![0; 256 << 10];
         loop {
-            let n = body.read(&mut buf).map_err(|e| Trouble::Retry(e.to_string()))?;
+            let n = body.read(gulp(&mut buf)).map_err(|e| Trouble::Retry(e.to_string()))?;
+            throttle(n);
             let (pos, end) = {
                 let mut s = self.s.lock().unwrap();
                 s.net += n as u64;
@@ -313,15 +350,15 @@ struct Tuner {
 
 impl Tuner {
     fn step(&mut self, s: &mut State) {
-        // New connections start slowly, so ignore the first second after a change.
-        if self.since.elapsed() < self.rest + Duration::from_secs(1) {
+        // New connections start slowly, so ignore the first moments after a change.
+        if self.since.elapsed() < self.rest + Duration::from_millis(700) {
             return;
         }
         let Some((at, net)) = self.mark else {
             self.mark = Some((Instant::now(), s.net));
             return;
         };
-        if at.elapsed() < Duration::from_millis(1500) {
+        if at.elapsed() < Duration::from_secs(1) {
             return;
         }
         let rate = (s.net - net) as f64 / at.elapsed().as_secs_f64();
@@ -370,12 +407,14 @@ impl State {
 
     fn take(&mut self) -> Option<(u64, u64, u64)> {
         if let Some((a, b)) = self.todo.pop() {
+            // Hand out big pieces first and smaller ones as the work runs out, so
+            // everyone finishes together and little needs splitting: cutting a
+            // request short wastes whatever is already on its way. But no piece so
+            // small that the round trip to ask for it matters.
             let speed = self.active.values().map(Active::speed).fold(0., f64::max);
-            // Shrink pieces as the work runs out, so little needs splitting later:
-            // cutting a request short wastes whatever is already on its way.
             let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
-            let share = (waiting / (2 * self.target.max(1) as u64)).max(MIN_SPLIT);
-            let len = ((speed * 4.) as u64).clamp(MIN_PIECE, MAX_PIECE).min(share);
+            let least = (speed * 0.7) as u64;
+            let len = (waiting / (2 * self.target.max(1) as u64)).max(least).clamp(MIN_SPLIT, MAX_PIECE);
             // Do not leave a crumb behind.
             let cut = if b - a > len + len / 4 { a + len } else { b };
             if cut < b {
@@ -395,7 +434,9 @@ impl State {
             return None; // it may finish before help could arrive
         }
         if end - pos >= 2 * MIN_SPLIT {
-            let mid = pos + (end - pos) / 2;
+            // Leave it what it can finish in the same time as everyone else.
+            let own = (slow.speed() * fair.max(0.5)) as u64;
+            let mid = pos + own.clamp(MIN_SPLIT / 4, (end - pos) / 2);
             slow.end = mid;
             return Some((self.begin(mid, end), mid, end));
         }

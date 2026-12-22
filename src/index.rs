@@ -76,7 +76,7 @@ impl Entry {
         match stamp(&self.path) {
             Some((size, _)) if size != self.size => false,
             Some((_, s)) if s == self.stamp => true,
-            Some(_) => sha256_file(&self.path).is_ok_and(|h| h == self.sha256),
+            Some(_) => !self.sha256.is_empty() && sha256_file(&self.path).is_ok_and(|h| h == self.sha256),
             None => false,
         }
     }

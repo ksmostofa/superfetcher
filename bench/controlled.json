@@ -6,231 +6,231 @@
    "round": 0,
    "tool": "curl",
    "seconds": 8.65,
-   "network_bytes": 40592274,
+   "network_bytes": 40593702,
    "ok": true
   },
   {
    "line": "steady: 40 Mbit/s, 40 ms",
    "round": 0,
    "tool": "aria2 (16 connections)",
-   "seconds": 9.0,
-   "network_bytes": 41104736,
+   "seconds": 8.85,
+   "network_bytes": 41203461,
    "ok": true
   },
   {
    "line": "steady: 40 Mbit/s, 40 ms",
    "round": 0,
    "tool": "superfetcher",
-   "seconds": 12.76,
-   "network_bytes": 54743869,
-   "ok": true
-  },
-  {
-   "line": "steady: 40 Mbit/s, 40 ms",
-   "round": 1,
-   "tool": "aria2 (16 connections)",
    "seconds": 8.8,
-   "network_bytes": 41118580,
+   "network_bytes": 40794220,
+   "ok": true
+  },
+  {
+   "line": "steady: 40 Mbit/s, 40 ms",
+   "round": 1,
+   "tool": "aria2 (16 connections)",
+   "seconds": 9.04,
+   "network_bytes": 41144376,
    "ok": true
   },
   {
    "line": "steady: 40 Mbit/s, 40 ms",
    "round": 1,
    "tool": "superfetcher",
-   "seconds": 12.86,
-   "network_bytes": 55591254,
+   "seconds": 8.79,
+   "network_bytes": 40804465,
    "ok": true
   },
   {
    "line": "steady: 40 Mbit/s, 40 ms",
    "round": 1,
    "tool": "curl",
-   "seconds": 8.65,
-   "network_bytes": 40593306,
+   "seconds": 8.64,
+   "network_bytes": 40593170,
    "ok": true
   },
   {
    "line": "steady: 40 Mbit/s, 40 ms",
    "round": 2,
    "tool": "superfetcher",
-   "seconds": 12.46,
-   "network_bytes": 54451886,
+   "seconds": 8.74,
+   "network_bytes": 40781555,
    "ok": true
   },
   {
    "line": "steady: 40 Mbit/s, 40 ms",
    "round": 2,
+   "tool": "curl",
+   "seconds": 8.65,
+   "network_bytes": 40592444,
+   "ok": true
+  },
+  {
+   "line": "steady: 40 Mbit/s, 40 ms",
+   "round": 2,
+   "tool": "aria2 (16 connections)",
+   "seconds": 8.94,
+   "network_bytes": 41119558,
+   "ok": true
+  },
+  {
+   "line": "steady: 40 Mbit/s, 40 ms",
+   "round": 3,
    "tool": "curl",
    "seconds": 8.6,
-   "network_bytes": 40593434,
-   "ok": true
-  },
-  {
-   "line": "steady: 40 Mbit/s, 40 ms",
-   "round": 2,
-   "tool": "aria2 (16 connections)",
-   "seconds": 9.05,
-   "network_bytes": 41125730,
-   "ok": true
-  },
-  {
-   "line": "steady: 40 Mbit/s, 40 ms",
-   "round": 3,
-   "tool": "curl",
-   "seconds": 8.65,
-   "network_bytes": 40592246,
+   "network_bytes": 40592906,
    "ok": true
   },
   {
    "line": "steady: 40 Mbit/s, 40 ms",
    "round": 3,
    "tool": "aria2 (16 connections)",
-   "seconds": 8.9,
-   "network_bytes": 41123716,
+   "seconds": 8.85,
+   "network_bytes": 41159537,
    "ok": true
   },
   {
    "line": "steady: 40 Mbit/s, 40 ms",
    "round": 3,
    "tool": "superfetcher",
-   "seconds": 13.01,
-   "network_bytes": 56918746,
+   "seconds": 8.8,
+   "network_bytes": 40784782,
    "ok": true
   },
   {
    "line": "steady: 40 Mbit/s, 40 ms",
    "round": 4,
-   "tool": "aria2 (16 connections)",
-   "seconds": 8.74,
-   "network_bytes": 41101398,
-   "ok": true
-  },
-  {
-   "line": "steady: 40 Mbit/s, 40 ms",
-   "round": 4,
-   "tool": "superfetcher",
-   "seconds": 13.18,
-   "network_bytes": 54382300,
-   "ok": true
-  },
-  {
-   "line": "steady: 40 Mbit/s, 40 ms",
-   "round": 4,
-   "tool": "curl",
-   "seconds": 8.65,
-   "network_bytes": 40592312,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 0,
-   "tool": "curl",
-   "seconds": 8.7,
-   "network_bytes": 40598516,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 0,
    "tool": "aria2 (16 connections)",
    "seconds": 8.95,
-   "network_bytes": 41174695,
+   "network_bytes": 41092306,
+   "ok": true
+  },
+  {
+   "line": "steady: 40 Mbit/s, 40 ms",
+   "round": 4,
+   "tool": "superfetcher",
+   "seconds": 8.81,
+   "network_bytes": 40782951,
+   "ok": true
+  },
+  {
+   "line": "steady: 40 Mbit/s, 40 ms",
+   "round": 4,
+   "tool": "curl",
+   "seconds": 8.66,
+   "network_bytes": 40594820,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 0,
+   "tool": "curl",
+   "seconds": 8.72,
+   "network_bytes": 40593500,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 0,
+   "tool": "aria2 (16 connections)",
+   "seconds": 9.03,
+   "network_bytes": 41096588,
    "ok": true
   },
   {
    "line": "lossy: same with 1% loss",
    "round": 0,
    "tool": "superfetcher",
-   "seconds": 13.52,
-   "network_bytes": 54725067,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 1,
-   "tool": "aria2 (16 connections)",
-   "seconds": 9.05,
-   "network_bytes": 41192597,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 1,
-   "tool": "superfetcher",
-   "seconds": 12.71,
-   "network_bytes": 54628777,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 1,
-   "tool": "curl",
-   "seconds": 8.7,
-   "network_bytes": 40605446,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 2,
-   "tool": "superfetcher",
-   "seconds": 14.35,
-   "network_bytes": 54947260,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 2,
-   "tool": "curl",
-   "seconds": 8.65,
-   "network_bytes": 40593966,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 2,
-   "tool": "aria2 (16 connections)",
-   "seconds": 9.1,
-   "network_bytes": 41233245,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 3,
-   "tool": "curl",
-   "seconds": 8.7,
-   "network_bytes": 40593830,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 3,
-   "tool": "aria2 (16 connections)",
    "seconds": 8.8,
-   "network_bytes": 41093281,
+   "network_bytes": 40864169,
    "ok": true
   },
   {
    "line": "lossy: same with 1% loss",
-   "round": 3,
-   "tool": "superfetcher",
-   "seconds": 13.57,
-   "network_bytes": 58707615,
-   "ok": true
-  },
-  {
-   "line": "lossy: same with 1% loss",
-   "round": 4,
+   "round": 1,
    "tool": "aria2 (16 connections)",
    "seconds": 9.2,
-   "network_bytes": 41887729,
+   "network_bytes": 41291961,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 1,
+   "tool": "superfetcher",
+   "seconds": 8.9,
+   "network_bytes": 40818389,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 1,
+   "tool": "curl",
+   "seconds": 8.64,
+   "network_bytes": 40601552,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 2,
+   "tool": "superfetcher",
+   "seconds": 8.82,
+   "network_bytes": 40823102,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 2,
+   "tool": "curl",
+   "seconds": 8.77,
+   "network_bytes": 40596206,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 2,
+   "tool": "aria2 (16 connections)",
+   "seconds": 9.08,
+   "network_bytes": 41248262,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 3,
+   "tool": "curl",
+   "seconds": 8.7,
+   "network_bytes": 40603466,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 3,
+   "tool": "aria2 (16 connections)",
+   "seconds": 9.25,
+   "network_bytes": 41102153,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 3,
+   "tool": "superfetcher",
+   "seconds": 8.95,
+   "network_bytes": 40827735,
+   "ok": true
+  },
+  {
+   "line": "lossy: same with 1% loss",
+   "round": 4,
+   "tool": "aria2 (16 connections)",
+   "seconds": 9.36,
+   "network_bytes": 41231889,
    "ok": true
   },
   {
    "line": "lossy: same with 1% loss",
    "round": 4,
    "tool": "superfetcher",
-   "seconds": 13.27,
-   "network_bytes": 55264049,
+   "seconds": 8.85,
+   "network_bytes": 40818956,
    "ok": true
   },
   {
@@ -238,7 +238,7 @@
    "round": 4,
    "tool": "curl",
    "seconds": 8.7,
-   "network_bytes": 40596602,
+   "network_bytes": 40587824,
    "ok": true
   }
  ]

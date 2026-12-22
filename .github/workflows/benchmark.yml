@@ -1,0 +1,24 @@
+name: benchmark
+# Anyone can rerun this from the Actions tab of a fork.
+on:
+  workflow_dispatch:
+    inputs:
+      rounds: { default: '5' }
+      line: { default: '', description: 'part of a line name, or empty for all' }
+      tool: { default: '', description: 'part of a tool name, or empty for all' }
+permissions:
+  contents: read
+jobs:
+  race:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable && cargo build --release --locked
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq aria2 iproute2 "linux-modules-extra-$(uname -r)" && sudo modprobe sch_netem
+      - run: sh bench/get-rivals.sh "$PWD/rivals"
+      - run: |
+          nproc; grep -m1 'model name' /proc/cpuinfo; aria2c --version | head -1; curl --version | head -1
+          sudo env RIVALS="$PWD/rivals" PATH="$PATH" python3 -u bench/controlled.py --rounds '${{ inputs.rounds }}' --line '${{ inputs.line }}' --tool '${{ inputs.tool }}' | tee race.txt
+          { echo '```'; cat race.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: results, path: bench/controlled.json }

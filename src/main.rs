@@ -7,10 +7,9 @@ mod ui;
 mod util;
 mod zip;
 
-use fetch::{Job, STOP, Source};
+use fetch::{Job, LIMIT, STOP, Source, gulp, throttle};
 use net::*;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -37,6 +36,8 @@ superfetcher: a downloader that skips the bytes you already have
       --from FILE        an older version to reuse parts of (ZIP-based formats)
       --mirror URL       another source for the same file; needs a known checksum
   -c, --connections N    most connections to use (default 32)
+      --limit SPEED      most to use per second, like 500K or 2M
+      --replaces URL     continue a download whose link expired, using this new one
       --fresh            download everything, reuse nothing
       --json             one JSON object per line on stdout
   -q, --quiet            print only errors
@@ -57,12 +58,27 @@ struct Opts {
     sha256: Option<String>,
     from: Option<PathBuf>,
     mirrors: Vec<String>,
+    replaces: Option<String>,
     connections: usize,
     fresh: bool,
     json: bool,
     quiet: bool,
     /// Run by the app or the agent server: a closed stdin means pause.
     child: bool,
+}
+
+/// "500K" or "2M" or "1.5 MB/s" as bytes per second.
+fn speed(s: &str) -> Option<u64> {
+    let s = s.trim().to_uppercase();
+    let s = s.trim_end_matches("/S").trim_end_matches('B').trim();
+    let (n, unit) = match s.chars().last()? {
+        'K' => (&s[..s.len() - 1], 1e3),
+        'M' => (&s[..s.len() - 1], 1e6),
+        'G' => (&s[..s.len() - 1], 1e9),
+        _ => (s, 1.),
+    };
+    let n: f64 = n.trim().parse().ok()?;
+    (n.is_finite() && n >= 0.).then_some((n * unit) as u64)
 }
 
 fn parse() -> Res<Opts> {
@@ -93,6 +109,11 @@ fn parse() -> Res<Opts> {
             },
             "--" => o.urls.extend(args.by_ref()),
             "--child" => o.child = true,
+            "--limit" => match speed(&value()?) {
+                Some(n) => LIMIT.store(n, SeqCst),
+                None => return fail(USAGE, "A speed looks like 500K or 2M"),
+            },
+            "--replaces" => o.replaces = Some(value()?),
             "--fresh" => o.fresh = true,
             "--json" => o.json = true,
             "-q" | "--quiet" => o.quiet = true,
@@ -153,7 +174,12 @@ fn main() {
     });
     if o.child {
         thread::spawn(|| {
-            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            // The parent may change the speed limit; when it hangs up, pause.
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                if let Some(n) = line.strip_prefix("limit ").and_then(|n| n.parse().ok()) {
+                    LIMIT.store(n, SeqCst);
+                }
+            }
             STOP.store(true, SeqCst);
         });
     }
@@ -175,8 +201,8 @@ fn main() {
     exit(code);
 }
 
-/// The first request asks for the first megabyte, so small files need only one.
-const PROBE: u64 = 1 << 20;
+/// How much the first request asks for. Small files need no other.
+const PROBE: u64 = 4 << 20;
 
 fn probe(net: &Net, url: &str, ask: u64) -> Res<Opened> {
     let mut last = String::new();
@@ -196,7 +222,7 @@ fn probe(net: &Net, url: &str, ask: u64) -> Res<Opened> {
                     _ => last = "The server rejected the request".into(),
                 },
                 404 | 410 => return fail(NOT_FOUND, "The server has no such file"),
-                c @ (401 | 403) => return fail(NETWORK, format!("The server refused access ({c})")),
+                c @ (401 | 403) => return fail(NETWORK, format!("The server refused access ({c}). If the link expired, paste a new one")),
                 c => last = format!("The server answered {c}"),
             },
         }
@@ -296,12 +322,20 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     };
     let how = |published: bool| if o.sha256.is_some() { Some("given") } else { published.then_some("published") };
 
-    let tmp = |ext: &str| {
-        let id = hex(&Sha256::digest(url.as_bytes())[..5]);
+    let tmp = |url: &str, ext: &str| {
+        let mut id = Sha::new();
+        id.update(url.as_bytes());
+        let id = &id.hex()[..10];
         let base: String = shown.chars().take(60).collect();
         dir.join(format!(".{base}.{id}.{ext}"))
     };
-    let (part, notes) = (tmp("part"), tmp("part.json"));
+    let (part, notes) = (tmp(url, "part"), tmp(url, "part.json"));
+    if let Some(old) = o.replaces.as_deref().filter(|_| !part.exists()) {
+        // The notes still decide whether it is really the same file.
+        for ext in ["part.json", "part"] {
+            let _ = fs::rename(tmp(old, ext), tmp(url, ext));
+        }
+    }
 
     // Best case: this exact file is already on this computer. Either its checksum
     // says so, or the server gives the same address the same strong ETag as before.
@@ -360,7 +394,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
             file.set_len(0)?;
             file.set_len(size)?;
         }
-        if sum.is_some() && done.0.is_empty() && size > 4 * PROBE {
+        if sum.is_some() && done.0.is_empty() && size > PROBE {
             for old in &olds {
                 match reuse(net, &first.url, tag.as_deref(), size, old, &file) {
                     Ok(Some((copied, cost, dir_range))) => {
@@ -398,12 +432,16 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         loop {
             let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), o.connections);
             let over = Arc::new(AtomicBool::new(false));
+            let enough = Arc::new(AtomicBool::new(false));
             // Hash the finished front of the file while the rest is still arriving.
             let hash = {
-                let (job, over, file) = (job.clone(), over.clone(), file.try_clone()?);
+                let (job, over, enough, file) = (job.clone(), over.clone(), enough.clone(), file.try_clone()?);
                 thread::spawn(move || -> std::io::Result<String> {
-                    let (mut h, mut at, mut buf) = (Sha256::new(), 0, vec![0; 1 << 20]);
+                    let (mut h, mut at, mut buf) = (Sha::new(), 0, vec![0; 1 << 20]);
                     while at < size {
+                        if enough.load(SeqCst) {
+                            return Err(std::io::ErrorKind::Interrupted.into());
+                        }
                         let ready = job.front();
                         if ready - at < buf.len() as u64 && ready < size {
                             if over.load(SeqCst) {
@@ -417,7 +455,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                         h.update(&buf[..n]);
                         at += n as u64;
                     }
-                    Ok(hex(&h.finalize()))
+                    Ok(h.hex())
                 })
             };
             // Held while writing the notes, and set once they must not come back.
@@ -464,6 +502,15 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                 ui.say(&format!("Paused at {pct}%. Run it again to continue."));
                 return Err(f);
             }
+            if sum.is_none() {
+                sum = later.take().and_then(wait);
+            }
+            if sum.is_none() && !o.json {
+                // Nothing to compare with, so do not make anyone wait for it.
+                enough.store(true, SeqCst);
+                hashed = Some(String::new());
+                break;
+            }
             hashed = Some(hash.join().map_err(|_| Fail { code: DISK, msg: "Could not read the file back".into() })??);
             if reused.0.is_empty() {
                 break;
@@ -496,7 +543,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     };
 
     if sum.is_none() {
-        sum = later.and_then(wait);
+        sum = later.take().and_then(wait);
     }
     let got = match hashed {
         Some(h) => h,
@@ -580,7 +627,8 @@ fn stream(mut body: impl Read + Send + 'static, file: &File, ui: &mut Ui, total:
     let t = thread::spawn(move || -> Res<()> {
         let mut buf = vec![0; 256 << 10];
         loop {
-            let n = body.read(&mut buf).or_else(|e| fail(NETWORK, e.to_string()))?;
+            let n = body.read(gulp(&mut buf)).or_else(|e| fail(NETWORK, e.to_string()))?;
+            throttle(n);
             if n == 0 {
                 return Ok(());
             }

@@ -61,7 +61,28 @@ impl Queue {
     fn item(&mut self, id: u64) -> Option<&mut Value> {
         self.items.iter_mut().find(|i| i["id"] == id)
     }
+    /// Splits the total speed limit between the downloads that are running.
+    fn share_limit(&mut self) {
+        let total = self.settings["limit"].as_u64().unwrap_or(0);
+        let each = if total == 0 { 0 } else { (total / self.running.len().max(1) as u64).max(1) };
+        for c in self.running.values_mut() {
+            if let Some(i) = &mut c.stdin {
+                let _ = writeln!(i, "limit {each}");
+            }
+        }
+    }
     fn add(&mut self, url: &str) {
+        // A new link for a file that stopped partway carries on with it.
+        let name = crate::net::url_name(url);
+        let stuck = self.items.iter_mut().find(|i| {
+            i["state"] == "failed" && i["url"] != url && i["done"].as_u64() > Some(0) && crate::net::url_name(i["url"].as_str().unwrap_or("")) == name
+        });
+        if let Some(i) = stuck {
+            i["replaces"] = i["url"].clone();
+            i["url"] = url.into();
+            i["state"] = "waiting".into();
+            return;
+        }
         let id = self.next;
         self.next += 1;
         self.items.push(json!({"id": id, "url": url, "name": crate::net::url_name(url), "state": "waiting",
@@ -104,8 +125,8 @@ pub fn run(args: &[String]) -> Res<()> {
         }
     }
     let downloads = home().join("Downloads");
-    let mut settings = json!({"dir": downloads, "at_once": 3});
-    for k in ["dir", "at_once"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0});
+    for k in ["dir", "at_once", "limit"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
@@ -152,7 +173,12 @@ fn schedule(q: &Shared) {
         let id = i["id"].as_u64().unwrap_or(0);
         let me = std::env::current_exe();
         let child = me.and_then(|me| {
-            Command::new(me).args(["--json", "--child", "-d", i["dir"].as_str().unwrap_or("."), "--", i["url"].as_str().unwrap_or("")])
+            let mut c = Command::new(me);
+            c.args(["--json", "--child", "-d", i["dir"].as_str().unwrap_or(".")]);
+            if let Some(old) = i["replaces"].as_str() {
+                c.args(["--replaces", old]);
+            }
+            c.args(["--", i["url"].as_str().unwrap_or("")])
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         });
         match child {
@@ -165,6 +191,7 @@ fn schedule(q: &Shared) {
                 i["error"] = Value::Null;
                 let out = c.stdout.take().unwrap();
                 g.running.insert(id, c);
+                g.share_limit();
                 let q = q.clone();
                 thread::spawn(move || follow(&q, id, out));
             }
@@ -204,6 +231,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
         let _ = c.wait();
     }
     let mut g = q.lock().unwrap();
+    g.share_limit();
     if let Some(i) = g.item(id)
         && i["state"] == "active"
     {
@@ -287,6 +315,10 @@ fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
             let mut g = q.lock().unwrap();
             if let Some(n) = body["at_once"].as_u64().filter(|n| (1..=10).contains(n)) {
                 g.settings["at_once"] = n.into();
+            }
+            if let Some(n) = body["limit"].as_u64() {
+                g.settings["limit"] = n.into();
+                g.share_limit();
             }
             if let Some(d) = body["dir"].as_str().map(str::trim).filter(|d| !d.is_empty()) {
                 let d = d.strip_prefix('~').map_or(PathBuf::from(d), |r| home().join(r.trim_start_matches('/')));

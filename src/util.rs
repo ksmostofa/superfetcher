@@ -1,5 +1,5 @@
 //! Small shared helpers.
-use sha2::{Digest, Sha256};
+use aws_lc_rs::digest::{Context, SHA256};
 use std::{fs::File, io::Read, path::Path};
 
 pub type Res<T> = Result<T, Fail>;
@@ -71,11 +71,26 @@ impl Ranges {
     }
 }
 
+/// SHA-256 from the TLS library, which uses whatever the processor offers.
+pub struct Sha(Context);
+
+impl Sha {
+    pub fn new() -> Self {
+        Sha(Context::new(&SHA256))
+    }
+    pub fn update(&mut self, b: &[u8]) {
+        self.0.update(b);
+    }
+    pub fn hex(self) -> String {
+        hex(self.0.finish().as_ref())
+    }
+}
+
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
-    let (mut f, mut h, mut buf) = (File::open(path)?, Sha256::new(), vec![0; 1 << 20]);
+    let (mut f, mut h, mut buf) = (File::open(path)?, Sha::new(), vec![0; 1 << 20]);
     loop {
         match f.read(&mut buf)? {
-            0 => return Ok(hex(&h.finalize())),
+            0 => return Ok(h.hex()),
             n => h.update(&buf[..n]),
         }
     }

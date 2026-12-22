@@ -47,6 +47,8 @@ struct Rules {
     hang: Option<usize>,
     /// Everything is refused for this long, starting with the nth request.
     outage: Option<(usize, Duration)>,
+    /// The address stops working for good after this many requests.
+    dies: Option<usize>,
     /// Every nth request is dropped without an answer.
     flaky: Option<usize>,
     /// Swap the contents after this many requests.
@@ -124,6 +126,9 @@ fn one(s: &Site, c: &TcpStream) -> Option<()> {
     {
         let _ = c.shutdown(std::net::Shutdown::Both);
         return None;
+    }
+    if k.dies.is_some_and(|n| hit > n) {
+        return reply("403 Forbidden", "", b"");
     }
     if name == "secret" && !secret {
         return reply("401 Unauthorized", "", b"");
@@ -374,6 +379,65 @@ fn a_repeat_without_a_checksum_relies_on_the_servers_version_tag() {
     site.hits.store(100, SeqCst); // the file changes on the server
     good(&b.run(&[&u, "-o", "new.bin"]));
     assert!(b.read("new.bin") == bytes(20 * MB, 999));
+}
+
+#[test]
+fn the_speed_limit_holds() {
+    let (b, data) = (Box_::new("limit-speed"), bytes(4 * MB, 1));
+    for (i, no_ranges) in [false, true].into_iter().enumerate() {
+        let (url, _) = serve(Rules { no_ranges, ..Default::default() }, &[("f.bin", &data)]);
+        let t = Instant::now();
+        good(&b.run(&[&format!("{url}/f.bin"), "--limit", "1M", "-o", &format!("f{i}")]));
+        let t = t.elapsed().as_secs_f64();
+        assert!(t > 3.5 && t < 6., "4.2 MB at 1 MB/s took {t:.1} s");
+    }
+}
+
+#[test]
+fn an_expired_link_continues_with_a_new_one() {
+    let (b, data) = (Box_::new("relink"), bytes(30 * MB, 1));
+    let slow = Duration::from_millis(12);
+    // The first address starts refusing everything partway through.
+    let (old, _) = serve(Rules { dies: Some(14), slow, ..Default::default() }, &[("f.bin", &data)]);
+    let (new, site) = serve(Rules { slow, ..Default::default() }, &[("f.bin", &data)]);
+    let o = b.run(&[&format!("{old}/f.bin")]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("Paste a new one"), "{}", String::from_utf8_lossy(&o.stderr));
+    good(&b.run(&[&format!("{new}/f.bin"), "--replaces", &format!("{old}/f.bin")]));
+    assert!(b.read("f.bin") == data);
+    assert!(site.sent.load(SeqCst) < 28 * MB, "started over: {}", site.sent.load(SeqCst));
+    assert_eq!(b.leftovers(), [""; 0]);
+}
+
+#[test]
+fn proxies_are_used() {
+    let (b, data) = (Box_::new("proxy"), bytes(3 * MB, 1));
+    let (url, _) = serve(Rules::default(), &[("f.bin", &data)]);
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", l.local_addr().unwrap());
+    let used = Arc::new(AtomicUsize::new(0));
+    let n = used.clone();
+    thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let mut r = BufReader::new(c.try_clone().unwrap());
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            let to = line.split(' ').nth(1).unwrap().to_string();
+            assert!(line.starts_with("CONNECT "), "{line}");
+            while { line.clear(); r.read_line(&mut line).unwrap() > 2 } {}
+            n.fetch_add(1, SeqCst);
+            let up = TcpStream::connect(to).unwrap();
+            (&c).write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+            let (mut up2, mut c2) = (up.try_clone().unwrap(), c.try_clone().unwrap());
+            thread::spawn(move || std::io::copy(&mut r, &mut up2));
+            thread::spawn(move || std::io::copy(&mut &up, &mut c2));
+        }
+    });
+    let o = b.cmd(&[&format!("{url}/f.bin")]).env("http_proxy", &proxy).env("https_proxy", &proxy).env("all_proxy", &proxy)
+        .env_remove("no_proxy").env_remove("NO_PROXY").output().unwrap();
+    good(&o);
+    assert!(b.read("f.bin") == data);
+    assert!(used.load(SeqCst) > 0, "the proxy was bypassed");
 }
 
 #[test]
