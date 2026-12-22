@@ -21,7 +21,6 @@ const PAGE: &str = include_str!("../ui/index.html");
 const TOKENS: &str = include_str!("../ui/tokens.css");
 const THEMES: &str = include_str!("../ui/themes.json");
 const ICON: &str = include_str!("../ui/icon.svg");
-const MASCOT: &str = include_str!("../ui/mascot.svg");
 /// Inter, latin subset. SIL Open Font License, see ui/inter-license.txt.
 const FONT: &[u8] = include_bytes!("../ui/inter.woff2");
 
@@ -244,6 +243,13 @@ fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
         (&c).write_all(head.as_bytes()).and_then(|_| (&c).write_all(body)).ok()
     };
     let send = |code: &str, kind: &str, body: &str| send_bytes(code, &format!("{kind}; charset=utf-8"), body.as_bytes());
+    if len > 1 << 20 {
+        return send("413 Too Large", "text/plain", "");
+    }
+    // Read it all before answering anything: closing early resets the connection.
+    let mut body = vec![0; len];
+    r.set_limit(len as u64);
+    r.read_exact(&mut body).ok()?;
     // A web page elsewhere can point its own name at 127.0.0.1; the Host header gives that away.
     if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
         return send("403 Forbidden", "text/plain", "Wrong host");
@@ -253,17 +259,10 @@ fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
         ("GET", "/tokens.css") => return send("200 OK", "text/css", TOKENS),
         ("GET", "/themes.json") => return send("200 OK", "application/json", THEMES),
         ("GET", "/icon.svg") => return send("200 OK", "image/svg+xml", ICON),
-        ("GET", "/mascot.svg") => return send("200 OK", "image/svg+xml", MASCOT),
         ("GET", "/inter.woff2") => return send_bytes("200 OK", "font/woff2", FONT),
         _ if !auth => return send("401 Unauthorized", "text/plain", "Open the address that superfetcher printed"),
         _ => {}
     }
-    if len > 1 << 20 {
-        return send("413 Too Large", "text/plain", "");
-    }
-    let mut body = vec![0; len];
-    r.set_limit(len as u64);
-    r.read_exact(&mut body).ok()?;
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     match (method.as_str(), path.as_str()) {
         ("GET", "/api/state") => {

@@ -18,6 +18,8 @@ const MIN_PIECE: u64 = 1 << 20;
 const MAX_PIECE: u64 = 64 << 20;
 const MIN_SPLIT: u64 = 256 << 10;
 const STALL: Duration = Duration::from_secs(12);
+/// How long to keep trying with nothing arriving, e.g. while Wi-Fi reconnects.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 pub static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -39,8 +41,10 @@ struct State {
     target: usize,
     ceiling: usize,
     next: u64,
-    wait: Instant,
-    strikes: u32,
+    /// Last time any connection delivered anything.
+    moved: Instant,
+    /// Last time the server said it was too busy.
+    busy: Instant,
     fatal: Option<Fail>,
 }
 
@@ -56,6 +60,7 @@ pub struct Job {
     pub sources: Vec<Source>,
     pub file: File,
     pub size: u64,
+    most: usize,
     s: Mutex<State>,
 }
 
@@ -69,9 +74,9 @@ impl Job {
         let now = Instant::now();
         let s = State {
             todo, active: HashMap::new(), done, net: 0, workers: 0, target: 4.min(max), ceiling: max,
-            next: 0, wait: now, strikes: 0, fatal: None,
+            next: 0, moved: now, busy: now, fatal: None,
         };
-        Arc::new(Job { net, sources, file, size, s: Mutex::new(s) })
+        Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
     }
 
     pub fn done(&self) -> Ranges {
@@ -96,7 +101,7 @@ impl Job {
                 let job = self.clone();
                 thread::spawn(move || {
                     let r = job.copy(id, body);
-                    if job.settle(id, r) {
+                    if job.settle(id, r, &mut 0) {
                         job.work();
                     }
                 });
@@ -122,10 +127,15 @@ impl Job {
                 for id in dead {
                     s.release(id);
                     s.workers -= 1;
-                    s.strikes += 1;
-                    if s.strikes > 40 {
-                        s.fatal = Some(Fail { code: NETWORK, msg: "The connection keeps stalling".into() });
-                    }
+                }
+                if s.moved.elapsed() > PATIENCE && s.fatal.is_none() {
+                    s.fatal = Some(Fail { code: NETWORK, msg: "Nothing has arrived for a minute".into() });
+                }
+                // After a quiet spell, carefully try one more than the server liked.
+                if s.ceiling < self.most && s.busy.elapsed() > Duration::from_secs(10) {
+                    s.ceiling += 1;
+                    s.target = s.ceiling;
+                    s.busy = Instant::now();
                 }
                 let dt = mark.elapsed().as_secs_f64();
                 if dt >= 1.5 {
@@ -149,12 +159,10 @@ impl Job {
                 }
                 let left = self.size - s.done.total();
                 let useful = (left / MIN_SPLIT + 1).min(s.target as u64) as usize;
-                if s.wait <= Instant::now() {
-                    while s.workers < useful {
-                        s.workers += 1;
-                        let job = self.clone();
-                        thread::spawn(move || job.work());
-                    }
+                while s.workers < useful {
+                    s.workers += 1;
+                    let job = self.clone();
+                    thread::spawn(move || job.work());
                 }
             }
             thread::sleep(Duration::from_millis(if self.size < 4 << 20 { 10 } else { 50 }));
@@ -162,10 +170,11 @@ impl Job {
     }
 
     fn work(self: Arc<Self>) {
+        let mut failures = 0;
         loop {
             let (id, a, b) = {
                 let mut s = self.s.lock().unwrap();
-                let over = s.workers > s.target || s.wait > Instant::now();
+                let over = s.workers > s.target;
                 if s.fatal.is_some() || STOP.load(SeqCst) || over || s.done.total() >= self.size {
                     s.workers -= 1;
                     return;
@@ -180,7 +189,7 @@ impl Job {
                 }
             };
             let r = self.request(id, a, b);
-            if !self.settle(id, r) {
+            if !self.settle(id, r, &mut failures) {
                 return;
             }
         }
@@ -196,9 +205,9 @@ impl Job {
                 code: NETWORK,
                 msg: "The file changed on the server during the download. Run it again to start over".into(),
             })),
-            c @ (429 | 503) => {
+            429 | 503 => {
                 let secs = header(&o.res, "retry-after").and_then(|v| v.parse().ok()).unwrap_or(1u64);
-                Err(Trouble::Busy(Duration::from_secs(secs.min(60)), format!("The server answered {c}")))
+                Err(Trouble::Busy(Duration::from_secs(secs.min(60))))
             }
             c => {
                 if c == 401 || c == 403 || c == 404 || c == 410 {
@@ -234,7 +243,7 @@ impl Job {
             }))?;
             let mut s = self.s.lock().unwrap();
             s.done.add(pos, pos + n);
-            s.strikes = 0;
+            s.moved = Instant::now();
             let Some(act) = s.active.get_mut(&id) else { return Err(Trouble::Gone) };
             act.pos = pos + n;
             act.moved = Instant::now();
@@ -252,36 +261,61 @@ impl Job {
     }
 
     /// Records how a piece ended. False means this thread must stop.
-    fn settle(&self, id: u64, r: Result<(), Trouble>) -> bool {
-        let mut s = self.s.lock().unwrap();
-        if !s.active.contains_key(&id) {
-            return false; // written off as stalled, and already replaced
-        }
-        s.release(id);
-        match r {
-            Ok(()) => return true,
-            Err(Trouble::Gone) => return false,
-            Err(Trouble::Fatal(f)) => s.fatal = Some(f),
-            Err(Trouble::Busy(pause, msg)) => {
-                // This many connections is too many here: stay below it.
-                s.ceiling = (s.active.len().max(1)).min(s.ceiling);
-                s.target = s.ceiling;
-                s.wait = Instant::now() + pause;
-                s.strike(msg);
+    /// A failure slows down only the connection that failed.
+    fn settle(&self, id: u64, r: Result<(), Trouble>, failures: &mut u32) -> bool {
+        let pause = {
+            let mut s = self.s.lock().unwrap();
+            if !s.active.contains_key(&id) {
+                return false; // written off as stalled, and already replaced
             }
-            Err(Trouble::Retry(msg)) => {
-                let n = s.strike(msg);
-                s.wait = Instant::now() + Duration::from_millis(100 << n.min(6));
+            s.release(id);
+            match r {
+                Ok(()) => {
+                    *failures = 0;
+                    return true;
+                }
+                Err(Trouble::Gone) => {
+                    s.workers -= 1;
+                    return false;
+                }
+                Err(Trouble::Fatal(f)) => {
+                    s.fatal = Some(f);
+                    s.workers -= 1;
+                    return false;
+                }
+                Err(Trouble::Busy(pause)) => {
+                    // This many connections is too many here: stay below it.
+                    s.ceiling = s.active.len().clamp(1, s.ceiling);
+                    s.target = s.ceiling;
+                    s.busy = Instant::now();
+                    pause.max(Duration::from_millis(200))
+                }
+                Err(Trouble::Retry(msg)) => {
+                    *failures += 1;
+                    if s.moved.elapsed() > PATIENCE {
+                        s.fatal = Some(Fail { code: NETWORK, msg });
+                    }
+                    Duration::from_millis(50 << (*failures).min(6))
+                }
             }
+        };
+        let begun = Instant::now();
+        while begun.elapsed() < pause && !STOP.load(SeqCst) {
+            {
+                let s = self.s.lock().unwrap();
+                if s.done.total() >= self.size || s.fatal.is_some() || s.workers > s.target {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
         }
-        s.workers -= 1;
-        false
+        true
     }
 }
 
 enum Trouble {
     Retry(String),
-    Busy(Duration, String),
+    Busy(Duration),
     Fatal(Fail),
     Gone,
 }
@@ -292,15 +326,6 @@ impl State {
         self.next += 1;
         self.active.insert(id, Active { pos: a, end: b, start: now, from: a, moved: now, copied: false });
         id
-    }
-
-    /// Consecutive failures without a single byte of progress end the download.
-    fn strike(&mut self, msg: String) -> u32 {
-        self.strikes += 1;
-        if self.strikes > 15 {
-            self.fatal = Some(Fail { code: NETWORK, msg });
-        }
-        self.strikes
     }
 
     fn release(&mut self, id: u64) {

@@ -32,6 +32,7 @@ struct Site {
     peak: AtomicUsize,
     hits: AtomicUsize,
     rules: Rules,
+    down: Mutex<Option<Instant>>,
 }
 
 #[derive(Default, Clone)]
@@ -44,6 +45,10 @@ struct Rules {
     slow: Duration,
     /// The nth request never sends anything.
     hang: Option<usize>,
+    /// Everything is refused for this long, starting with the nth request.
+    outage: Option<(usize, Duration)>,
+    /// Every nth request is dropped without an answer.
+    flaky: Option<usize>,
     /// Swap the contents after this many requests.
     swap: Option<usize>,
     redirect: bool,
@@ -108,6 +113,17 @@ fn one(s: &Site, c: &TcpStream) -> Option<()> {
         if hit > born + n {
             return reply("403 Forbidden", "", b"");
         }
+    }
+    if k.flaky.is_some_and(|n| hit % n == 0) {
+        let _ = c.shutdown(std::net::Shutdown::Both);
+        return None;
+    }
+    if let Some((n, len)) = k.outage
+        && hit >= n
+        && s.down.lock().unwrap().get_or_insert_with(Instant::now).elapsed() < len
+    {
+        let _ = c.shutdown(std::net::Shutdown::Both);
+        return None;
     }
     if name == "secret" && !secret {
         return reply("401 Unauthorized", "", b"");
@@ -232,6 +248,18 @@ fn server_with_a_connection_limit() {
 fn connections_that_keep_dropping() {
     let (site, _) = check("cut", Rules { cut: Some(700_000), ..Default::default() }, 12 * MB);
     assert!(site.sent.load(SeqCst) < 14 * MB, "sent {} for 12 MB", site.sent.load(SeqCst));
+}
+
+#[test]
+fn one_failing_connection_does_not_hold_up_the_rest() {
+    let (_, t) = check("flaky", Rules { flaky: Some(4), slow: Duration::from_millis(5), ..Default::default() }, 40 * MB);
+    assert!(t < Duration::from_secs(8), "took {t:?}");
+}
+
+#[test]
+fn the_network_going_away_for_a_while() {
+    let (_, t) = check("outage", Rules { outage: Some((6, Duration::from_secs(5))), cut: Some(2 * MB), slow: Duration::from_millis(5), ..Default::default() }, 40 * MB);
+    assert!(t > Duration::from_secs(5) && t < Duration::from_secs(16), "took {t:?}");
 }
 
 #[test]

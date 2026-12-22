@@ -18,7 +18,7 @@ data = dict(items=[] if what == 'empty' else items, settings=dict(dir='/home/you
 h = (ui / 'index.html').read_text()
 h = h.replace('inter.woff2', 'data:font/woff2;base64,' + base64.b64encode((ui / 'inter.woff2').read_bytes()).decode())
 h = h.replace('<link rel="stylesheet" href="tokens.css">', '<style>' + (ui / 'tokens.css').read_text() + '</style>').replace('<link rel="icon" href="icon.svg">', '')
-boot = f"window.THEMES={(ui / 'themes.json').read_text()};window.DOG={json.dumps((ui / 'mascot.svg').read_text())};window.DEMO=async p=>p==='add'?{{added:1}}:{json.dumps(data)};try{{localStorage.theme={theme!r};localStorage.mode={mode!r}}}catch{{}}"
+boot = f"window.THEMES={(ui / 'themes.json').read_text()};window.DEMO=async p=>p==='add'?{{added:1}}:{json.dumps(data)};try{{localStorage.theme={theme!r};localStorage.mode={mode!r}}}catch{{}}"
 h = h.replace('<script>', '<script>' + boot + '</script><script>', 1)
 if what == 'settings': h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#gear').click(),300)</script></body>")
 pathlib.Path(out).write_text(h)

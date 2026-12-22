@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """The same comparison on a simulated line, so every run meets identical conditions.
 
-  sudo python3 bench/controlled.py [--rounds N]
+In the "crawls" case the first connection a tool opens is always a good one, so
+single-connection tools are not put at a disadvantage.
 
-Needs Linux, root, iproute2 and the netem module. Creates two network
+  unshare -Urnm sh -c 'mount -t tmpfs none /run && python3 bench/controlled.py'
+
+No root needed. Needs Linux, iproute2 and the netem kernel module. Creates two network
 namespaces joined by a virtual cable, shapes it, and removes it afterwards.
 """
 import argparse, hashlib, http.server, json, os, pathlib, random, re, shutil, statistics, subprocess, sys, tempfile, threading, time
@@ -13,7 +16,6 @@ URL = 'http://10.77.0.1:8000/'
 SIZE = 40_000_000
 TOOLS = {
     'curl': lambda u, o: ['/usr/bin/curl', '-qfsS', '-o', o, u],
-    'wget': lambda u, o: ['/usr/bin/wget', '-q', '-O', o, u],
     'aria2 (16 connections)': lambda u, o: ['aria2c', '--no-conf', '-q', '-x16', '-s16', '-k1M', '--file-allocation=none',
                                             '-d', os.path.dirname(o), '-o', os.path.basename(o), u],
     'superfetcher': lambda u, o: [ME, '-q', '--fresh', '-o', o, u],
@@ -51,7 +53,7 @@ def serve():
             mode = self.path.split('/')[1]
             if mode == 'reset':
                 seen[0] = 0
-            speed = {'capped': 300_000, 'dud': 20_000 if self.nth % 4 == 2 else None}.get(mode)
+            speed = {'capped': 300_000, 'dud': 20_000 if self.nth % 4 == 3 else None}.get(mode)
             m = re.match(r'bytes=(\d+)-(\d*)', self.headers.get('Range', ''))
             a, b = (int(m[1]), min(int(m[2] or SIZE - 1), SIZE - 1)) if m else (0, SIZE - 1)
             self.send_response(206 if m else 200)
@@ -106,7 +108,7 @@ def main():
             sh('tc -n sfb qdisc replace dev sfb0 root netem delay 20ms')
             print(name, flush=True)
             for n in range(a.rounds):
-                order = list(TOOLS)[n % 4:] + list(TOOLS)[:n % 4]
+                order = list(TOOLS)[n % 3:] + list(TOOLS)[:n % 3]
                 for tool in order:
                     out = root / 'f'
                     subprocess.run(['ip', 'netns', 'exec', 'sfb', '/usr/bin/curl', '-s', '-r', '0-0', '-o', '/dev/null', URL + 'reset/f'])

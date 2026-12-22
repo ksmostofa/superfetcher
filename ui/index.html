@@ -9,7 +9,8 @@
 <style>
 @font-face { font-family: Inter; src: url(inter.woff2) format("woff2"); font-weight: 100 900; font-display: block }
 * { box-sizing: border-box; margin: 0 }
-body { background: var(--panel); color: var(--ink); font: var(--weight) var(--text-md)/1.4 var(--font); letter-spacing: -.01em; -webkit-font-smoothing: antialiased }
+html { background: var(--panel) }
+body { color: var(--ink); font: var(--weight) var(--text-md)/1.4 var(--font); letter-spacing: -.01em; -webkit-font-smoothing: antialiased }
 button, input { font: inherit; letter-spacing: inherit; color: inherit }
 button { background: none; border: 0; cursor: pointer }
 button svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
@@ -20,7 +21,7 @@ h1, h2 { font-size: var(--text-md); font-weight: var(--weight-strong) }
 
 main { width: 100%; max-width: 720px; margin: 0 auto; padding: var(--s5) var(--s4) var(--s6) }
 header { display: flex; align-items: center; gap: var(--s2); height: var(--control); margin-bottom: var(--s5) }
-header svg.logo { width: 24px; height: 24px; color: var(--accent); fill: currentColor; stroke: none }
+header svg.logo { width: 32px; height: 21px }
 header button { margin-left: auto }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--control); padding: 0 var(--s3); border-radius: var(--r-md); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); white-space: nowrap; transition: background var(--fast), filter var(--fast) }
@@ -31,7 +32,7 @@ header button { margin-left: auto }
 .icon { width: var(--control); height: var(--control); display: inline-grid; place-items: center; border-radius: var(--r-md); color: var(--ink-3); transition: background var(--fast), color var(--fast) }
 .icon:hover { background: var(--hover); color: var(--ink) }
 
-form.add { display: flex; gap: var(--s2); height: 46px; padding: 6px; align-items: stretch; background: var(--raised); border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line-2); transition: box-shadow var(--fast) }
+form.add { background: var(--raised); display: flex; gap: var(--s2); height: 46px; padding: 6px; align-items: stretch; background: var(--raised); border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line-2); transition: box-shadow var(--fast) }
 form.add:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft) }
 form.add .btn { height: auto }
 form.add input { flex: 1; min-width: 0; background: none; border: 0; padding: 0 var(--s2); box-shadow: none }
@@ -55,9 +56,14 @@ li + li { margin-top: 1px }
 .bar i { display: block; height: 100%; background: var(--accent); mask: var(--edge) right / 64px 6px no-repeat, linear-gradient(#000 0 0) left / calc(100% - 64px) 100% no-repeat; transition: width var(--slow) linear }
 li[data-state=paused] .bar i { background: var(--ink-3) }
 
-.empty { position: relative; display: grid; justify-items: center; margin-top: var(--s5); padding-top: 64px; color: var(--ink-3) }
-#dither { position: absolute; inset: 0 0 auto; width: 100%; height: 340px; opacity: .3; image-rendering: pixelated }
-#dog { position: relative; width: 270px; height: 245px; margin-bottom: var(--s5) } #dog svg { width: 100%; height: 100% }
+#dither { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; opacity: .13; image-rendering: pixelated; pointer-events: none }
+/* Nothing to show yet: the page is a dog waiting behind a box. */
+#dog { position: absolute; left: 50%; bottom: calc(100% - 15px); width: 168px; margin-left: -84px; color: var(--ink); pointer-events: none; overflow: visible }
+#dog .eyes { transition: transform .12s ease-out } #dog circle { transform-box: fill-box; transform-origin: center; animation: blink 5s infinite }
+@keyframes blink { 0%, 95%, 100% { transform: none } 97.5% { transform: scaleY(.1) } }
+@media (prefers-reduced-motion: reduce) { #dog circle { animation: none } }
+.bare main { min-height: 100vh; display: flex; flex-direction: column; padding-bottom: 0 }
+.bare form.add { position: relative; height: 54px; margin: auto 0; padding: 8px }
 
 dialog { margin: auto; border: 0; padding: 0; color: inherit; background: var(--raised); border-radius: var(--r-lg); box-shadow: var(--shadow); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px) }
 dialog::backdrop { background: #0007 }
@@ -87,11 +93,11 @@ dialog::backdrop { background: #0007 }
 </head>
 <body>
 <main>
-  <header><svg class="logo" aria-hidden="true" viewBox="3 3 58 58" fill="currentColor"><path fill-rule="evenodd" d="M32 8c-9.500 0-15 5.500-15 15v14c0 11 6 19 15 19s15-8 15-19V23c0-9.500-5.500-15-15-15Zm-3 8.500a3 3 0 0 1 6 0V35h4.600c2.400 0 3.600 2.800 2 4.600l-7.300 8.200a3.100 3.100 0 0 1-4.600 0l-7.300-8.200c-1.600-1.800-.4-4.600 2-4.600H29ZM23.500 25a2.700 2.700 0 1 0 0 5.400 2.700 2.700 0 0 0 0-5.400Zm17 0a2.700 2.700 0 1 0 0 5.400 2.700 2.700 0 0 0 0-5.400Z"/><path d="M16.500 9.500C9 10.500 4 18 4 28.500c0 8 2.600 13.500 6 13.500 2.800 0 4-2.600 4-7V21c0-4.500 1.200-7.600 3.600-9.800.9-.8.200-1.900-1.100-1.700ZM47.500 9.500C55 10.500 60 18 60 28.500c0 8-2.600 13.500-6 13.500-2.800 0-4-2.600-4-7V21c0-4.500-1.200-7.600-3.600-9.800-.9-.8-.2-1.900 1.100-1.700Z"/></svg><h1>Superfetcher</h1><button class="icon" id="gear" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button></header>
-  <form class="add" id="add"><input id="url" type="text" inputmode="url" placeholder="Paste a link" aria-label="Link to download" autocomplete="off" spellcheck="false" autofocus><button class="btn main" id="go" hidden>Download</button></form>
+  <header><!--logo--><svg viewBox="8 26 184 120" class="logo" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"><path d="M60 44C42 30 20 46 17 76 15 98 26 110 37 102 49 93 51 76 58 66" fill="none"/><path d="M140 44C158 30 180 46 183 76 185 98 174 110 163 102 151 93 149 76 142 66" fill="var(--accent,#3f78ff)"/><path d="M60 44C74 30 126 30 140 44L144 92C146 118 126 134 100 134 74 134 54 118 56 92Z" fill="none"/></g><g fill="currentColor"><g class="eyes"><circle cx="80" cy="80" r="9"/><circle cx="120" cy="80" r="9"/></g><path d="M91 97H109C113 97 115 101 112 104L103 112C101 114 99 114 97 112L88 104C85 101 87 97 91 97Z" stroke="currentColor" stroke-width="7" stroke-linejoin="round"/></g></svg><!--/logo--><h1>Superfetcher</h1><button class="icon" id="gear" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button></header>
+  <form class="add" id="add"><!--dog--><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 24 200 128" id="dog" role="img" aria-label="A dog waiting for a link" hidden><g fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M60 44C42 30 20 46 17 76 15 98 26 110 37 102 49 93 51 76 58 66" fill="var(--panel)"/><path d="M140 44C158 30 180 46 183 76 185 98 174 110 163 102 151 93 149 76 142 66" fill="var(--accent,#3f78ff)"/><path d="M60 44C74 30 126 30 140 44L144 92C146 118 126 134 100 134 74 134 54 118 56 92Z" fill="var(--panel)"/></g><g fill="currentColor"><g class="eyes"><circle cx="80" cy="80" r="5"/><circle cx="120" cy="80" r="5"/></g><path d="M91 97H109C113 97 115 101 112 104L103 112C101 114 99 114 97 112L88 104C85 101 87 97 91 97Z"/></g><g class="paws" fill="var(--panel)" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M32 140V128C32 112 62 112 62 128V140C62 150 32 150 32 140Z"/><path d="M42 138v7M52 138v7"/><path d="M138 140V128C138 112 168 112 168 128V140C168 150 138 150 138 140Z"/><path d="M148 138v7M158 138v7"/></g></svg><!--/dog--><input id="url" type="text" inputmode="url" placeholder="Paste a link" aria-label="Link to download" autocomplete="off" spellcheck="false" autofocus><button class="btn main" id="go" hidden>Download</button></form>
   <div id="groups"></div>
-  <div class="empty" id="empty" hidden><canvas id="dither" aria-hidden="true"></canvas><div id="dog"></div><p>Paste a link and I’ll fetch it.</p></div>
 </main>
+<canvas id="dither" aria-hidden="true"></canvas>
 <dialog id="settings"><div class="sheet">
   <div><h2>Settings</h2><button class="icon" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <label class="field"><span>Save downloads to</span><input id="dir" spellcheck="false"></label>
@@ -173,10 +179,10 @@ function draw() {
   const ids = new Set(state.items.map(i => i.id)); for (const id of rows.keys()) if (!ids.has(id)) rows.delete(id);
   const saved = state.items.reduce((t, i) => t + (i.state === 'done' && i.reused_bytes || 0), 0), n = state.items.filter(i => i.state === 'active').length;
   groups[2].h.firstChild.textContent = 'Finished' + (saved ? ` · ${size(saved)} you didn’t download again` : '');
-  $('#empty').hidden = state.items.length > 0;
+  const bare = !state.items.length; document.body.classList.toggle('bare', bare); $('#dog').toggleAttribute('hidden', !bare); $('#url').placeholder = bare ? 'Throw me a link' : 'Paste a link'; busy = n > 0;
   document.title = n ? `${n} downloading – Superfetcher` : 'Superfetcher';
 }
-let lost = false, next;
+let lost = false, next, busy = false;
 async function poll() {
   clearTimeout(next);
   try { state = await api('state'); if (lost) note('Connected again'); lost = false; draw() }
@@ -190,6 +196,11 @@ async function addText(text) {
 }
 $('#add').onsubmit = async e => { e.preventDefault(); if (await addText($('#url').value)) { $('#url').value = ''; $('#go').hidden = true } };
 $('#url').oninput = () => $('#go').hidden = !$('#url').value.trim();
+addEventListener('pointermove', e => {
+  if (!document.body.classList.contains('bare') || still.matches) return;
+  const b = $('#dog').getBoundingClientRect(), x = e.clientX - b.x - b.width / 2, y = e.clientY - b.y - b.height / 2, d = Math.hypot(x, y) || 1, k = Math.min(1, d / 160);
+  $('#dog .eyes').style.transform = `translate(${x / d * 7 * k}px, ${y / d * 6 * k}px)`;
+});
 addEventListener('paste', e => { if (!/INPUT/.test(e.target.tagName)) addText(e.clipboardData.getData('text')) });
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop') });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop') });
@@ -205,23 +216,25 @@ const cells = Float32Array.from({ length: 64 }, (_, i) => bayer(i & 7, i >> 3));
   root.style.setProperty('--edge', `url(${c.toDataURL()})`);
 }
 const still = matchMedia('(prefers-reduced-motion: reduce)'), art = $('#dither'), pen = art.getContext('2d');
-function dither(ms) {
-  const w = Math.round(art.clientWidth / 4), h = Math.round(art.clientHeight / 4), t = ms / 1000;
-  if (!w || !h) return;
+function dither(t) {
+  const w = Math.ceil(innerWidth / 5), h = Math.ceil(innerHeight / 5);
   if (art.width !== w || art.height !== h) { art.width = w; art.height = h }
-  pen.clearRect(0, 0, w, h); pen.fillStyle = root.style.getPropertyValue('--accent');
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const dx = Math.abs(x - w / 2) / h, dy = y / h;                       // chevrons falling into a tray
-    const wave = .5 + .5 * Math.sin((dy + dx * .62 - t * .11) * 21 + Math.sin(dx * 5 + t * .4) * .5);
-    const fall = Math.max(0, 1 - dx * dx * 1.15) * Math.sin(Math.min(1, dy * 1.08) * Math.PI) ** .7;
-    if (wave * wave * fall * .8 > cells[(y & 7) * 8 + (x & 7)]) pen.fillRect(x, y, 1, 1);
-  }
+  const column = state.items.length ? 372 : Math.min(200, innerWidth * .3), ink = root.style.getPropertyValue('--accent');
+  if (!ink) return;
+  pen.clearRect(0, 0, w, h); pen.fillStyle = ink;
+  for (let y = 0; y < h; y++) { const v = y / h;
+    for (let x = 0; x < w; x++) {
+      const u = x / w - .5, off = Math.abs(x * 5 - innerWidth / 2) - column, edge = Math.max(0, Math.min(1, off / 420)) ** .8;  // never behind text
+      const rain = Math.sin(u * 9 + Math.sin(v * 3 - t * .5) * 1.4) + Math.sin(v * 5 - t + u * u * 14);
+      if ((.42 + rain * .27) * edge * (1.15 - v) > cells[(y & 7) * 8 + (x & 7)]) pen.fillRect(x, y, 1, 1);
+    } }
 }
-let last = 0;
+// Drifts while idle, streams down while something is downloading.
+let last = 0, clock = 3;
 (function frame(ms) {
-  if (ms - last > 66 && !$('#empty').hidden && !document.hidden) { last = ms; dither(still.matches ? 4000 : ms) }
+  if (ms - last > 66 && !document.hidden) { if (!still.matches) clock += Math.min(ms - last, 200) / 1000 * (busy ? 1.6 : .16); last = ms; dither(clock) }
   requestAnimationFrame(frame);
-})(0);
+})(100);
 
 let themes = {}, theme = keep.get('theme', 'superfetcher'), mode = keep.get('mode', 'system');
 const night = matchMedia('(prefers-color-scheme: dark)');
@@ -243,7 +256,6 @@ $('#settings').onclick = e => { if (e.target === $('#settings') || e.target.clos
   themes = window.THEMES || await (await fetch('themes.json')).json();
   for (const id in themes) { const b = el('button', { className: 'theme', onclick: () => { theme = id; keep.set('theme', id); paint() } }, el('i'), el('span', { textContent: themes[id].name })); b.dataset.id = id; $('#themes').append(b) }
   paint(); poll();
-  $('#dog').innerHTML = window.DOG || await (await fetch('mascot.svg')).text();
 })();
 </script>
 </body>
