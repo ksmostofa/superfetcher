@@ -34,6 +34,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - if: matrix.cross
         run: cargo install cross --git https://github.com/cross-rs/cross --locked
+      # The torrent library asks FreeBSD for something only Linux has: tying a socket to one network card.
+      # We never use it, so there it says "not supported", as it does on Windows.
+      - if: contains(matrix.target, 'freebsd')
+        run: |
+          cargo fetch --locked
+          sed -i 's/cfg(windows)/cfg(any(windows, target_os = "freebsd"))/; s/cfg(not(windows))/cfg(not(any(windows, target_os = "freebsd")))/; s/"macos", windows/"macos", windows, target_os = "freebsd"/' ~/.cargo/registry/src/*/librqbit-dualstack-sockets-*/src/bind_device.rs
       - run: ${{ matrix.cross && 'cross' || 'cargo' }} build --release --locked --target ${{ matrix.target }}
       - name: Package
         run: |
