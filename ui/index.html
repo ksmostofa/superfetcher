@@ -75,7 +75,7 @@ form.add .seg { align-self: center } .seg { display: inline-flex; flex-wrap: wra
 .seg [aria-pressed=true] { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 1px 2px #0002 }
 #scan { display: flex; gap: var(--s4); align-items: center; color: var(--ink-2); font-size: var(--text-sm); margin-top: var(--s1) } #scan svg { width: 132px; height: 132px; flex: none; background: #fff; fill: #000; border-radius: var(--r-md) }
 /* On a phone, what only the computer can do is not shown. */
-.phone [data-pc] { display: none }
+.phone [data-pc], .phone .pc { display: none }
 .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: var(--s2) }
 .theme { padding: 0; border-radius: var(--r-md); overflow: hidden; box-shadow: 0 0 0 1px var(--line-2); text-align: left; font-size: var(--text-sm) }
 .theme[aria-pressed=true] { box-shadow: 0 0 0 2px var(--accent) }
@@ -136,7 +136,7 @@ const groups = [['', ['active', 'paused', 'waiting']], ['Needs you', ['failed']]
   const ul = el('ul'), h = el('h2', { hidden: !title }), sec = el('section', { hidden: true }, h, ul);
   $('#groups').append(sec); return { title, states, ul, h, sec };
 });
-groups[2].h.append(el('span'), el('button', { textContent: 'Clear', title: 'Clear this list. Your files stay.', onclick: () => api('act', { action: 'clear' }).then(poll) }));
+groups[2].h.append(el('span'), el('button', { textContent: 'Clear', title: 'Clear this list. Your files stay.', className: 'pc', onclick: () => api('act', { action: 'clear' }).then(poll) }));
 groups[1].h.append(el('span', { textContent: 'Needs you' }));
 
 function meta(i) {
