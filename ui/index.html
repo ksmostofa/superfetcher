@@ -163,7 +163,7 @@ function meta(i) {
   if (i.state === 'active') {
     if (!i.total && !i.done) add('Starting');
     else { add(i.total ? `${size(i.done)} of ${size(i.total)}` : size(i.done)); add(i.bytes_per_second && size(i.bytes_per_second) + '/s'); add(i.seconds_left != null && i.bytes_per_second > 1000 && span(i.seconds_left) + ' left') }
-  } else if (i.state === 'waiting') add(state.settings.night && !i.now ? 'Starts tonight, after 1 o’clock' : 'Waiting');
+  } else if (i.state === 'waiting') add(state.asleep && !i.now ? 'Starts tonight, after 1 o’clock' : 'Waiting');
   else if (i.state === 'paused') add('Paused' + (i.total ? ` at ${Math.floor((i.done || 0) / i.total * 100)}%` : ''));
   else if (i.state === 'failed') add(i.error || 'Failed', 'bad');
   else {
@@ -181,14 +181,14 @@ function row(i) {
   if (!r) { r = { li: el('li'), name: el('div', { className: 'name' }), meta: el('div', { className: 'meta' }), acts: el('div', { className: 'acts' }), bar: el('div', { className: 'bar' }, el('i')), files: el('ul', { className: 'files', hidden: true }) }; r.li.append(el('div', { style: 'min-width:0' }, r.name, r.meta), r.acts, r.bar, r.files); rows.set(i.id, r) }
   r.name.textContent = i.name; r.name.title = i.url;
   if (i.state === 'done' && r.name.tagName) { r.name.role = 'button'; r.name.tabIndex = 0; r.name.style.cursor = 'pointer'; r.name.title = 'Open'; r.name.onclick = () => act(i, 'open'); r.name.onkeydown = e => e.key === 'Enter' && act(i, 'open') } r.meta.replaceChildren(...meta(i));
-  const many = i.files?.length > 1 && !state.phone && ['active', 'paused'].includes(i.state), key = i.state + many + (i.state === 'waiting' && state.settings.night && !i.now);
+  const many = i.files?.length > 1 && !state.phone && ['active', 'paused'].includes(i.state), key = i.state + many + (i.state === 'waiting' && state.asleep && !i.now);
   if (!many) r.files.hidden = true;
   if (r.state !== key) {
     const had = r.acts.contains(document.activeElement);
     r.li.dataset.state = i.state; r.state = key;
     const b = (a, label, icon = a, quiet = '') => { const x = el('button', { className: 'icon ' + quiet, title: label, onclick: () => act(i, a) }, svg(icon)); x.setAttribute('aria-label', `${label}: ${i.name}`); return x };
     const pick = many && el('button', { className: 'icon', title: 'Choose files', onclick: () => choose(i.id, r) }, svg('list')); if (pick) pick.setAttribute('aria-label', 'Choose files: ' + i.name);
-    r.acts.replaceChildren(...(pick ? [pick] : []), ...{ active: [b('pause', 'Pause')], waiting: state.settings.night && !i.now ? [b('resume', 'Start now')] : [b('pause', 'Pause')], paused: [b('resume', 'Resume')], failed: [b('resume', 'Try again', 'retry')], done: state.phone ? [b('save', 'Save to this phone', 'active')] : [b('folder', 'Show in folder', 'folder', 'quiet')] }[i.state] || [], ...(state.phone ? [] : [b('remove', 'Remove from list', 'remove', 'quiet')]));
+    r.acts.replaceChildren(...(pick ? [pick] : []), ...{ active: [b('pause', 'Pause')], waiting: state.asleep && !i.now ? [b('resume', 'Start now')] : [b('pause', 'Pause')], paused: [b('resume', 'Resume')], failed: [b('resume', 'Try again', 'retry')], done: state.phone ? [b('save', 'Save to this phone', 'active')] : [b('folder', 'Show in folder', 'folder', 'quiet')] }[i.state] || [], ...(state.phone ? [] : [b('remove', 'Remove from list', 'remove', 'quiet')]));
     if (had) r.acts.firstChild.focus();
   }
   r.bar.hidden = !['active', 'paused'].includes(i.state) || !i.total;

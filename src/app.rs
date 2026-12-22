@@ -65,6 +65,11 @@ impl Queue {
     fn item(&mut self, id: u64) -> Option<&mut Value> {
         self.items.iter_mut().find(|i| i["id"] == id)
     }
+    /// Holding new downloads back until the night: from one to six, by the clock of whoever turned this on.
+    fn asleep(&self) -> bool {
+        let hour = (now() as i64 - self.settings["zone"].as_i64().unwrap_or(0) * 60).rem_euclid(86400) / 3600;
+        self.settings["night"] == true && !(1..6).contains(&hour)
+    }
     /// Splits the total speed limit between the downloads that are running.
     fn share_limit(&mut self) {
         let total = self.settings["limit"].as_u64().unwrap_or(0);
@@ -208,9 +213,7 @@ fn schedule(q: &Shared) {
     let mut g = q.lock().unwrap();
     let limit = g.settings["at_once"].as_u64().unwrap_or(3) as usize;
     let (quality, subs) = (g.settings["quality"].as_u64().unwrap_or(0), g.settings["subs"] == true);
-    // From one to six at night, by the clock of whoever turned this on.
-    let hour = (now() as i64 - g.settings["zone"].as_i64().unwrap_or(0) * 60).rem_euclid(86400) / 3600;
-    let open = g.settings["night"] != true || (1..6).contains(&hour);
+    let open = !g.asleep();
     while g.running.len() < limit {
         let Some(i) = g.items.iter_mut().find(|i| i["state"] == "waiting" && (open || i["now"] == true)) else { return };
         let id = i["id"].as_u64().unwrap_or(0);
@@ -448,7 +451,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                 i
             }).collect();
             let door = g.phone.as_ref().filter(|_| !phone).map(|p| format!("http://{}/#{}", p.0, p.1));
-            let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": g.settings, "version": env!("CARGO_PKG_VERSION")});
+            let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": g.settings, "asleep": g.asleep(), "version": env!("CARGO_PKG_VERSION")});
             drop(g);
             send("200 OK", "application/json", &v.to_string())
         }

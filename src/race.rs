@@ -110,6 +110,9 @@ pub fn start(rounds: u64) -> Res<()> {
         return fail(USAGE, "A race is already running");
     }
     STOP.store(false, SeqCst);
+    // Looking for the tools takes a moment. Show at once that it began.
+    let known = state()["tools"].clone();
+    set(|s| *s = json!({"phase": "warm", "tools": known, "rounds": rounds, "step": 0}));
     thread::spawn(move || {
         if let Err(f) = run(rounds.min(5)) {
             set(|s| {
