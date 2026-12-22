@@ -69,6 +69,9 @@ struct State {
     net: u64,
     /// Bytes per second over everything, when last measured.
     rate: f64,
+    /// The same, but fresh: over the last few tenths of a second. And its best so far.
+    recent: f64,
+    peak: f64,
     /// Seconds from asking to the first byte: the best seen so far.
     delay: f64,
     /// Trying out extra connections: keep their pieces short in case they are not kept.
@@ -113,9 +116,8 @@ impl Job {
         let s = State {
             todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0,
             // Measured, not guessed: of 4, 6, 8, 12 and 16, this was best or level on
-            // most kinds of line in bench/, but never more than one per megabyte: with
-            // less to do each, they end up redoing one another's work. The tuner and past lessons adjust it.
-            target: lesson.map_or(16, |l| l.good).min((size >> 20).max(1) as usize).min(max), trial: false, settled: false, delay: 0.2, ceiling: max,
+            // most kinds of line in bench/. The tuner and past lessons adjust it.
+            target: lesson.map_or(16, |l| l.good).min(size.div_ceil(MIN_SPLIT).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, settled: false, delay: 0.2, ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -160,6 +162,7 @@ impl Job {
                 });
             }
         }
+        let mut seen = (Instant::now(), 0);
         let mut tuner = Tuner { since: Instant::now(), mark: None, last: 0., before: None, rest: Duration::ZERO, kept: false, refusals: 0 };
         loop {
             {
@@ -189,6 +192,12 @@ impl Job {
                     s.ceiling += 1;
                     s.target = s.ceiling;
                     s.busy = Instant::now();
+                }
+                if seen.0.elapsed() > Duration::from_millis(150) {
+                    let now = (s.net - seen.1) as f64 / seen.0.elapsed().as_secs_f64();
+                    s.recent = (s.recent + now) / 2.;
+                    s.peak = s.peak.max(s.recent);
+                    seen = (Instant::now(), s.net);
                 }
                 tuner.step(&mut s, self.size);
                 let left = self.size - s.done.total();
@@ -471,6 +480,11 @@ impl State {
                 self.todo.push((cut, b));
             }
             return Some((self.begin(a, cut), a, cut));
+        }
+        // While the line stays full, whoever is left speeds up by themselves as the
+        // others finish. Only a drop in the total means that somebody needs help.
+        if self.recent > self.peak * 0.85 {
+            return None;
         }
         // If everyone will finish at about the same time, helping only moves work
         // around and wastes what is in flight. Help those who are really behind.

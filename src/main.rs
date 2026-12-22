@@ -274,7 +274,7 @@ fn main() {
 }
 
 /// How much the first request asks for. Small files need no other.
-const PROBE: u64 = 4 << 20;
+const PROBE: u64 = 512 << 10;
 
 fn probe(net: &Net, url: &str, ask: u64) -> Res<Opened> {
     let mut last = String::new();
@@ -496,7 +496,9 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
             && (tag.is_some() && n["tag"].as_str() == tag.as_deref() || sum.is_some() && n["sha256"].as_str() == sum.as_deref())
             && file.metadata()?.len() == size
         {
-            for r in n["done"].as_array().into_iter().flatten() {
+            // What was written but not yet safe on the disk is only good if the computer kept running.
+            let sound = if n["boot"].as_str().is_some_and(|b| Some(b) == boot().as_deref()) { &n["written"] } else { &n["done"] };
+            for r in sound.as_array().into_iter().flatten() {
                 done.add(r[0].as_u64().unwrap_or(0), r[1].as_u64().unwrap_or(0).min(size));
             }
         } else {
@@ -579,19 +581,23 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                 let (job, over, file, notes) = (job.clone(), over.clone(), file.try_clone()?, notes.clone());
                 let (tag, sum) = (tag.clone(), sum.clone());
                 thread::spawn(move || {
+                    let (boot, mut safe, mut synced) = (boot(), job.done(), Instant::now());
                     loop {
                         let begun = Instant::now();
-                        while begun.elapsed() < Duration::from_secs(3) && !over.load(SeqCst) {
+                        while begun.elapsed() < Duration::from_millis(250) && !over.load(SeqCst) {
                             thread::sleep(Duration::from_millis(20));
                         }
                         let last = over.load(SeqCst);
                         let done = job.done();
-                        // A finished file needs no notes. Otherwise data reaches the disk before
-                        // the note that says it did, so a power cut cannot leave false claims.
-                        if done.total() < size && file.sync_data().is_ok() && let Ok(closed) = closed.lock() && !*closed {
-                            let v = json!({"size": size, "tag": tag, "sha256": sum, "done": done.0});
+                        // A finished file needs no notes. Otherwise data reaches the disk before the
+                        // note that calls it safe, so a power cut cannot leave false claims.
+                        if done.total() < size {
+                            if (last || synced.elapsed() > Duration::from_secs(3)) && file.sync_data().is_ok() {
+                                (safe, synced) = (done.clone(), Instant::now());
+                            }
+                            let v = json!({"size": size, "tag": tag, "sha256": sum, "done": safe.0, "written": done.0, "boot": boot});
                             let new = notes.with_extension("new");
-                            if fs::write(&new, v.to_string()).is_ok() {
+                            if let Ok(closed) = closed.lock() && !*closed && fs::write(&new, v.to_string()).is_ok() {
                                 let _ = fs::rename(&new, &notes);
                             }
                         }
