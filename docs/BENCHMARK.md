@@ -93,10 +93,27 @@ arrive within 150 ms. Above that delay, people start to talk over each other
 * Every tool starts with an empty home folder. Superfetcher forgets what it has
   learned, so it cannot win by remembering the test.
 
+## IDM and FDM
+
+Added on 23 December 2026, after the first runs. The rules and the scores did
+not change. Neither has a command line made for this, so this is how they run:
+
+* **Internet Download Manager 6.43** is a Windows program. It runs here in Wine
+  11.23, with the command its manual gives. It gets 16 connections, like aria2
+  and axel: that was faster than its own 8 and no slower than 32. Its clock
+  starts at its first connection. Wine may cost it something, so read its
+  result as "IDM on Linux".
+* **Free Download Manager 6.37** gets the link from the helper program that its
+  own browser extension uses. "Ask me about each download" is off.
+* Both wait for ever on a computer that has no way to the internet, and the
+  simulated lines have none. In their turns they are shown a way that leads
+  nowhere.
+
+The drivers are `bench/idm.py` and `bench/fdm.py`. If you know a fairer way to
+run them, please tell us.
+
 ## Not tested, and why
 
-* **Internet Download Manager** and **Free Download Manager**: closed programs
-  with a window. IDM is for Windows only.
 * **Motrix** downloads with aria2, which is tested.
 * **XDM**, **AB Download Manager** and **JDownloader** have no command line that
   downloads one file and reports back.
