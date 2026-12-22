@@ -146,7 +146,7 @@ def main():
                     env = {**os.environ, 'HOME': str(root), 'XDG_DATA_HOME': str(root / 'data'), 'XDG_CONFIG_HOME': str(root / 'config')}
                     p = subprocess.Popen(['ip', 'netns', 'exec', 'sfb', *TOOLS[tool](URL + mode + '/f', str(out))], env=env,
                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                    killer = threading.Timer(300, p.kill)
+                    killer = threading.Timer(120, p.kill)
                     killer.start()
                     peak, status, use = [0], None, None
 

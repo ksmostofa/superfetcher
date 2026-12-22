@@ -4,13 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       rounds: { default: '5' }
-      line: { default: '', description: 'part of a line name, or empty for all' }
       tool: { default: '', description: 'part of a tool name, or empty for all' }
 permissions:
   contents: read
 jobs:
   race:
+    strategy:
+      fail-fast: false
+      matrix:
+        line: [steady, lossy, server, every, fast]
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable && cargo build --release --locked
@@ -19,13 +23,13 @@ jobs:
       - run: sh bench/get-rivals.sh "$PWD/rivals"
       - run: |
           nproc; grep -m1 'model name' /proc/cpuinfo; aria2c --version | head -1; curl --version | head -1
-          sudo env RIVALS="$PWD/rivals" PATH="$PATH" python3 -u bench/controlled.py --rounds '${{ inputs.rounds }}' --line '${{ inputs.line }}' --tool '${{ inputs.tool }}' | tee race.txt
+          sudo env RIVALS="$PWD/rivals" PATH="$PATH" python3 -u bench/controlled.py --rounds '${{ inputs.rounds }}' --line '${{ matrix.line }}' --tool '${{ inputs.tool }}' | tee race.txt
           { echo '```'; cat race.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        with: { name: results, path: bench/controlled.json }
+        with: { name: 'race-${{ matrix.line }}', path: bench/controlled.json }
   updates:
     runs-on: ubuntu-24.04
-    if: inputs.tool == '' && inputs.line == ''
+    if: inputs.tool == ''
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable && cargo build --release --locked
