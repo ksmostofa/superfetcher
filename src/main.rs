@@ -1,0 +1,577 @@
+mod app;
+mod fetch;
+mod index;
+mod mcp;
+mod net;
+mod ui;
+mod util;
+mod zip;
+
+use fetch::{Job, STOP, Source};
+use net::*;
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::exit,
+    sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::SeqCst}},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+use ui::{Mode, Ui, size as human, span};
+use util::*;
+
+const HELP: &str = "\
+superfetcher: a downloader that skips the bytes you already have
+
+  superfetcher URL...              save into the current folder
+  superfetcher URL -o FILE         save to an exact path, replacing it only on success
+  superfetcher app                 open the app (--no-open only prints its address)
+  superfetcher mcp                 serve AI agents over the Model Context Protocol
+
+  -d, --dir DIR          save into DIR
+  -H, --header 'K: V'    send a header (only to the URL's own host)
+      --sha256 HEX       require this checksum
+      --from FILE        an older version to reuse parts of (ZIP-based formats)
+      --mirror URL       another source for the same file; needs a known checksum
+  -c, --connections N    most connections to use (default 32)
+      --fresh            download everything, reuse nothing
+      --json             one JSON object per line on stdout
+  -q, --quiet            print only errors
+  -V, --version
+
+Run the same command again to resume. Proxies come from the usual environment
+variables; GITHUB_TOKEN raises GitHub's checksum lookup limit.
+
+Exit codes: 0 done, 1 network, 2 usage, 3 not found, 4 wrong checksum,
+5 disk, 130 interrupted (can be resumed)";
+
+#[derive(Default)]
+struct Opts {
+    urls: Vec<String>,
+    out: Option<PathBuf>,
+    dir: PathBuf,
+    headers: Vec<(String, String)>,
+    sha256: Option<String>,
+    from: Option<PathBuf>,
+    mirrors: Vec<String>,
+    connections: usize,
+    fresh: bool,
+    json: bool,
+    quiet: bool,
+    /// Run by the app or the agent server: a closed stdin means pause.
+    child: bool,
+}
+
+fn parse() -> Res<Opts> {
+    let mut o = Opts { dir: ".".into(), connections: 32, ..Default::default() };
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        let (key, inline) = match a.split_once('=') {
+            Some((k, v)) if k.starts_with("--") => (k.to_string(), Some(v.to_string())),
+            _ => (a.clone(), None),
+        };
+        let mut value = || match inline.clone().or_else(|| args.next()) {
+            Some(v) => Ok(v),
+            None => fail(USAGE, format!("{key} needs a value")),
+        };
+        match key.as_str() {
+            "-o" | "--output" => o.out = Some(value()?.into()),
+            "-d" | "--dir" => o.dir = value()?.into(),
+            "-H" | "--header" => match value()?.split_once(':') {
+                Some((k, v)) => o.headers.push((k.trim().into(), v.trim().into())),
+                None => return fail(USAGE, "A header looks like 'Name: value'"),
+            },
+            "--sha256" => o.sha256 = Some(value()?.to_lowercase()),
+            "--from" => o.from = Some(value()?.into()),
+            "--mirror" => o.mirrors.push(value()?),
+            "-c" | "--connections" => match value()?.parse() {
+                Ok(n @ 1..=128) => o.connections = n,
+                _ => return fail(USAGE, "Connections must be from 1 to 128"),
+            },
+            "--" => o.urls.extend(args.by_ref()),
+            "--child" => o.child = true,
+            "--fresh" => o.fresh = true,
+            "--json" => o.json = true,
+            "-q" | "--quiet" => o.quiet = true,
+            "-h" | "--help" => {
+                println!("{HELP}");
+                exit(0);
+            }
+            "-V" | "--version" => {
+                println!("superfetcher {}", env!("CARGO_PKG_VERSION"));
+                exit(0);
+            }
+            k if k.starts_with('-') => return fail(USAGE, format!("Unknown option {k}. Try --help")),
+            _ => o.urls.push(a),
+        }
+    }
+    let one = o.out.is_some() || o.sha256.is_some() || o.from.is_some() || !o.mirrors.is_empty();
+    if o.urls.is_empty() {
+        return fail(USAGE, HELP);
+    }
+    if one && o.urls.len() > 1 {
+        return fail(USAGE, "-o, --sha256, --from and --mirror work with one URL at a time");
+    }
+    if o.sha256.as_deref().is_some_and(|s| !is_sha256(s)) {
+        return fail(USAGE, "--sha256 needs 64 hexadecimal digits");
+    }
+    for u in o.urls.iter_mut().chain(&mut o.mirrors) {
+        if !u.contains("://") {
+            *u = format!("https://{u}");
+        }
+        if !u.starts_with("https://") && !u.starts_with("http://") {
+            return fail(USAGE, format!("Only http and https are supported: {u}"));
+        }
+    }
+    Ok(o)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("app") => {
+            if let Err(f) = app::run(&args[1..]) {
+                eprintln!("{}", f.msg);
+                exit(f.code);
+            }
+            return;
+        }
+        Some("mcp") => return mcp::run(),
+        _ => {}
+    }
+    let o = parse().unwrap_or_else(|f| {
+        eprintln!("{}", f.msg);
+        exit(f.code)
+    });
+    let _ = ctrlc::set_handler(|| {
+        if STOP.swap(true, SeqCst) {
+            exit(PAUSED); // second Ctrl+C: leave now
+        }
+    });
+    if o.child {
+        thread::spawn(|| {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            STOP.store(true, SeqCst);
+        });
+    }
+    let net = Arc::new(Net::new(o.headers.clone()));
+    let mut code = 0;
+    for url in &o.urls {
+        if let Err(f) = get(&net, url, &o) {
+            code = f.code;
+            if o.json {
+                println!("{}", json!({"event": "error", "url": url, "code": f.code, "message": f.msg}));
+            } else if f.code != PAUSED {
+                eprintln!("{}: {}", url.rsplit('/').find(|s| !s.is_empty()).unwrap_or(url), f.msg);
+            }
+            if f.code == PAUSED {
+                break;
+            }
+        }
+    }
+    exit(code);
+}
+
+/// The first request asks for the first megabyte, so small files need only one.
+const PROBE: u64 = 1 << 20;
+
+fn probe(net: &Net, url: &str, ask: u64) -> Res<Opened> {
+    let mut last = String::new();
+    for n in 0..5 {
+        if n > 0 {
+            thread::sleep(Duration::from_millis(250 << n));
+        }
+        if STOP.load(SeqCst) {
+            return fail(PAUSED, "Paused");
+        }
+        match net.open(url, Some((0, ask)), None) {
+            Err(e) => last = e,
+            Ok(o) => match o.res.status().as_u16() {
+                200 | 206 => return Ok(o),
+                416 => match net.open(url, None, None) {
+                    Ok(o) if o.res.status() == 200 => return Ok(o),
+                    _ => last = "The server rejected the request".into(),
+                },
+                404 | 410 => return fail(NOT_FOUND, "The server has no such file"),
+                c @ (401 | 403) => return fail(NETWORK, format!("The server refused access ({c})")),
+                c => last = format!("The server answered {c}"),
+            },
+        }
+    }
+    fail(NETWORK, last)
+}
+
+type Lookup = JoinHandle<Option<String>>;
+
+fn wait(t: Lookup) -> Option<String> {
+    while !t.is_finished() && !STOP.load(SeqCst) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    t.is_finished().then(|| t.join().ok()).flatten().flatten()
+}
+
+fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
+    // Ask for the published checksum at the same time as the file.
+    let api: Option<Lookup> = o.sha256.is_none().then(|| {
+        let (net, url) = (net.clone(), url.to_string());
+        thread::spawn(move || net.published_sha256(&url))
+    });
+    let known = if o.fresh { vec![] } else { index::load() };
+    // If this may already be here, look before asking for any of it.
+    let guess = url_name(url);
+    let seen = !o.fresh && known.iter().any(|e| url.starts_with(&e.url) || e.path.file_name().is_some_and(|n| *n == *guess));
+    let ask = if seen { 1 } else { PROBE };
+    let first = probe(net, url, ask)?;
+    let name = file_name(url, &first.res);
+    let (dir, exact) = match &o.out {
+        Some(p) if p.is_dir() => (p.clone(), None),
+        Some(p) => {
+            // Follow a symlink so it stays one after the file is replaced.
+            let p = if p.is_symlink() { fs::canonicalize(p).unwrap_or(p.clone()) } else { p.clone() };
+            let Some(n) = p.file_name() else { return fail(USAGE, "-o needs a file name") };
+            (p.parent().unwrap_or(Path::new("")).join(""), Some(n.to_string_lossy().into_owned()))
+        }
+        None => (o.dir.clone(), None),
+    };
+    let dir = if dir.as_os_str().is_empty() { ".".into() } else { dir };
+    fs::create_dir_all(&dir)?;
+    let shown = exact.clone().unwrap_or(name.clone());
+    let mut ui = Ui::new(&shown, o.json, o.quiet);
+
+    ui.event(json!({"event": "start", "url": url, "name": shown}));
+
+    let ranged = (first.res.status() == 206).then(|| content_range(&first.res)).flatten().filter(|r| r.0 == 0);
+    let total = ranged.map(|r| r.1).or_else(|| header(&first.res, "content-length")?.parse().ok());
+    let tag = validator(&first.res);
+
+    let mut sum = o.sha256.clone().or(first.sha256.clone());
+    let mut olds = if o.fresh { vec![] } else { index::relatives(&name, &dir, &known) };
+    if let Some(f) = &o.from {
+        olds.insert(0, f.clone());
+    }
+    // Waiting for the checksum is only worth it if something here could be reused.
+    let promising = known.iter().any(|e| Some(e.size) == total) || (ranged.is_some() && !olds.is_empty());
+    let mut later: Option<Lookup> = None;
+    if sum.is_none() {
+        let (net2, url2) = (net.clone(), url.to_string());
+        later = Some(thread::spawn(move || {
+            api.and_then(|t| t.join().ok().flatten()).or_else(|| net2.sibling_sha256(&url2))
+        }));
+        if promising {
+            sum = wait(later.take().unwrap());
+        }
+    }
+
+    let place = |part: &Path| -> Res<PathBuf> {
+        let to = match &exact {
+            Some(n) => dir.join(n),
+            None => {
+                let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), String::new()), |(s, e)| (s, format!(".{e}")));
+                let mut names = std::iter::once(name.clone()).chain((1..).map(|i| format!("{stem}-{i}{ext}")));
+                dir.join(names.find(|n| fs::symlink_metadata(dir.join(n)).is_err()).unwrap())
+            }
+        };
+        if let Ok(m) = fs::metadata(&to) {
+            let _ = fs::set_permissions(part, m.permissions());
+        }
+        fs::rename(part, &to)?;
+        Ok(to)
+    };
+    let finish = |ui: &mut Ui, to: &Path, size: u64, sha: &str, how: Option<&str>, net: u64| {
+        let secs = ui.elapsed().as_secs_f64();
+        let saved = size.saturating_sub(net);
+        let mut line = format!("{}  {} in {}", to.strip_prefix(".").unwrap_or(to).display(), human(size), span(secs));
+        if saved > size / 100 && size > 0 {
+            line += &format!(", {} downloaded", human(net));
+        }
+        if how.is_some() {
+            line += ", checksum verified";
+        }
+        ui.ok(&line);
+        ui.event(json!({"event": "done", "url": url, "path": to, "size": size, "sha256": sha, "verified_against": how,
+            "network_bytes": net, "reused_bytes": saved, "seconds": (secs * 1000.).round() / 1000.}));
+    };
+    let how = |published: bool| if o.sha256.is_some() { Some("given") } else { published.then_some("published") };
+
+    let tmp = |ext: &str| {
+        use sha2::{Digest, Sha256};
+        let id = hex(&Sha256::digest(url.as_bytes())[..5]);
+        let base: String = shown.chars().take(60).collect();
+        dir.join(format!(".{base}.{id}.{ext}"))
+    };
+    let (part, notes) = (tmp("part"), tmp("part.json"));
+
+    // Best case: this exact file is already on this computer. Either its checksum
+    // says so, or the server gives the same address the same strong ETag as before.
+    let strong = tag.as_deref().filter(|t| t.starts_with('"'));
+    let plain = url.split(['?', '#']).next().unwrap_or(url);
+    if let Some(e) = known.iter().find(|e| match &sum {
+        Some(want) => e.sha256 == *want && e.intact(),
+        None => Some(e.size) == total && e.url == plain && strong == Some(&e.tag) && url == plain && e.intact(),
+    }) {
+        let want = &e.sha256;
+        let target = exact.as_ref().map(|n| dir.join(n)).unwrap_or(dir.join(&name));
+        let same = fs::canonicalize(&target).is_ok_and(|t| t == e.path);
+        let to = if same {
+            target
+        } else {
+            fs::copy(&e.path, &part)?; // shares blocks on btrfs, XFS, APFS
+            let to = place(&part)?;
+            index::remember(&to, want, url, tag.as_deref());
+            to
+        };
+        finish(&mut ui, &to, e.size, want, how(sum.is_some()), 0);
+        return Ok(());
+    }
+
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&part)?;
+    if file.try_lock().is_err() {
+        ui.say("The same download is already running; waiting for it...");
+        while file.try_lock().is_err() {
+            if STOP.load(SeqCst) {
+                return fail(PAUSED, "Paused");
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        if fs::metadata(&part).is_err() {
+            drop((file, ui));
+            return get(net, url, o); // it finished: start over, and find its result
+        }
+    }
+
+    let mut used = 0; // bytes from the network
+    let mut reused = Ranges::default();
+    let size = if let (Some((_, size)), true) = (ranged, total != Some(0)) {
+        let mut done = Ranges::default();
+        // Resume, but only what provably belongs to the same file.
+        if let Some(n) = fs::read(&notes).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            && n["size"].as_u64() == Some(size)
+            && (tag.is_some() && n["tag"].as_str() == tag.as_deref() || sum.is_some() && n["sha256"].as_str() == sum.as_deref())
+            && file.metadata()?.len() == size
+        {
+            for r in n["done"].as_array().into_iter().flatten() {
+                done.add(r[0].as_u64().unwrap_or(0), r[1].as_u64().unwrap_or(0).min(size));
+            }
+        } else {
+            let _ = fs::remove_file(&notes);
+            file.set_len(0)?;
+            file.set_len(size)?;
+        }
+        if sum.is_some() && done.0.is_empty() && size > 4 * PROBE {
+            for old in &olds {
+                match reuse(net, &first.url, tag.as_deref(), size, old, &file) {
+                    Ok(Some((copied, cost, dir_range))) => {
+                        used += cost;
+                        done = copied.clone();
+                        done.add(dir_range.0, dir_range.1);
+                        reused = copied;
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(e) => ui.say(&format!("Not reusing {}: {}", old.display(), e.msg)),
+                }
+            }
+        }
+        let mut sources = vec![Source { origin: url.into(), url: Mutex::new(first.url.clone()), tag: tag.clone() }];
+        if !o.mirrors.is_empty() {
+            if sum.is_none() {
+                sum = later.take().and_then(wait);
+            }
+            if sum.is_none() {
+                return fail(USAGE, "Mirrors need a checksum to compare against; add --sha256");
+            }
+            for m in &o.mirrors {
+                match net.open(m, Some((0, 1)), None) {
+                    Ok(r) if content_range(&r.res) == Some((0, size)) => {
+                        let tag = validator(&r.res);
+                        sources.push(Source { origin: m.clone(), url: Mutex::new(r.url), tag });
+                    }
+                    _ => ui.say(&format!("Skipping a mirror that does not match: {}", host(m))),
+                }
+            }
+        }
+        let first: fetch::First = (Box::new(first.res.into_body().into_reader()), ask);
+        let mut first = Some(first);
+        loop {
+            let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), o.connections);
+            let over = Arc::new(AtomicBool::new(false));
+            let save = {
+                let (job, over, file, notes) = (job.clone(), over.clone(), file.try_clone()?, notes.clone());
+                let (tag, sum) = (tag.clone(), sum.clone());
+                thread::spawn(move || {
+                    loop {
+                        let begun = Instant::now();
+                        while begun.elapsed() < Duration::from_secs(3) && !over.load(SeqCst) {
+                            thread::sleep(Duration::from_millis(20));
+                        }
+                        let last = over.load(SeqCst);
+                        let done = job.done();
+                        // A finished file needs no notes. Otherwise data reaches the disk before
+                        // the note that says it did, so a power cut cannot leave false claims.
+                        if done.total() < size && file.sync_data().is_ok() {
+                            let v = json!({"size": size, "tag": tag, "sha256": sum, "done": done.0});
+                            let new = notes.with_extension("new");
+                            if fs::write(&new, v.to_string()).is_ok() {
+                                let _ = fs::rename(&new, &notes);
+                            }
+                        }
+                        if last {
+                            return;
+                        }
+                    }
+                })
+            };
+            let before = used;
+            let r = job.run(first.take(), |have, n, conns| {
+                used = before + n;
+                ui.progress(have, used, Some(size), conns);
+            });
+            over.store(true, SeqCst);
+            let _ = save.join();
+            if let Err(f) = r {
+                let pct = job.done().total() * 100 / size;
+                ui.say(&format!("Paused at {pct}%. Run it again to continue."));
+                return Err(f);
+            }
+            if reused.0.is_empty() {
+                break;
+            }
+            // Reuse was a well-founded guess. Prove it, or fetch those parts after all.
+            if Some(sha256_file(&part)?) == sum {
+                break;
+            }
+            ui.say("The older version did not match after all; downloading those parts.");
+            done = Ranges::default();
+            Ranges(reused.gaps(size)).0.iter().for_each(|r| done.add(r.0, r.1));
+            reused = Ranges::default();
+            sources = vec![Source { origin: url.into(), url: Mutex::new(url.into()), tag: tag.clone() }];
+        }
+        size
+    } else {
+        // No ranges here: one connection, start to end, no resume.
+        file.set_len(0)?;
+        let n = stream(first.res.into_body().into_reader(), &file, &mut ui, total);
+        match n {
+            Ok(n) if total.is_none_or(|t| t == n) => {
+                used += n;
+                n
+            }
+            r => {
+                let _ = fs::remove_file(&part);
+                return r.and(fail(NETWORK, "The connection closed early, and this server cannot resume"));
+            }
+        }
+    };
+
+    if sum.is_none() {
+        sum = later.and_then(wait);
+    }
+    let got = sha256_file(&part)?;
+    if let Some(want) = &sum
+        && got != *want
+    {
+        let _ = fs::remove_file(&part);
+        let _ = fs::remove_file(&notes);
+        return fail(CORRUPT, format!("Wrong checksum, so the file was discarded\n  expected {want}\n  received {got}"));
+    }
+    let _ = fs::remove_file(&notes);
+    let to = place(&part)?;
+    index::remember(&to, &got, url, tag.as_deref());
+    finish(&mut ui, &to, size, &got, how(sum.is_some()), used);
+    Ok(())
+}
+
+/// Copies everything `old` shares with the remote ZIP into `file`.
+/// Returns (copied ranges, bytes downloaded to find out, directory range).
+#[allow(clippy::type_complexity)]
+fn reuse(net: &Net, url: &str, tag: Option<&str>, size: u64, old: &Path, file: &File) -> Res<Option<(Ranges, u64, (u64, u64))>> {
+    let old_file = File::open(old)?;
+    let Some(old_members) = zip::read_local(&old_file)? else { return Ok(None) };
+    let grab = |a: u64, b: u64| -> Res<Vec<u8>> {
+        let o = net.open(url, Some((a, b)), tag).or_else(|e| fail(NETWORK, e))?;
+        if content_range(&o.res) != Some((a, size)) {
+            return fail(NETWORK, "the server did not send its directory");
+        }
+        let mut v = vec![];
+        o.res.into_body().into_reader().take(b - a).read_to_end(&mut v)?;
+        if v.len() as u64 == b - a { Ok(v) } else { fail(NETWORK, "the connection closed early") }
+    };
+    // Absolute positions: GitHub's storage rejects "last N bytes" requests.
+    let tail_at = size - size.min(zip::TAIL);
+    let tail = grab(tail_at, size)?;
+    let mut cost = tail.len() as u64;
+    let Some((at, len)) = zip::locate(&tail, size) else { return Ok(None) };
+    if len > 64 << 20 {
+        return Ok(None);
+    }
+    let mut end = tail;
+    let from = at.min(tail_at);
+    if from < tail_at {
+        let mut head = grab(from, tail_at)?;
+        cost += head.len() as u64;
+        head.extend(end);
+        end = head;
+    }
+    let i = (at - from) as usize;
+    let Some(members) = zip::parse(&end[i..i + len as usize], at) else { return Ok(None) };
+    let mut copied = Ranges::default();
+    let mut buf = vec![0; 1 << 20];
+    for p in zip::plan(&old_file, &old_members, &members) {
+        match &p {
+            zip::Piece::Bytes { to, data } => write_at(file, data, *to)?,
+            zip::Piece::Copy { from, to, len } => {
+                let mut n = 0;
+                while n < *len {
+                    let k = (*len - n).min(buf.len() as u64) as usize;
+                    read_at(&old_file, &mut buf[..k], from + n)?;
+                    write_at(file, &buf[..k], to + n)?;
+                    n += k as u64;
+                }
+            }
+        }
+        let (a, b) = p.range();
+        copied.add(a, b);
+    }
+    if copied.0.is_empty() {
+        return Ok(None);
+    }
+    write_at(file, &end, from)?;
+    Ok(Some((copied, cost, (from, size))))
+}
+
+fn stream(mut body: impl Read + Send + 'static, file: &File, ui: &mut Ui, total: Option<u64>) -> Res<u64> {
+    let (count, mut out) = (Arc::new(AtomicU64::new(0)), file.try_clone()?);
+    let seen = count.clone();
+    let t = thread::spawn(move || -> Res<()> {
+        let mut buf = vec![0; 256 << 10];
+        loop {
+            let n = body.read(&mut buf).or_else(|e| fail(NETWORK, e.to_string()))?;
+            if n == 0 {
+                return Ok(());
+            }
+            out.write_all(&buf[..n])?;
+            seen.fetch_add(n as u64, SeqCst);
+        }
+    });
+    let (mut last, mut moved) = (0, Instant::now());
+    while !t.is_finished() {
+        let n = count.load(SeqCst);
+        if n != last {
+            (last, moved) = (n, Instant::now());
+        }
+        if STOP.load(SeqCst) {
+            return fail(PAUSED, "Stopped. This server cannot resume, so the next run starts over");
+        }
+        if moved.elapsed() > Duration::from_secs(60) {
+            return fail(NETWORK, "The server stopped sending");
+        }
+        if ui.mode != Mode::Quiet {
+            ui.progress(n, n, total, 1);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    t.join().unwrap_or_else(|_| fail(NETWORK, "The download crashed"))?;
+    Ok(count.load(SeqCst))
+}

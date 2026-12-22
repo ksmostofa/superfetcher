@@ -1,0 +1,16 @@
+{
+  "superfetcher": { "name": "Superfetcher", "light": ["#f5f5f7", "#1c1c21", "#2259e8", "#ffffff"], "dark": ["#0a0a0c", "#ededf0", "#4d82ff", "#05070d"] },
+  "midnight":     { "name": "Midnight",     "light": ["#efeff0", "#1b1b1d", "#3f66dd", "#ffffff"], "dark": ["#000000", "#c4c4c8", "#688eff", "#000000"] },
+  "catppuccin":   { "name": "Catppuccin",   "light": ["#eff1f5", "#44475f", "#8839ef", "#ffffff"], "dark": ["#11111b", "#cdd6f4", "#cba6f7", "#1e1e2e"] },
+  "gruvbox":      { "name": "Gruvbox",      "light": ["#f2e5bc", "#3c3836", "#376d70", "#ffffff"], "dark": ["#1d2021", "#ebdbb2", "#83a598", "#1d2021"] },
+  "everforest":   { "name": "Everforest",   "light": ["#f4f0d9", "#414b51", "#5f7000", "#ffffff"], "dark": ["#252c30", "#ddd1b8", "#a7c080", "#2d353b"] },
+  "one":          { "name": "One",          "light": ["#eaeaeb", "#383a42", "#4259d6", "#ffffff"], "dark": ["#21252b", "#c5ccd8", "#61afef", "#14171c"] },
+  "github":       { "name": "GitHub",       "light": ["#f6f8fa", "#1f2328", "#0969da", "#ffffff"], "dark": ["#0d1117", "#e6edf3", "#58a6ff", "#0d1117"] },
+  "crimson":      { "name": "Crimson",      "light": ["#f4ebed", "#2a1e22", "#aa194f", "#ffffff"], "dark": ["#0a0507", "#ede3e6", "#e27284", "#270c11"] },
+  "clay":         { "name": "Clay",         "light": ["#f3f3f1", "#2d2d2b", "#b04a2b", "#ffffff"], "dark": ["#232321", "#f4f4f1", "#e58a70", "#24110b"] },
+  "ember":        { "name": "Ember",        "light": ["#f9f9f9", "#262626", "#c93f06", "#ffffff"], "dark": ["#141414", "#f5f5f5", "#fa6a2b", "#1a0a03"] },
+  "amber":        { "name": "Amber",        "light": ["#f2f1ee", "#1f1c17", "#8f5200", "#ffffff"], "dark": ["#050505", "#f7f5f1", "#ff9d1f", "#1a0f00"] },
+  "indigo":       { "name": "Indigo",       "light": ["#f2f4f8", "#2a3140", "#515dc6", "#ffffff"], "dark": ["#080a0f", "#e6e9ef", "#8089ea", "#080a14"] },
+  "cobalt":       { "name": "Cobalt",       "light": ["#f3f3f3", "#101010", "#0160ba", "#ffffff"], "dark": ["#111111", "#f7f7f7", "#4aa3f5", "#04111d"] },
+  "paper":        { "name": "Paper",        "light": ["#f7f6f3", "#37352f", "#1f6bb8", "#ffffff"], "dark": ["#171716", "#dcdcd9", "#5b9fe3", "#0a1420"] }
+}

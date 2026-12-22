@@ -1,0 +1,184 @@
+//! The queue and the agent server, driven the way a browser or an agent would.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const SIZE: usize = 6 << 20;
+
+/// Serves SIZE bytes of a fixed pattern at about 3 MB/s per connection.
+fn files() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            thread::spawn(move || {
+                let mut r = BufReader::new(&c);
+                let (mut a, mut b, mut line, mut first) = (0, SIZE - 1, String::new(), String::new());
+                r.read_line(&mut first).ok()?;
+                while r.read_line(&mut line).ok()? > 2 {
+                    if let Some(x) = line.to_lowercase().strip_prefix("range: bytes=") {
+                        let (x, y) = x.trim().split_once('-')?;
+                        (a, b) = (x.parse().ok()?, y.parse::<usize>().ok()?.min(SIZE - 1));
+                    }
+                    line.clear();
+                }
+                let mut w = &c;
+                if first.contains("missing") {
+                    return w.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").ok();
+                }
+                write!(w, "HTTP/1.1 206 Partial\r\nETag: \"v1\"\r\nConnection: close\r\nContent-Range: bytes {a}-{b}/{SIZE}\r\nContent-Length: {}\r\n\r\n", b - a + 1).ok()?;
+                let all: Vec<u8> = (a..=b).map(|i| (i % 251) as u8).collect();
+                for part in all.chunks(32 << 10) {
+                    w.write_all(part).ok()?;
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Some(())
+            });
+        }
+    });
+    base
+}
+
+struct App {
+    child: Child,
+    port: u16,
+    token: String,
+    dir: PathBuf,
+}
+
+impl App {
+    fn start(dir: PathBuf) -> App {
+        fs::create_dir_all(dir.join("out")).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_superfetcher")).args(["app", "--no-open"])
+            .env("XDG_DATA_HOME", dir.join("data")).env("HOME", &dir).stdout(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
+        let (a, token) = line.trim().split_once("/#").unwrap();
+        App { child, port: a.rsplit(':').next().unwrap().parse().unwrap(), token: token.into(), dir }
+    }
+    fn raw(&self, method: &str, path: &str, host: &str, token: &str, body: &str) -> (u16, String) {
+        let mut c = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        write!(c, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nX-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        let mut s = String::new();
+        c.read_to_string(&mut s).unwrap();
+        (s[9..12].parse().unwrap(), s.split_once("\r\n\r\n").unwrap().1.into())
+    }
+    fn call(&self, method: &str, path: &str, body: Value) -> Value {
+        let body = if body.is_null() { String::new() } else { body.to_string() };
+        let (code, text) = self.raw(method, path, &format!("127.0.0.1:{}", self.port), &self.token, &body);
+        assert_eq!(code, 200, "{text}");
+        serde_json::from_str(&text).unwrap()
+    }
+    fn wait(&self, n: usize, state: &str) -> Value {
+        let t = Instant::now();
+        loop {
+            let s = self.call("GET", "/api/state", Value::Null);
+            if s["items"][n]["state"] == state {
+                return s["items"][n].clone();
+            }
+            assert!(t.elapsed() < Duration::from_secs(25), "never {state}: {s}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn temp(n: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("superfetcher-app-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn intact(p: &str) -> bool {
+    let b = fs::read(p).unwrap();
+    b.len() == SIZE && b.iter().enumerate().all(|(i, x)| *x == (i % 251) as u8)
+}
+
+#[test]
+fn queue_pause_resume_restart() {
+    let (base, dir) = (files(), temp("queue"));
+    let mut app = App::start(dir.clone());
+    app.call("POST", "/api/settings", json!({"dir": app.dir.join("out"), "at_once": 2}));
+    app.call("POST", "/api/add", json!({"urls": [format!("{base}/a.bin"), format!("{base}/missing"), format!("{base}/b.bin"), "file:///etc/passwd"]}));
+    app.wait(0, "active");
+    app.call("POST", "/api/act", json!({"id": 1, "action": "pause"}));
+    app.wait(0, "paused");
+    assert_eq!(app.wait(1, "failed")["error"], "The server has no such file");
+    assert!(intact(app.wait(2, "done")["path"].as_str().unwrap()));
+    assert_eq!(app.wait(0, "paused")["state"], "paused", "a pause must hold");
+    app.call("POST", "/api/act", json!({"id": 1, "action": "resume"}));
+    app.wait(0, "active");
+    // Killed outright: the queue comes back and carries on.
+    app.child.kill().unwrap();
+    app.child.wait().unwrap();
+    let app = App::start(dir.clone());
+    let done = app.wait(0, "done");
+    assert!(intact(done["path"].as_str().unwrap()));
+    assert_eq!(app.call("GET", "/api/state", Value::Null)["items"].as_array().unwrap().len(), 3, "file:// must be refused");
+    app.call("POST", "/api/act", json!({"action": "clear"}));
+    assert!(intact(done["path"].as_str().unwrap()), "clearing the list keeps the files");
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn only_the_owner_gets_in() {
+    let app = App::start(temp("auth"));
+    let own = format!("127.0.0.1:{}", app.port);
+    let add = r#"{"urls":["http://x.y/z"]}"#;
+    assert_eq!(app.raw("GET", "/", &own, "", "").0, 200);
+    assert_eq!(app.raw("GET", "/api/state", &own, "", "").0, 401);
+    assert_eq!(app.raw("POST", "/api/add", &own, "wrong", add).0, 401);
+    assert_eq!(app.raw("GET", "/", "evil.example", "", "").0, 403);
+    assert_eq!(app.raw("POST", "/api/add", "evil.example", &app.token, add).0, 403);
+    #[cfg(unix)]
+    for f in ["app.json", "queue.json"] {
+        use std::os::unix::fs::PermissionsExt;
+        app.call("POST", "/api/act", json!({"action": "clear"}));
+        assert_eq!(fs::metadata(app.dir.join("data/superfetcher").join(f)).unwrap().permissions().mode() & 0o77, 0);
+    }
+    let _ = fs::remove_dir_all(&app.dir);
+}
+
+#[test]
+fn agents_can_download() {
+    let (base, dir) = (files(), temp("mcp"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_superfetcher")).arg("mcp").env("XDG_DATA_HOME", dir.join("data"))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut w = c.stdin.take().unwrap();
+    for m in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "download", "arguments": {"url": format!("{base}/a.bin"), "output": dir.join("a.bin")}}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "download", "arguments": {"url": format!("{base}/missing"), "directory": dir}}}),
+    ] {
+        writeln!(w, "{m}").unwrap();
+    }
+    let mut got = vec![Value::Null; 5];
+    for line in BufReader::new(c.stdout.take().unwrap()).lines().take(4) {
+        let v: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        got[v["id"].as_u64().unwrap() as usize] = v["result"].clone();
+    }
+    drop(w);
+    assert!(c.wait().unwrap().success());
+    assert_eq!(got[1]["serverInfo"]["name"], "superfetcher");
+    assert_eq!(got[2]["tools"][0]["name"], "download");
+    assert_eq!(got[3]["structuredContent"]["size"], SIZE);
+    assert!(intact(dir.join("a.bin").to_str().unwrap()));
+    assert_eq!(got[4]["isError"], true);
+    let _ = fs::remove_dir_all(dir);
+}

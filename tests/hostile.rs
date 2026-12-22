@@ -1,0 +1,440 @@
+//! Runs the real program against a local server that misbehaves.
+use std::{
+    collections::HashMap,
+    fs,
+    io::{BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream},
+    path::PathBuf,
+    process::{Command, Output},
+    sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering::SeqCst}},
+    thread,
+    time::{Duration, Instant},
+};
+
+fn bytes(n: usize, seed: u64) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
+    (0..n).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 32) as u8 }).collect()
+}
+
+fn sha(b: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Contents and SHA-256 by name.
+type Files = HashMap<String, (Arc<Vec<u8>>, String)>;
+
+#[derive(Default)]
+struct Site {
+    files: Mutex<Files>,
+    sent: AtomicUsize,
+    live: AtomicUsize,
+    peak: AtomicUsize,
+    hits: AtomicUsize,
+    rules: Rules,
+}
+
+#[derive(Default, Clone)]
+struct Rules {
+    no_ranges: bool,
+    max_live: Option<usize>,
+    /// Close the connection after this many body bytes, every time.
+    cut: Option<usize>,
+    /// Pause per 64 KB.
+    slow: Duration,
+    /// The nth request never sends anything.
+    hang: Option<usize>,
+    /// Swap the contents after this many requests.
+    swap: Option<usize>,
+    redirect: bool,
+    /// Signed links stop working after this many uses.
+    expire: Option<usize>,
+}
+
+fn serve(rules: Rules, files: &[(&str, &[u8])]) -> (String, Arc<Site>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let site = Arc::new(Site { rules, ..Default::default() });
+    for (n, b) in files {
+        site.files.lock().unwrap().insert(n.to_string(), (Arc::new(b.to_vec()), sha(b)));
+    }
+    let s = site.clone();
+    thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let s = s.clone();
+            thread::spawn(move || while one(&s, &c).is_some() {});
+        }
+    });
+    (base, site)
+}
+
+fn one(s: &Site, c: &TcpStream) -> Option<()> {
+    let (mut r, mut w, mut line) = (BufReader::new(c), c, String::new());
+    r.read_line(&mut line).ok().filter(|n| *n > 0)?;
+    let path = line.split(' ').nth(1)?.to_string();
+    let (mut range, mut if_range, mut secret) = (None, None, false);
+    loop {
+        line.clear();
+        r.read_line(&mut line).ok()?;
+        let Some((k, v)) = line.trim().split_once(':') else { break };
+        match k.to_lowercase().as_str() {
+            "range" => {
+                let (a, b) = v.trim().strip_prefix("bytes=")?.split_once('-')?;
+                range = Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?));
+            }
+            "if-range" => if_range = Some(v.trim().to_string()),
+            "x-secret" => secret = true,
+            _ => {}
+        }
+    }
+    let k = &s.rules;
+    let mut reply = |code: &str, head: &str, body: &[u8]| {
+        w.write_all(format!("HTTP/1.1 {code}\r\nContent-Length: {}\r\n{head}\r\n", body.len()).as_bytes()).ok()?;
+        w.write_all(body).ok()
+    };
+    let (name, query) = path[1..].split_once('?').unwrap_or((&path[1..], ""));
+    if k.redirect && query.is_empty() && !name.contains("sha") && !name.contains("SHA") {
+        return reply("302 Found", &format!("Location: /{name}?signed={}\r\n", s.hits.load(SeqCst)), b"");
+    }
+    let Some((mut data, mut sum)) = s.files.lock().unwrap().get(name).cloned() else {
+        return reply("404 Not Found", "", b"no");
+    };
+    if name.contains("sha") || name.contains("SHA") {
+        return reply("200 OK", "", &data);
+    }
+    let hit = s.hits.fetch_add(1, SeqCst) + 1;
+    if let Some(n) = k.expire {
+        let born: usize = query.strip_prefix("signed=")?.parse().ok()?;
+        if hit > born + n {
+            return reply("403 Forbidden", "", b"");
+        }
+    }
+    if name == "secret" && !secret {
+        return reply("401 Unauthorized", "", b"");
+    }
+    if k.swap.is_some_and(|n| hit > n) {
+        data = Arc::new(bytes(data.len(), 999));
+        sum = "swapped-contents".into();
+    }
+    let live = s.live.fetch_add(1, SeqCst) + 1;
+    s.peak.fetch_max(live, SeqCst);
+    struct Leave<'a>(&'a AtomicUsize);
+    impl Drop for Leave<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, SeqCst);
+        }
+    }
+    let _leave = Leave(&s.live);
+    if k.max_live.is_some_and(|m| live > m) {
+        return reply("429 Too Many Requests", "Retry-After: 0\r\n", b"");
+    }
+    if k.hang == Some(hit) {
+        thread::sleep(Duration::from_secs(60));
+        return None;
+    }
+    let tag = format!("\"{}\"", &sum[..16]);
+    let part = range.filter(|_| !k.no_ranges && if_range.as_ref().is_none_or(|t| *t == tag));
+    let (a, b) = part.map_or((0, data.len()), |(a, b)| (a, (b + 1).min(data.len())));
+    let head = match part {
+        Some(_) if a >= data.len() => {
+            return reply("416 Range Not Satisfiable", &format!("Content-Range: bytes */{}\r\n", data.len()), b"");
+        }
+        Some(_) => format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{}/{}\r\n", b - 1, data.len()),
+        None => "HTTP/1.1 200 OK\r\n".into(),
+    };
+    let mut w = c;
+    w.write_all(format!("{head}ETag: {tag}\r\nContent-Length: {}\r\n\r\n", b - a).as_bytes()).ok()?;
+    let mut sent = 0;
+    for chunk in data[a..b].chunks(64 << 10) {
+        if k.cut.is_some_and(|c| sent >= c) {
+            let _ = c.shutdown(std::net::Shutdown::Both);
+            return None;
+        }
+        w.write_all(chunk).ok()?;
+        sent += chunk.len();
+        s.sent.fetch_add(chunk.len(), SeqCst);
+        thread::sleep(k.slow);
+    }
+    Some(())
+}
+
+struct Box_(PathBuf);
+impl Box_ {
+    fn new(name: &str) -> Self {
+        let d = std::env::temp_dir().join(format!("superfetcher-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("out")).unwrap();
+        Box_(d)
+    }
+    fn cmd(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_superfetcher"));
+        c.args(args).current_dir(self.0.join("out")).env("XDG_DATA_HOME", self.0.join("data"));
+        c
+    }
+    fn run(&self, args: &[&str]) -> Output {
+        self.cmd(args).output().unwrap()
+    }
+    fn read(&self, f: &str) -> Vec<u8> {
+        fs::read(self.0.join("out").join(f)).unwrap_or_else(|e| panic!("{f}: {e}"))
+    }
+    fn leftovers(&self) -> Vec<String> {
+        fs::read_dir(self.0.join("out")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with('.')).collect()
+    }
+}
+impl Drop for Box_ {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn good(o: &Output) {
+    assert!(o.status.success(), "{:?}\n{}", o.status, String::from_utf8_lossy(&o.stderr));
+}
+
+fn check(name: &str, rules: Rules, size: usize) -> (Arc<Site>, Duration) {
+    let (b, data) = (Box_::new(name), bytes(size, 1));
+    let (url, site) = serve(rules, &[("f.bin", &data)]);
+    let t = Instant::now();
+    good(&b.run(&[&format!("{url}/f.bin")]));
+    assert!(b.read("f.bin") == data, "contents differ");
+    assert_eq!(b.leftovers(), [""; 0]);
+    (site, t.elapsed())
+}
+
+const MB: usize = 1 << 20;
+
+#[test]
+fn plain_sizes() {
+    for (i, n) in [0, 1, MB - 1, MB, MB + 1, 9 * MB + 7].into_iter().enumerate() {
+        check(&format!("size{i}"), Rules::default(), n);
+    }
+}
+
+#[test]
+fn small_file_takes_one_request() {
+    let (site, _) = check("small", Rules::default(), 1000);
+    assert_eq!(site.hits.load(SeqCst), 1);
+}
+
+#[test]
+fn server_without_ranges() {
+    check("noranges", Rules { no_ranges: true, ..Default::default() }, 5 * MB);
+}
+
+#[test]
+fn server_with_a_connection_limit() {
+    let (site, _) = check("limit", Rules { max_live: Some(3), slow: Duration::from_millis(5), ..Default::default() }, 24 * MB);
+    assert!(site.hits.load(SeqCst) < 80, "kept hammering: {} requests", site.hits.load(SeqCst));
+}
+
+#[test]
+fn connections_that_keep_dropping() {
+    let (site, _) = check("cut", Rules { cut: Some(700_000), ..Default::default() }, 12 * MB);
+    assert!(site.sent.load(SeqCst) < 14 * MB, "sent {} for 12 MB", site.sent.load(SeqCst));
+}
+
+#[test]
+fn a_connection_that_goes_silent() {
+    let (_, t) = check("hang", Rules { hang: Some(3), slow: Duration::from_millis(5), ..Default::default() }, 16 * MB);
+    assert!(t < Duration::from_secs(30), "took {t:?}");
+}
+
+#[test]
+fn signed_links_that_expire() {
+    check("expire", Rules { redirect: true, expire: Some(6), slow: Duration::from_millis(3), ..Default::default() }, 30 * MB);
+}
+
+#[test]
+fn file_replaced_midway_is_never_mixed() {
+    let (b, data) = (Box_::new("swap"), bytes(20 * MB, 1));
+    let (url, _) = serve(Rules { swap: Some(4), slow: Duration::from_millis(3), ..Default::default() }, &[("f.bin", &data)]);
+    let o = b.run(&[&format!("{url}/f.bin")]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(!b.0.join("out/f.bin").exists());
+    good(&b.run(&[&format!("{url}/f.bin")]));
+    assert!(b.read("f.bin") == bytes(20 * MB, 999));
+}
+
+#[test]
+#[cfg(unix)]
+fn killed_without_warning_then_resumed() {
+    let (b, data) = (Box_::new("kill"), bytes(40 * MB, 1));
+    let (url, site) = serve(Rules { slow: Duration::from_millis(40), ..Default::default() }, &[("f.bin", &data)]);
+    let u = format!("{url}/f.bin");
+    let mut c = b.cmd(&[&u, "-c", "4"]).spawn().unwrap();
+    thread::sleep(Duration::from_millis(4200));
+    c.kill().unwrap(); // SIGKILL
+    c.wait().unwrap();
+    assert!(!b.0.join("out/f.bin").exists());
+    let first = site.sent.load(SeqCst);
+    good(&b.run(&[&u]));
+    assert!(b.read("f.bin") == data);
+    let total = site.sent.load(SeqCst);
+    assert!(first > 10 * MB, "{first}");
+    assert!(total < 40 * MB + first / 2, "downloaded {total} in all, {first} before the kill");
+}
+
+#[test]
+fn same_download_twice_at_once() {
+    let (b, data) = (Box_::new("twice"), bytes(8 * MB, 1));
+    let (url, _) = serve(Rules { slow: Duration::from_millis(10), ..Default::default() }, &[("f.bin", &data)]);
+    let u = format!("{url}/f.bin");
+    let (mut x, mut y) = (b.cmd(&[&u, "-o", "f.bin"]).spawn().unwrap(), b.cmd(&[&u, "-o", "f.bin"]).spawn().unwrap());
+    assert!(x.wait().unwrap().success() && y.wait().unwrap().success());
+    assert!(b.read("f.bin") == data);
+    assert_eq!(b.leftovers(), [""; 0]);
+}
+
+#[test]
+fn checksums() {
+    let (b, data) = (Box_::new("sums"), bytes(3 * MB, 1));
+    let sums = format!("{}  other\n{} *f.bin\n", "0".repeat(64), sha(&data));
+    let wrong = format!("{}  g.bin\n", "0".repeat(64));
+    let (url, _) = serve(Rules::default(), &[("f.bin", &data), ("SHA256SUMS", sums.as_bytes()), ("g.bin", &data), ("g.bin.sha256", wrong.as_bytes())]);
+    let o = b.run(&[&format!("{url}/f.bin"), "--json"]);
+    good(&o);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("\"verified_against\":\"published\""));
+    let o = b.run(&[&format!("{url}/g.bin")]);
+    assert_eq!(o.status.code(), Some(4));
+    assert!(!b.0.join("out/g.bin").exists());
+    assert_eq!(b.leftovers(), [""; 0]);
+}
+
+#[test]
+fn failures_have_their_own_codes_and_keep_the_old_file() {
+    let b = Box_::new("codes");
+    let (url, _) = serve(Rules::default(), &[("secret", b"x")]);
+    fs::write(b.0.join("out/keep"), "mine").unwrap();
+    assert_eq!(b.run(&[&format!("{url}/none"), "-o", "keep"]).status.code(), Some(3));
+    assert_eq!(b.read("keep"), b"mine");
+    assert_eq!(b.run(&["ftp://x/y"]).status.code(), Some(2));
+    assert_eq!(b.run(&[&format!("{url}/secret")]).status.code(), Some(1));
+    good(&b.run(&[&format!("{url}/secret"), "-H", "X-Secret: 1"]));
+}
+
+#[test]
+fn a_repeat_costs_almost_nothing_and_notices_edits() {
+    let (b, data) = (Box_::new("repeat"), bytes(30 * MB, 1));
+    let (url, site) = serve(Rules::default(), &[("f.bin", &data), ("f.bin.sha256", sha(&data).as_bytes())]);
+    let u = format!("{url}/f.bin");
+    good(&b.run(&[&u]));
+    let first = site.sent.load(SeqCst);
+    good(&b.run(&[&u, "-o", "copy.bin"]));
+    assert!(b.read("copy.bin") == data);
+    assert!(site.sent.load(SeqCst) - first <= 1);
+    // Damaged local copies must not be passed on.
+    for f in ["f.bin", "copy.bin"] {
+        let mut d = b.read(f);
+        d[5] ^= 1;
+        fs::write(b.0.join("out").join(f), d).unwrap();
+    }
+    good(&b.run(&[&u, "-o", "third.bin"]));
+    assert!(b.read("third.bin") == data);
+}
+
+#[test]
+fn a_repeat_without_a_checksum_relies_on_the_servers_version_tag() {
+    let (b, data) = (Box_::new("etag"), bytes(20 * MB, 1));
+    let (url, site) = serve(Rules { swap: Some(40), ..Default::default() }, &[("f.bin", &data)]);
+    let u = format!("{url}/f.bin");
+    good(&b.run(&[&u]));
+    let first = site.sent.load(SeqCst);
+    good(&b.run(&[&u, "-o", "copy.bin"]));
+    assert!(b.read("copy.bin") == data);
+    assert!(site.sent.load(SeqCst) - first <= 1);
+    site.hits.store(100, SeqCst); // the file changes on the server
+    good(&b.run(&[&u, "-o", "new.bin"]));
+    assert!(b.read("new.bin") == bytes(20 * MB, 999));
+}
+
+/// A ZIP of stored members: (name, time, data).
+fn zip(members: &[(&str, u32, &[u8])]) -> Vec<u8> {
+    let (mut out, mut dir) = (vec![], vec![]);
+    for (n, time, d) in members {
+        let at = out.len() as u32;
+        let mut mid = vec![20, 0, 0, 0, 0, 0];
+        mid.extend(time.to_le_bytes());
+        mid.extend(crc32fast::hash(d).to_le_bytes());
+        mid.extend((d.len() as u32).to_le_bytes());
+        mid.extend((d.len() as u32).to_le_bytes());
+        mid.extend((n.len() as u16).to_le_bytes());
+        mid.extend([0, 0]);
+        out.extend(b"PK\x03\x04");
+        out.extend(&mid);
+        out.extend(n.as_bytes());
+        out.extend(*d);
+        dir.extend(b"PK\x01\x02\x14\x00");
+        dir.extend(&mid);
+        dir.extend([0; 10]);
+        dir.extend(at.to_le_bytes());
+        dir.extend(n.as_bytes());
+    }
+    let at = out.len() as u32;
+    out.extend(&dir);
+    out.extend(b"PK\x05\x06\0\0\0\0");
+    out.extend([members.len() as u8, 0, members.len() as u8, 0]);
+    out.extend((dir.len() as u32).to_le_bytes());
+    out.extend(at.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+fn versions() -> (Vec<u8>, Vec<u8>) {
+    let (a, b, c, d) = (bytes(9 * MB, 1), bytes(6 * MB, 2), bytes(2 * MB, 3), bytes(2 * MB, 4));
+    let small = bytes(3000, 5);
+    let old = zip(&[("app-1/a", 1, &a), ("app-1/b", 1, &b), ("app-1/s", 1, &small), ("app-1/c", 1, &c)]);
+    // Renamed, re-dated, reordered, and with one member changed.
+    let new = zip(&[("app-2/b", 9, &b), ("app-2/a", 9, &a), ("app-2/s", 9, &small), ("app-2/c", 9, &d)]);
+    (old, new)
+}
+
+#[test]
+fn an_update_fetches_only_what_changed() {
+    let (old, new) = versions();
+    let b = Box_::new("update");
+    let (url, site) = serve(Rules::default(), &[("app-1.0.zip", &old), ("app-1.1.zip", &new),
+        ("SHA256SUMS", format!("{}  app-1.0.zip\n{}  app-1.1.zip\n", sha(&old), sha(&new)).as_bytes())]);
+    good(&b.run(&[&format!("{url}/app-1.0.zip")]));
+    let first = site.sent.load(SeqCst);
+    let o = b.run(&[&format!("{url}/app-1.1.zip"), "--json"]);
+    good(&o);
+    assert!(b.read("app-1.1.zip") == new);
+    let cost = site.sent.load(SeqCst) - first;
+    assert!(cost < 4 * MB, "sent {cost} of {}: {}", new.len(), String::from_utf8_lossy(&o.stdout));
+}
+
+#[test]
+fn a_misleading_old_version_is_caught() {
+    let (mut old, new) = versions();
+    let b = Box_::new("mislead");
+    old[1000] ^= 1; // its directory still claims the original contents
+    fs::write(b.0.join("out/app-1.0.zip"), &old).unwrap();
+    let (url, _) = serve(Rules::default(), &[("app-1.1.zip", &new), ("app-1.1.zip.sha256", sha(&new).as_bytes())]);
+    good(&b.run(&[&format!("{url}/app-1.1.zip")]));
+    assert!(b.read("app-1.1.zip") == new);
+}
+
+#[test]
+fn without_a_checksum_nothing_is_reused() {
+    let (old, new) = versions();
+    let b = Box_::new("nosum");
+    fs::write(b.0.join("out/app-1.0.zip"), &old).unwrap();
+    let (url, _) = serve(Rules::default(), &[("app-1.1.zip", &new)]);
+    let o = b.run(&[&format!("{url}/app-1.1.zip"), "--json"]);
+    good(&o);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("\"reused_bytes\":0"));
+}
+
+#[test]
+fn mirrors_share_the_work_and_bad_ones_are_skipped() {
+    let (b, data) = (Box_::new("mirror"), bytes(30 * MB, 1));
+    let slow = Rules { slow: Duration::from_millis(8), ..Default::default() };
+    let (u1, _) = serve(slow.clone(), &[("f.bin", &data)]);
+    let (u2, s2) = serve(slow, &[("f.bin", &data)]);
+    let (u3, _) = serve(Rules::default(), &[("f.bin", b"something else")]);
+    good(&b.run(&[&format!("{u1}/f.bin"), "--mirror", &format!("{u2}/f.bin"), "--mirror", &format!("{u3}/f.bin"), "--sha256", &sha(&data)]));
+    assert!(b.read("f.bin") == data);
+    assert!(s2.sent.load(SeqCst) > 5 * MB);
+}
+

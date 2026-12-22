@@ -1,0 +1,361 @@
+//! Fetches the missing ranges of one file over an adaptive number of connections.
+//!
+//! Workers take pieces of about four seconds' work from a shared list. When it
+//! runs dry they split the slowest worker's remainder, and near the end they
+//! duplicate it, so one bad connection cannot hold up the finish. Connections
+//! are added only while they raise throughput.
+use crate::{net::*, util::*};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::Read,
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}},
+    thread,
+    time::{Duration, Instant},
+};
+
+const MIN_PIECE: u64 = 1 << 20;
+const MAX_PIECE: u64 = 64 << 20;
+const MIN_SPLIT: u64 = 256 << 10;
+const STALL: Duration = Duration::from_secs(12);
+
+pub static STOP: AtomicBool = AtomicBool::new(false);
+
+struct Active {
+    pos: u64,
+    end: u64,
+    start: Instant,
+    from: u64,
+    moved: Instant,
+    copied: bool,
+}
+
+struct State {
+    todo: Vec<(u64, u64)>, // highest offset first, so pop() is the lowest
+    active: HashMap<u64, Active>,
+    done: Ranges,
+    net: u64,
+    workers: usize,
+    target: usize,
+    ceiling: usize,
+    next: u64,
+    wait: Instant,
+    strikes: u32,
+    fatal: Option<Fail>,
+}
+
+pub struct Source {
+    /// What the user gave us, for when a signed redirect expires.
+    pub origin: String,
+    pub url: Mutex<String>,
+    pub tag: Option<String>,
+}
+
+pub struct Job {
+    pub net: Arc<Net>,
+    pub sources: Vec<Source>,
+    pub file: File,
+    pub size: u64,
+    s: Mutex<State>,
+}
+
+/// The probe's reply, already streaming; the first worker continues it.
+pub type First = (Box<dyn Read + Send>, u64);
+
+impl Job {
+    pub fn new(net: Arc<Net>, sources: Vec<Source>, file: File, size: u64, done: Ranges, max: usize) -> Arc<Self> {
+        let mut todo = done.gaps(size);
+        todo.reverse();
+        let now = Instant::now();
+        let s = State {
+            todo, active: HashMap::new(), done, net: 0, workers: 0, target: 4.min(max), ceiling: max,
+            next: 0, wait: now, strikes: 0, fatal: None,
+        };
+        Arc::new(Job { net, sources, file, size, s: Mutex::new(s) })
+    }
+
+    pub fn done(&self) -> Ranges {
+        self.s.lock().unwrap().done.clone()
+    }
+
+    /// Runs to completion. `tick` is called about ten times a second with
+    /// (bytes in place, bytes from the network, connections).
+    pub fn run(self: &Arc<Self>, first: Option<First>, mut tick: impl FnMut(u64, u64, usize)) -> Res<()> {
+        if let Some((body, len)) = first {
+            let mut s = self.s.lock().unwrap();
+            let len = len.min(self.size);
+            // Hand the probe's range to it, if that range is still wanted.
+            if s.done.gaps_in(0, len) == [(0, len)] {
+                if let Some(last) = s.todo.pop()
+                    && last.1 > len
+                {
+                    s.todo.push((len, last.1));
+                }
+                let id = s.begin(0, len);
+                s.workers += 1;
+                let job = self.clone();
+                thread::spawn(move || {
+                    let r = job.copy(id, body);
+                    if job.settle(id, r) {
+                        job.work();
+                    }
+                });
+            }
+        }
+        let (mut mark, mut mark_net, mut best, mut before, mut calm) = (Instant::now(), 0u64, 0f64, 0usize, 0u32);
+        loop {
+            {
+                let mut s = self.s.lock().unwrap();
+                tick(s.done.total(), s.net, s.active.len());
+                if s.done.total() >= self.size {
+                    return Ok(());
+                }
+                if let Some(f) = &s.fatal {
+                    return Err(f.clone());
+                }
+                if STOP.load(SeqCst) {
+                    return fail(PAUSED, "Paused");
+                }
+                // A silent connection: give its range to someone else. Its thread
+                // notices when (if ever) the socket wakes up.
+                let dead: Vec<u64> = s.active.iter().filter(|a| a.1.moved.elapsed() > STALL).map(|a| *a.0).collect();
+                for id in dead {
+                    s.release(id);
+                    s.workers -= 1;
+                    s.strikes += 1;
+                    if s.strikes > 40 {
+                        s.fatal = Some(Fail { code: NETWORK, msg: "The connection keeps stalling".into() });
+                    }
+                }
+                let dt = mark.elapsed().as_secs_f64();
+                if dt >= 1.5 {
+                    let rate = (s.net - mark_net) as f64 / dt;
+                    (mark, mark_net) = (Instant::now(), s.net);
+                    if rate > best * 1.1 {
+                        best = rate;
+                        before = s.target;
+                        s.target = (s.target * 2).min(s.ceiling);
+                        calm = 0;
+                    } else if before > 0 && s.target > before && calm == 0 {
+                        calm = 1; // one more interval: new connections start slowly
+                    } else {
+                        calm += 1;
+                        if calm == 2 && before > 0 {
+                            s.target = before; // the extra connections bought nothing
+                        } else if calm > 12 {
+                            (best, calm) = (rate * 0.9, 0); // conditions change; look again
+                        }
+                    }
+                }
+                let left = self.size - s.done.total();
+                let useful = (left / MIN_SPLIT + 1).min(s.target as u64) as usize;
+                if s.wait <= Instant::now() {
+                    while s.workers < useful {
+                        s.workers += 1;
+                        let job = self.clone();
+                        thread::spawn(move || job.work());
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(if self.size < 4 << 20 { 10 } else { 50 }));
+        }
+    }
+
+    fn work(self: Arc<Self>) {
+        loop {
+            let (id, a, b) = {
+                let mut s = self.s.lock().unwrap();
+                let over = s.workers > s.target || s.wait > Instant::now();
+                if s.fatal.is_some() || STOP.load(SeqCst) || over || s.done.total() >= self.size {
+                    s.workers -= 1;
+                    return;
+                }
+                match s.take() {
+                    Some(x) => x,
+                    None => {
+                        drop(s);
+                        thread::sleep(Duration::from_millis(20));
+                        continue;
+                    }
+                }
+            };
+            let r = self.request(id, a, b);
+            if !self.settle(id, r) {
+                return;
+            }
+        }
+    }
+
+    fn request(&self, id: u64, a: u64, b: u64) -> Result<(), Trouble> {
+        let src = &self.sources[id as usize % self.sources.len()];
+        let url = src.url.lock().unwrap().clone();
+        let o = self.net.open(&url, Some((a, b)), src.tag.as_deref()).map_err(Trouble::Retry)?;
+        match o.res.status().as_u16() {
+            206 if content_range(&o.res) == Some((a, self.size)) => self.copy(id, Box::new(o.res.into_body().into_reader())),
+            206 | 200 | 416 => Err(Trouble::Fatal(Fail {
+                code: NETWORK,
+                msg: "The file changed on the server during the download. Run it again to start over".into(),
+            })),
+            c @ (429 | 503) => {
+                let secs = header(&o.res, "retry-after").and_then(|v| v.parse().ok()).unwrap_or(1u64);
+                Err(Trouble::Busy(Duration::from_secs(secs.min(60)), format!("The server answered {c}")))
+            }
+            c => {
+                if c == 401 || c == 403 || c == 404 || c == 410 {
+                    // Signed links expire; ask the original address for a new one.
+                    if let Ok(o) = self.net.open(&src.origin, Some((a, a + 1)), None) {
+                        *src.url.lock().unwrap() = o.url;
+                    }
+                }
+                Err(Trouble::Retry(format!("The server answered {c}")))
+            }
+        }
+    }
+
+    fn copy(&self, id: u64, mut body: Box<dyn Read + Send>) -> Result<(), Trouble> {
+        let mut buf = vec![0; 128 << 10];
+        loop {
+            let n = body.read(&mut buf).map_err(|e| Trouble::Retry(e.to_string()))?;
+            let (pos, end) = {
+                let mut s = self.s.lock().unwrap();
+                s.net += n as u64;
+                match s.active.get(&id) {
+                    Some(a) => (a.pos, a.end),
+                    None => return Err(Trouble::Gone),
+                }
+            };
+            if n == 0 {
+                return if pos >= end { Ok(()) } else { Err(Trouble::Retry("The connection closed early".into())) };
+            }
+            let n = (n as u64).min(end.saturating_sub(pos));
+            write_at(&self.file, &buf[..n as usize], pos).map_err(|e| Trouble::Fatal(Fail {
+                code: DISK,
+                msg: if e.kind() == std::io::ErrorKind::StorageFull { "The disk is full".into() } else { format!("Cannot write: {e}") },
+            }))?;
+            let mut s = self.s.lock().unwrap();
+            s.done.add(pos, pos + n);
+            s.strikes = 0;
+            let Some(act) = s.active.get_mut(&id) else { return Err(Trouble::Gone) };
+            act.pos = pos + n;
+            act.moved = Instant::now();
+            let (p, e) = (act.pos, act.end);
+            // Finished, or a duplicate got there first.
+            if p >= e {
+                drop(s);
+                let _ = body.read(&mut buf[..1]); // see the end, so the connection is reused
+                return Ok(());
+            }
+            if s.done.gaps_in(p, e).is_empty() {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Records how a piece ended. False means this thread must stop.
+    fn settle(&self, id: u64, r: Result<(), Trouble>) -> bool {
+        let mut s = self.s.lock().unwrap();
+        if !s.active.contains_key(&id) {
+            return false; // written off as stalled, and already replaced
+        }
+        s.release(id);
+        match r {
+            Ok(()) => return true,
+            Err(Trouble::Gone) => return false,
+            Err(Trouble::Fatal(f)) => s.fatal = Some(f),
+            Err(Trouble::Busy(pause, msg)) => {
+                // This many connections is too many here: stay below it.
+                s.ceiling = (s.active.len().max(1)).min(s.ceiling);
+                s.target = s.ceiling;
+                s.wait = Instant::now() + pause;
+                s.strike(msg);
+            }
+            Err(Trouble::Retry(msg)) => {
+                let n = s.strike(msg);
+                s.wait = Instant::now() + Duration::from_millis(100 << n.min(6));
+            }
+        }
+        s.workers -= 1;
+        false
+    }
+}
+
+enum Trouble {
+    Retry(String),
+    Busy(Duration, String),
+    Fatal(Fail),
+    Gone,
+}
+
+impl State {
+    fn begin(&mut self, a: u64, b: u64) -> u64 {
+        let (id, now) = (self.next, Instant::now());
+        self.next += 1;
+        self.active.insert(id, Active { pos: a, end: b, start: now, from: a, moved: now, copied: false });
+        id
+    }
+
+    /// Consecutive failures without a single byte of progress end the download.
+    fn strike(&mut self, msg: String) -> u32 {
+        self.strikes += 1;
+        if self.strikes > 15 {
+            self.fatal = Some(Fail { code: NETWORK, msg });
+        }
+        self.strikes
+    }
+
+    fn release(&mut self, id: u64) {
+        if let Some(a) = self.active.remove(&id) {
+            // Other workers may be on parts of it; only truly unclaimed bytes go back.
+            let mut held = self.done.clone();
+            self.active.values().for_each(|o| held.add(o.pos, o.end));
+            self.todo.iter().for_each(|t| held.add(t.0, t.1));
+            self.todo.extend(held.gaps_in(a.pos, a.end));
+            self.todo.sort_by(|x, y| y.cmp(x));
+        }
+    }
+
+    fn take(&mut self) -> Option<(u64, u64, u64)> {
+        if let Some((a, b)) = self.todo.pop() {
+            let speed = self.active.values().map(Active::speed).fold(0., f64::max);
+            // Shrink pieces as the work runs out, so little needs splitting later:
+            // cutting a request short wastes whatever is already on its way.
+            let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
+            let share = (waiting / self.target.max(1) as u64).max(MIN_SPLIT);
+            let len = ((speed * 4.) as u64).clamp(MIN_PIECE, MAX_PIECE).min(share);
+            // Do not leave a crumb behind.
+            let cut = if b - a > len + len / 4 { a + len } else { b };
+            if cut < b {
+                self.todo.push((cut, b));
+            }
+            return Some((self.begin(a, cut), a, cut));
+        }
+        let slow = self.active.values_mut().filter(|a| !a.copied && a.end > a.pos)
+            .max_by(|a, b| a.left().total_cmp(&b.left()))?;
+        let (pos, end) = (slow.pos, slow.end);
+        if slow.left() < 1. || slow.start.elapsed() < Duration::from_secs(1) {
+            return None; // it may finish before help could arrive
+        }
+        if end - pos >= 2 * MIN_SPLIT {
+            let mid = pos + (end - pos) / 2;
+            slow.end = mid;
+            return Some((self.begin(mid, end), mid, end));
+        }
+        if slow.left() > 2. {
+            slow.copied = true;
+            let id = self.begin(pos, end);
+            self.active.get_mut(&id)?.copied = true;
+            return Some((id, pos, end));
+        }
+        None
+    }
+}
+
+impl Active {
+    fn speed(&self) -> f64 {
+        (self.pos - self.from) as f64 / self.start.elapsed().as_secs_f64().max(0.05)
+    }
+    /// Seconds this worker still needs.
+    fn left(&self) -> f64 {
+        (self.end - self.pos) as f64 / self.speed().max(1000.)
+    }
+}

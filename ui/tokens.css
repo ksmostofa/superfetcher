@@ -1,0 +1,45 @@
+/* Superfetcher design tokens. The only place raw values live.
+ *
+ * A theme is four colours (themes.json): ground, ink, accent, on-accent.
+ * Everything else is mixed from them here, so a new theme is one line. */
+:root {
+  /* type */
+  --font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-xs: 11.5px; --text-sm: 12.5px; --text-md: 13.5px; --text-lg: 16px; --text-xl: 22px;
+  --weight: 450; --weight-strong: 560;
+  /* space: 4px steps */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 40px;
+  /* shape */
+  --r-sm: 4px; --r-md: 7px; --r-lg: 12px; --r-full: 99px;
+  --control: 30px; --touch: 40px; --row: 62px; --sidebar: 232px;
+  /* motion */
+  --fast: .12s; --base: .2s; --slow: .6s; --ease: cubic-bezier(.2, .9, .3, 1);
+
+  /* colour, from the theme's four */
+  --chrome: var(--ground);
+  --panel: color-mix(in oklab, var(--ground) 40%, var(--lift));
+  --raised: color-mix(in oklab, var(--ground) 8%, var(--lift));
+  --ink-2: color-mix(in oklab, var(--ink) 90%, var(--ground));
+  --ink-3: color-mix(in oklab, var(--ink) var(--faint), var(--ground));
+  --line: color-mix(in oklab, var(--ink) 9%, transparent);
+  --line-2: color-mix(in oklab, var(--ink) 16%, transparent);
+  --hover: color-mix(in oklab, var(--ink) 6%, transparent);
+  --press: color-mix(in oklab, var(--ink) 11%, transparent);
+  --accent-soft: color-mix(in oklab, var(--accent) 15%, transparent);
+  --focus: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
+
+  /* light */
+  color-scheme: light;
+  --lift: #fff; --faint: 84%;
+  --good: #1c7a3f; --warn: #8a5a00; --bad: #c02b2b;
+  --shadow: 0 0 0 1px var(--line), 0 8px 28px #0000001f;
+}
+:root.dark {
+  color-scheme: dark;
+  --lift: color-mix(in oklab, var(--ink) 9%, var(--ground)); --faint: 74%;
+  --good: #57c785; --warn: #e2b04a; --bad: #ff8078;
+  --shadow: 0 0 0 1px var(--line-2), 0 12px 36px #00000080;
+}
+@media (pointer: coarse) { :root { --control: 40px; --row: 72px; } }
+@media (prefers-reduced-motion: reduce) { :root { --fast: 0s; --base: 0s; --slow: 0s; } }

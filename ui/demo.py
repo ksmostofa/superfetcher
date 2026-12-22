@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Writes a standalone page with sample data: demo.py OUT [theme] [light|dark] [empty|settings]"""
+import base64, json, pathlib, sys
+ui = pathlib.Path(__file__).parent
+out, theme, mode, what = (sys.argv[1:] + ['superfetcher', 'dark', ''][len(sys.argv) - 2:])[:4]
+M = 1_000_000
+items = [
+    dict(id=1, name='gradle-8.10.2-bin.zip', state='done', size=137*M, reused_bytes=113*M, network_bytes=24*M, seconds=26, verified_against='published'),
+    dict(id=2, name='model.safetensors', state='done', size=548*M, reused_bytes=548*M, network_bytes=0, seconds=.4, verified_against='published'),
+    dict(id=3, name='nightly-build.tar.gz', state='failed', error='The server has no such file'),
+    dict(id=4, name='ubuntu-26.04-desktop-amd64.iso', state='waiting'),
+    dict(id=5, name='blender-5.1-linux-x64.tar.xz', state='paused', done=96*M, total=361*M),
+    dict(id=6, name='dataset-2026-12.parquet', state='active', done=702*M, total=1130*M, bytes_per_second=8_400_000, seconds_left=51),
+    dict(id=7, name='Inter-4.1.zip', state='active', done=9*M, total=34*M, bytes_per_second=3_100_000, seconds_left=8),
+]
+for i in items: i['url'] = 'https://example.com/' + i['name']
+data = dict(items=[] if what == 'empty' else items, settings=dict(dir='/home/you/Downloads', at_once=3))
+h = (ui / 'index.html').read_text()
+h = h.replace('inter.woff2', 'data:font/woff2;base64,' + base64.b64encode((ui / 'inter.woff2').read_bytes()).decode())
+h = h.replace('<link rel="stylesheet" href="tokens.css">', '<style>' + (ui / 'tokens.css').read_text() + '</style>').replace('<link rel="icon" href="icon.svg">', '')
+boot = f"window.THEMES={(ui / 'themes.json').read_text()};window.DOG={json.dumps((ui / 'mascot.svg').read_text())};window.DEMO=async p=>p==='add'?{{added:1}}:{json.dumps(data)};try{{localStorage.theme={theme!r};localStorage.mode={mode!r}}}catch{{}}"
+h = h.replace('<script>', '<script>' + boot + '</script><script>', 1)
+if what == 'settings': h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#gear').click(),300)</script></body>")
+pathlib.Path(out).write_text(h)
