@@ -170,7 +170,7 @@ function row(i) {
 }
 function draw() {
   for (const g of groups) {
-    const want = g.states.flatMap(s => state.items.filter(i => i.state === s)).sort((a, b) => g.title && b.id - a.id).map(row);
+    const want = state.items.filter(i => g.states.includes(i.state)).sort((a, b) => g.title && b.id - a.id).map(row); // running ones never change places
     want.forEach((li, n) => { if (g.ul.children[n] !== li) g.ul.insertBefore(li, g.ul.children[n] || null) });
     while (g.ul.children.length > want.length) g.ul.lastChild.remove();
     g.sec.hidden = !want.length;
