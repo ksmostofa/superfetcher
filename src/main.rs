@@ -485,7 +485,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         if let Ok(m) = fs::metadata(&to) {
             let _ = fs::set_permissions(part, m.permissions());
         }
-        fs::rename(part, &to)?;
+        deliver::rename(part, &to)?;
         Ok(to)
     };
     let finish = |ui: &mut Ui, to: &Path, size: u64, sha: &str, how: Option<&str>, net: u64| {
@@ -543,9 +543,9 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     }
 
     let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&part)?;
-    if file.try_lock().is_err() {
+    if taken(&file) {
         ui.say("The same download is already running; waiting for it...");
-        while file.try_lock().is_err() {
+        while taken(&file) {
             if STOP.load(SeqCst) {
                 return fail(PAUSED, "Paused");
             }

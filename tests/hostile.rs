@@ -317,7 +317,10 @@ fn killed_without_warning_then_resumed() {
     let (url, site) = serve(Rules { slow: Duration::from_millis(40), ..Default::default() }, &[("f.bin", &data)]);
     let u = format!("{url}/f.bin");
     let mut c = b.cmd(&[&u, "-c", "4"]).spawn().unwrap();
-    thread::sleep(Duration::from_millis(4200));
+    let begun = Instant::now();
+    while site.sent.load(SeqCst) < 16 * MB && begun.elapsed() < Duration::from_secs(60) {
+        thread::sleep(Duration::from_millis(10));
+    }
     c.kill().unwrap(); // SIGKILL
     c.wait().unwrap();
     assert!(!b.0.join("out/f.bin").exists());

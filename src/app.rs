@@ -106,7 +106,8 @@ pub fn run(args: &[String]) -> Res<()> {
     let note = dir.join("app.json");
 
     // A link given on the way in, such as a magnet link clicked on a page.
-    let link = args.iter().find(|a| a.starts_with("http://") || a.starts_with("https://") || crate::torrent::is_magnet(a)).cloned();
+    // The bookmark for browsers without our button puts `superfetcher:` in front.
+    let link = args.iter().map(|a| a.strip_prefix("superfetcher:").unwrap_or(a)).find(|a| a.starts_with("http://") || a.starts_with("https://") || crate::torrent::is_magnet(a)).map(String::from);
 
     // Already open? Show that one instead of starting a second queue.
     if let Some(v) = fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -137,7 +138,7 @@ pub fn run(args: &[String]) -> Res<()> {
             i["state"] = "waiting".into(); // we were interrupted: carry on
         }
     }
-    let downloads = home().join("Downloads");
+    let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
     let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "zone": 0});
     for k in ["dir", "at_once", "limit", "quality", "subs", "night", "zone"] {
         if !saved["settings"][k].is_null() {

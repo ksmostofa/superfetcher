@@ -2,3 +2,7 @@
 /site/dist
 /bench/*.log
 __pycache__
+android/.gradle
+android/build
+android/app/build
+android/app/src/main/jniLibs

@@ -103,8 +103,7 @@ async fn run(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> 
     };
     ui.say("Looking for people who have it...");
     let begun = Instant::now();
-    let adding = session.add_torrent(what, Some(opts));
-    tokio::pin!(adding);
+    let mut adding = Box::pin(session.add_torrent(what, Some(opts)));
     let added = loop {
         tokio::select! {
             r = &mut adding => break r.map_err(plain)?,
@@ -118,6 +117,7 @@ async fn run(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> 
             }
         }
     };
+    drop(adding);
     let h = added.into_handle().ok_or_else(|| plain("it is empty"))?;
     let name = h.name().map_or(label, |n| crate::net::clean_name(&n));
     ui.rename(&name);
@@ -159,7 +159,7 @@ async fn run(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> 
         }
         if s.finished && !told {
             session.stop().await;
-            drop(lock);
+            drop((lock, h, session));
             // Pieces do not end where files do, so parts of the others came along.
             if let Some(p) = &picked {
                 all.iter().enumerate().filter(|(i, _)| !p.contains(i)).for_each(|(_, f)| drop(fs::remove_file(files.join(&f.0))));
@@ -171,7 +171,7 @@ async fn run(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> 
                 [one] => one.clone(),
                 _ => {
                     let named = shop.join(&name);
-                    std::fs::rename(&files, &named)?;
+                    deliver::rename(&files, &named)?;
                     named
                 }
             };

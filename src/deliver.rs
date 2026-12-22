@@ -16,7 +16,7 @@ pub fn workshop(dir: &Path, source: &str) -> Res<PathBuf> {
 /// One run at a time per folder.
 pub fn hold(shop: &Path) -> Res<fs::File> {
     let f = fs::File::create(shop.join(".lock"))?;
-    if f.try_lock().is_err() {
+    if taken(&f) {
         return fail(DISK, "This is already being downloaded by another run");
     }
     Ok(f)
@@ -27,6 +27,18 @@ fn weigh(p: &Path) -> u64 {
         Ok(m) if m.is_dir() => fs::read_dir(p).into_iter().flatten().flatten().map(|e| weigh(&e.path())).sum(),
         Ok(m) => m.len(),
         Err(_) => 0,
+    }
+}
+
+/// Windows refuses to move what anyone still has open: the torrent engine letting go,
+/// or a virus scanner having a look. That passes, so ask again for a while.
+pub fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let begun = std::time::Instant::now();
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied && begun.elapsed().as_secs() < 10 => std::thread::sleep(std::time::Duration::from_millis(100)),
+            r => return r,
+        }
     }
 }
 
@@ -49,7 +61,7 @@ pub fn hand_over(ui: &mut Ui, o: &Opts, url: &str, shop: &Path, made: &Path, dir
         None => free_name(dir, &name),
     };
     let size = weigh(made);
-    fs::rename(made, &to)?;
+    rename(made, &to)?;
     if shop != made {
         let _ = fs::remove_file(shop.join(".lock"));
         let _ = fs::remove_dir_all(shop);

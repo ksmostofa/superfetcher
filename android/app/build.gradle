@@ -1,0 +1,27 @@
+plugins { id 'com.android.application' }
+def version = (file('../../Cargo.toml').text =~ /(?m)^version = "(.*)"/)[0][1]
+def (a, b, c) = version.tokenize('.')*.toInteger()
+android {
+    namespace 'dev.superfetcher'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'dev.superfetcher'
+        minSdk 26
+        targetSdk 35
+        versionName version
+        versionCode a * 10000 + b * 100 + c
+    }
+    signingConfigs {
+        if (System.getenv('KEYSTORE')) release {
+            storeFile file(System.getenv('KEYSTORE'))
+            storePassword System.getenv('KEYSTORE_PASSWORD')
+            keyAlias 'superfetcher'
+            keyPassword System.getenv('KEYSTORE_PASSWORD')
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.findByName('release') ?: signingConfigs.debug } }
+    // The engine is a program, not a library. Android only runs programs it unpacked itself.
+    packaging { jniLibs { useLegacyPackaging true; keepDebugSymbols += '**/*.so' } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { abortOnError false }
+}

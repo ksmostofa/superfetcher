@@ -182,7 +182,7 @@ pub fn read_at(f: &File, buf: &mut [u8], mut at: u64) -> std::io::Result<()> {
 
 /// Different after every start of the computer. None where that cannot be told.
 pub fn boot() -> Option<String> {
-    let said = if cfg!(target_os = "linux") {
+    let said = if cfg!(any(target_os = "linux", target_os = "android")) {
         std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?
     } else if cfg!(target_os = "macos") {
         String::from_utf8(std::process::Command::new("/usr/sbin/sysctl").args(["-n", "kern.bootsessionuuid"]).output().ok()?.stdout).ok()?
@@ -190,6 +190,11 @@ pub fn boot() -> Option<String> {
         return None;
     };
     Some(said.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// True if another run has this file. Where files cannot be locked at all, nobody has it.
+pub fn taken(f: &File) -> bool {
+    matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock))
 }
 
 #[cfg(test)]

@@ -174,7 +174,7 @@ function meta(i) {
   }
   return m;
 }
-const act = (i, action) => action === 'save' || state.phone && action === 'open' ? api('save', { id: i.id }).then(r => location = r.at, e => note(e.message)) : api('act', { id: i.id, action }).then(poll, e => note(e.message));
+const act = (i, action) => window.droid && ['open', 'folder'].includes(action) ? droid[action](i.path) : action === 'save' || state.phone && action === 'open' ? api('save', { id: i.id }).then(r => location = r.at, e => note(e.message)) : api('act', { id: i.id, action }).then(poll, e => note(e.message));
 const rows = new Map();
 function row(i) {
   let r = rows.get(i.id);
@@ -204,7 +204,7 @@ function choose(id, r) {
   r.files.hidden = false;
 }
 function draw() {
-  document.body.classList.toggle('phone', !!state.phone);
+  document.body.classList.toggle('phone', !!state.phone); $('#phone').hidden = !!window.droid;
   $('#scan').hidden = !state.door; [...$('#phone .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.door));
   if (state.qr) { const s = $('#scan svg'), n = state.qr.size + 6; if (s.dataset.for !== state.door) { s.dataset.for = state.door; s.setAttribute('viewBox', `-3 -3 ${n} ${n}`); s.innerHTML = `<path d="${state.qr.path}"/>` } }
   for (const g of groups) {

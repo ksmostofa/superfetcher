@@ -1,0 +1,55 @@
+# Tries the real thing on every kind of device: Android, Mac, Windows, and real browsers with the button.
+name: devices
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - run: cargo install cargo-ndk --locked
+      - name: Engine
+        run: |
+          export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 build --release --locked
+          for p in arm64-v8a:aarch64-linux-android armeabi-v7a:armv7-linux-androideabi x86_64:x86_64-linux-android; do
+            install -D "target/${p#*:}/release/superfetcher" "android/app/src/main/jniLibs/${p%:*}/libsuperfetcher.so"
+          done
+      - name: App
+        run: |
+          echo "$KEY" | base64 -d > "$RUNNER_TEMP/key"
+          KEYSTORE=$RUNNER_TEMP/key gradle -p android --no-daemon assembleRelease
+          cp android/app/build/outputs/apk/release/app-release.apk superfetcher-android.apk && ls -la *.apk
+        env: { KEY: '${{ secrets.ANDROID_KEYSTORE }}', KEYSTORE_PASSWORD: '${{ secrets.ANDROID_KEYSTORE_PASSWORD }}' }
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: superfetcher-android.apk }
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with: { api-level: 34, arch: x86_64, target: google_apis, profile: pixel_6, disable-animations: true, script: sh tests/android.sh }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: android-screens, path: 'screen*.png' }
+  browsers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable && cargo build --profile quick --locked
+      - run: pip install selenium && xvfb-run python3 tests/browsers.py
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable && cargo build --profile quick --locked
+      - run: sh tests/links.sh
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable && cargo build --profile quick --locked
+      - run: ./tests/windows.ps1
+        shell: powershell

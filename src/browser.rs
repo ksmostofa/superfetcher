@@ -103,14 +103,56 @@ pub fn install() -> Res<()> {
     } else {
         (home.join(".mozilla"), home.join(".mozilla/native-messaging-hosts"))
     };
-    if !cfg!(windows) && seen.is_dir() && fs::create_dir_all(&hosts).is_ok() && fs::write(hosts.join(format!("{NAME}.json")), &fox).is_ok() {
-        found.push("Firefox".into());
+    if cfg!(windows) {
+        let file = data.join("native-host-firefox.json");
+        fs::write(&file, &fox)?;
+        let key = format!("HKCU\\Software\\Mozilla\\NativeMessagingHosts\\{NAME}");
+        let _ = std::process::Command::new("reg").args(["add", &key, "/ve", "/t", "REG_SZ", "/d"]).arg(&file).arg("/f").output();
+    } else {
+        // Firefox itself, then the relatives that keep a folder of their own.
+        let more = [".librewolf", ".zen", ".waterfox", ".floorp"].map(|n| (home.join(n), home.join(n).join("native-messaging-hosts")));
+        for (seen, hosts) in std::iter::once((seen, hosts)).chain(more) {
+            if seen.is_dir() && fs::create_dir_all(&hosts).is_ok() {
+                let _ = fs::write(hosts.join(format!("{NAME}.json")), &fox);
+            }
+        }
     }
     launcher(&me)?;
     if found.is_empty() {
         return Ok(());
     }
-    println!("Browser button ready for: {}\n\nLast step, once per browser:\n  1. Open chrome://extensions\n  2. Turn on Developer mode\n  3. Choose \"Load unpacked\" and pick\n     {}", found.join(", "), ext.display());
+    println!("Browser button ready for: {}\n\nLast step, once per browser:\n  1. Open chrome://extensions\n  2. Turn on Developer mode\n  3. Choose \"Load unpacked\" and pick\n     {}\n\nSafari, Firefox and others: drag the bookmark from https://superfetcher.pages.dev/#get", found.join(", "), ext.display());
+    Ok(())
+}
+
+/// A small app made here, by the system's own tools: it needs no Apple certificate,
+/// and unlike a script it is told which `superfetcher:` link was clicked.
+fn mac(me: &Path) -> Res<()> {
+    use std::process::Command;
+    let apps = app::home().join("Applications");
+    let to = apps.join("Superfetcher.app");
+    fs::create_dir_all(&apps)?;
+    // In AppleScript a string ends at a quote; `quoted form of` then takes care of the shell.
+    let path = me.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let run = |more: &str| format!("do shell script (quoted form of \"{path}\") & \" app{more} > /dev/null 2>&1 &\"");
+    let script = [
+        format!("on run\n{}\nend run", run("")),
+        format!("on open location u\n{}\nend open location", run(" \" & (quoted form of u) & \"")),
+    ].join("\n");
+    let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
+    if !ok(Command::new("osacompile").arg("-o").arg(&to).args(["-e", &script])) {
+        return Ok(()); // the browser button still works
+    }
+    let plist = to.join("Contents/Info.plist");
+    ok(Command::new("plutil").args(["-replace", "CFBundleURLTypes", "-json", r#"[{"CFBundleURLName":"Superfetcher","CFBundleURLSchemes":["superfetcher","magnet"]}]"#]).arg(&plist));
+    ok(Command::new("plutil").args(["-replace", "CFBundleIdentifier", "-string", "dev.pages.superfetcher"]).arg(&plist));
+    ok(Command::new("plutil").args(["-replace", "LSUIElement", "-bool", "true"]).arg(&plist));
+    if let Some(png) = data_dir().map(|d| d.join("extension/128.png")) {
+        ok(Command::new("sips").args(["-s", "format", "icns"]).arg(&png).arg("--out").arg(to.join("Contents/Resources/applet.icns")));
+    }
+    ok(Command::new("codesign").args(["--force", "--deep", "-s", "-"]).arg(&to));
+    ok(Command::new("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister").arg("-f").arg(&to));
+    println!("Added to your Applications folder.");
     Ok(())
 }
 
@@ -125,12 +167,21 @@ fn launcher(me: &Path) -> Res<()> {
         // Quoted as the desktop entry format asks, in case the path has spaces.
         let run = me.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"").replace('`', "\\`").replace('$', "\\$").replace('%', "%%");
         fs::write(apps.join("superfetcher.desktop"), format!(
-            "[Desktop Entry]\nType=Application\nName=Superfetcher\nComment=Download files, videos and torrents\nExec=\"{run}\" app %u\nIcon=superfetcher\nCategories=Network;FileTransfer;\nMimeType=x-scheme-handler/magnet;\nStartupWMClass=superfetcher\n"))?;
+            "[Desktop Entry]\nType=Application\nName=Superfetcher\nComment=Download files, videos and torrents\nExec=\"{run}\" app %u\nIcon=superfetcher\nCategories=Network;FileTransfer;\nMimeType=x-scheme-handler/magnet;x-scheme-handler/superfetcher;\nStartupWMClass=superfetcher\n"))?;
         println!("Added to your app menu.");
+        // For the bookmark. Magnet links stay with whoever has them.
+        let _ = std::process::Command::new("xdg-mime").args(["default", "superfetcher.desktop", "x-scheme-handler/superfetcher"]).stderr(std::process::Stdio::null()).status();
+    } else if cfg!(target_os = "macos") {
+        mac(me)?;
     } else if cfg!(windows) {
         let ps = format!("$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs')+'\\Superfetcher.lnk');$s.TargetPath='{}';$s.Arguments='app';$s.WindowStyle=7;$s.Save()", me.to_string_lossy().replace('\'', "''"));
         if std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ps]).status().is_ok_and(|s| s.success()) {
             println!("Added to your Start menu.");
+        }
+        let key = "HKCU\\Software\\Classes\\superfetcher";
+        let run = format!("\"{}\" app \"%1\"", me.display());
+        for a in [vec![key, "/ve", "/d", "URL:Superfetcher"], vec![key, "/v", "URL Protocol", "/d", ""], vec![&*format!("{key}\\shell\\open\\command"), "/ve", "/d", &run]] {
+            let _ = std::process::Command::new("reg").arg("add").args(a).arg("/f").output();
         }
     }
     Ok(())

@@ -25,6 +25,9 @@ pub fn known(url: &str) -> bool {
 /// Ok(false): not a video page after all, so treat it as a plain file.
 pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
     let Some(tool) = tool() else {
+        if cfg!(target_os = "android") && (known(url) || o.audio || stream) {
+            return fail(USAGE, "Videos do not work on Android yet. Send them to your computer");
+        }
         if known(url) || o.audio || stream {
             return fail(USAGE, "Videos need yt-dlp. Install it from your package manager or https://github.com/yt-dlp/yt-dlp");
         }
@@ -56,7 +59,7 @@ pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
         done.remove(0)
     } else {
         let named = shop.join(crate::net::clean_name(first.list.as_deref().unwrap_or("Videos")));
-        std::fs::rename(&files, &named)?;
+        deliver::rename(&files, &named)?;
         named
     };
     if first.missing > 0 {
