@@ -55,10 +55,10 @@ for k, v in fill.items():
     text = text.replace('{{' + k + '}}', v)
 assert '{{' not in text, text[text.index('{{'):][:40]
 (out / 'index.html').write_text(text)
-for a, b in (('ui/icon.svg', 'icon.svg'), ('ui/inter.woff2', 'inter.woff2'), ('docs/app.png', 'app.png'), ('docs/race.png', 'race.png'), ('install.sh', 'install'), ('site/card.png', 'card.png')):
+for a, b in (('ui/icon.svg', 'icon.svg'), ('ui/inter.woff2', 'inter.woff2'), ('docs/app.png', 'app.png'), ('docs/race.png', 'race.png'), ('install.sh', 'install'), ('install.ps1', 'install.ps1'), ('site/card.png', 'card.png')):
     if (root / a).exists():
         shutil.copy(root / a, out / b)
-(out / '_headers').write_text("/install\n  Content-Type: text/plain; charset=utf-8\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n")
+(out / '_headers').write_text("/install\n  Content-Type: text/plain; charset=utf-8\n/install.ps1\n  Content-Type: text/plain; charset=utf-8\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n")
 
 # README: the same numbers as tables.
 sys.argv = ['score.py', str(root / 'bench/v1.json')]

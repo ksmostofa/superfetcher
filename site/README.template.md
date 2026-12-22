@@ -10,7 +10,7 @@ One box for any link: files, videos, music, playlists and torrents. It checks wh
 curl -fsSL https://superfetcher.pages.dev/install | sh
 ```
 
-Linux and Mac. For Windows, take the zip from [Releases](https://github.com/ksmostofa/superfetcher/releases/latest). With Rust: `cargo install --git https://github.com/ksmostofa/superfetcher`.
+That is for Linux and Mac. On Windows, in PowerShell: `irm https://superfetcher.pages.dev/install.ps1 | iex`. For Android, take [the app](https://github.com/ksmostofa/superfetcher/releases/latest/download/superfetcher-android.apk). With Rust: `cargo install --git https://github.com/ksmostofa/superfetcher`.
 
 ```sh
 superfetcher https://example.com/big.zip     # download, or resume, one file
@@ -27,10 +27,10 @@ superfetcher mcp                             # give an AI agent a download tool
 ## What it does
 
 - **Takes any link.** Files, magnet links, `.torrent` and Metalink files need nothing else; FTP uses the curl your system has. Videos, music and playlists from the many sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) knows work once yt-dlp is installed. If part of a playlist is unavailable, it tells you which.
-- **A browser button.** Send any link, or let it take over downloads over 10 MB, including from sites you are logged in to. The browser's own download is cancelled only after Superfetcher has accepted it. For Chrome-family browsers; Firefox is prepared but not yet tested or signed.
+- **Every browser.** [A button](#the-browser-button) sends any link, or takes over downloads over 10 MB, including from sites you are logged in to. The browser's own download is cancelled only after Superfetcher has accepted it. In Safari and others, [a bookmark](https://superfetcher.pages.dev/#get) sends the page you are on.
 - **Only what you want.** Pick files from a torrent, even while it runs. Choose a video's quality, its subtitles, or just the sound.
 - **Out of your way.** A queue, a speed limit you can change at any time, downloads at night, and proxies.
-- **Your phone too.** Turn on *Use on your phone*, scan the code, and add links or save finished files over your own Wi-Fi.
+- **Your phone too.** On Android, share any link to the app. Or, on any phone, turn on *Use on your phone* on your computer, scan the code, and add links or save finished files over your own Wi-Fi.
 - **Fetches only the difference.** For ZIP-based files (`.zip`, `.whl`, `.jar`, `.apk` and others) it finds the parts an older version on your disk already has. [How that works](#how-updates-work).
 - **Checks what it gets.** It looks up SHA-256 checksums from GitHub, PyPI, Hugging Face, response headers and checksum files. A wrong file is never kept.
 - **Doesn't give up.** It resumes after a crash or lost Wi-Fi, replaces connections that stall, and backs off when a server is busy. Expired link? Paste the new one and it continues.
@@ -53,6 +53,14 @@ On a clean line no program can beat the line, so good downloaders are close to e
 @UPDATES@
 
 Bytes received by the network card, including overhead. Some updates save little: everything changed, or the publisher offers no checksum.
+
+## The browser button
+
+`superfetcher setup` prepares it and prints the folder it is in. Until it is in the browser stores, load it once by hand:
+
+- **Chrome, Edge, Brave, Vivaldi, Opera, Arc and other relatives:** open `chrome://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick that folder.
+- **Firefox:** only signed extensions stay installed, and ours is not signed yet. Use [the bookmark](https://superfetcher.pages.dev/#get).
+- **Safari:** use the bookmark.
 
 ## For agents and scripts
 
@@ -84,7 +92,7 @@ That result is treated as a guess. It is accepted only if the whole file matches
 
 - Files packed as one block (`.tar.gz`, `.tar.zst`, most Linux packages) are downloaded in full.
 - ZIPs over 4 GB are downloaded in full.
-- No uploads, and no app for phones themselves yet.
+- No uploads. No iPhone app yet, and no videos in the Android app.
 - Torrents are shared while they download and stop when done; it does not keep seeding.
 - The browser button is not in the browser stores yet, so it is loaded by hand once.
 - Young software: version @VERSION@.

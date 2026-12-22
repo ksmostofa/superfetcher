@@ -35,9 +35,10 @@ h2 { font-size: clamp(28px, 4.4vw, 44px); line-height: 1.06; letter-spacing: -.0
 .ups { list-style: none; padding: 0; margin-top: 22px } .ups li { display: grid; grid-template-columns: minmax(150px, 220px) 1fr 84px; gap: 5px 16px; align-items: center; padding: 14px 0; border-top: 1px solid var(--hair) } .ups span { grid-row: span 2; font-weight: 600 } .ups i { height: 12px; width: var(--w); border-radius: 3px; background: radial-gradient(circle at 1.5px 1.5px, var(--ink) 1.05px, transparent 1.3px) 0 0/4px 4px } .ups i.us { background: var(--red) } .ups b { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums } .ups b.us { color: var(--red); font-weight: 720 }
 .end { text-align: center; padding-bottom: 96px } .end .get { margin: 150px auto 0; text-align: left } .end #dog { right: 50%; margin-right: -100px }
 @media (prefers-reduced-motion: reduce) { .disc { animation: none } }
-.box { display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 20px; border: 2.5px solid var(--line); border-radius: 14px; background: var(--paper) }
+.go { justify-content: center; text-decoration: none; padding: 18px } .box { display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 20px; border: 2.5px solid var(--line); border-radius: 14px; background: var(--paper) }
 code { font: 500 15px/1.5 "Geist Mono", ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0 } .box code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none }
-button { font: inherit; font-weight: 600; color: var(--paper); background: var(--ink); border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer } button:hover { background: var(--red); color: var(--paper) }
+.btn { text-decoration: none } .btn:hover { color: var(--paper) } .box span { flex: 1; min-width: 0 } .get .tabs { margin: 0 0 14px }
+button, .btn { font: inherit; font-weight: 600; color: var(--paper); background: var(--ink); border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer } button:hover, .btn:hover { background: var(--red); color: var(--paper) }
 .small { margin-top: 14px; font-size: 15px; color: var(--soft) }
 section { padding: clamp(48px, 7vw, 88px) 0 }
 .lede { max-width: 36em; margin-top: 16px; color: var(--soft) }
@@ -65,8 +66,12 @@ h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680 }
 <div class="hero">
   <h1>Fetches fast. Fetches less.</h1>
   <p>One free, open source downloader for files, videos and torrents. It survives bad connections, checks what it brings, and fetches only what changed.</p>
-  <div class="get"><div class="box"><code>curl -fsSL https://superfetcher.pages.dev/install | sh</code><button>Copy</button></div>
-  <p class="small">Linux and Mac. <a href="https://github.com/ksmostofa/superfetcher/releases/latest">Windows and other downloads</a></p></div>
+  <div class="get" id="get"><div class="tabs" id="os"><button data-os="linux">Linux</button><button data-os="mac">Mac</button><button data-os="windows">Windows</button><button data-os="android">Android</button><button data-os="iphone">iPhone</button><button data-os="browser">Browser</button></div>
+  <div class="way" data-for="linux mac"><div class="box"><code>curl -fsSL https://superfetcher.pages.dev/install | sh</code><button>Copy</button></div><p class="small">Paste it into a terminal. It adds the app to your menu.</p></div>
+  <div class="way" data-for="windows" hidden><div class="box"><code>irm https://superfetcher.pages.dev/install.ps1 | iex</code><button>Copy</button></div><p class="small">Paste it into PowerShell. It adds the app to your Start menu.</p></div>
+  <div class="way" data-for="android" hidden><div class="box"><code>superfetcher-android.apk</code><a class="btn" href="https://github.com/ksmostofa/superfetcher/releases/latest/download/superfetcher-android.apk">Download</a></div><p class="small">Then share any link to it, from any browser. Files, torrents and updates; no videos yet.</p></div>
+  <div class="way" data-for="iphone" hidden><div class="box"><span>Turn on <b>Use on your phone</b> in the app on your computer, and scan the code.</span></div><p class="small">Add links and save files over your own Wi-Fi. There is no app in the App Store yet.</p></div>
+  <div class="way" data-for="browser" hidden><div class="box"><span>Drag this to your bookmarks:</span><a class="btn" id="mark" href="javascript:location.href='superfetcher:'+location.href">Superfetch</a></div><p class="small">It sends the page you are on to the app, in Safari, Firefox and every other browser on a computer. Chrome, Edge, Brave and their relatives can have <a href="https://github.com/ksmostofa/superfetcher#the-browser-button">the full button</a>.</p></div></div>
   {{leap}}
   <div class="frame">
     <h2>{{headline}}</h2>
@@ -110,8 +115,8 @@ h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680 }
     <div><div class="pic mono"><span>9f2c…e41a</span><span class="tick">9f2c…e41a ✓</span></div><h3>Checks the file</h3><p>It finds the published checksum by itself.</p></div>
     <div><div class="pic list"><label><i class="on"></i>Algebra.pdf</label><label><i></i>Biology.pdf</label><label><i class="on"></i>Chemistry.pdf</label></div><h3>Only the files you want</h3><p>Pick from a torrent, even while it runs.</p></div>
     <div><div class="pic seg"><b>4K</b><b class="on">1080p</b><b>720p</b><b>Sound</b><b class="on">CC</b></div><h3>Videos your way</h3><p>Quality, subtitles, or just the sound. Uses yt-dlp.</p></div>
-    <div><div class="pic"><div class="tab"><u></u><u></u><u></u><em>{{logo}}</em></div></div><h3>In your browser</h3><p>One button, or let it take over big downloads.</p></div>
-    <div><div class="pic">{{qr}}</div><h3>On your phone</h3><p>Scan, add links, save files. Over your own Wi-Fi.</p></div>
+    <div><div class="pic"><div class="tab"><u></u><u></u><u></u><em>{{logo}}</em></div></div><h3>In every browser</h3><p>A button, a bookmark, or let it take over big downloads.</p></div>
+    <div><div class="pic">{{qr}}</div><h3>On your phone</h3><p>An app for Android. On iPhone, scan and use your computer’s.</p></div>
     <div><div class="pic night"><i class="moon"></i><div class="seg"><b>Right away</b><b class="on">At night</b></div></div><h3>Out of your way</h3><p>Speed limits, a queue, and downloads while you sleep.</p></div>
     <div><div class="pic mono"><span>&gt; superfetcher mcp</span><span class="tick">{"event":"done"}</span></div><h3>For AI agents</h3><p>A download tool for any agent, and JSON for scripts.</p></div>
   </div>
@@ -119,7 +124,7 @@ h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680 }
 
 <section class="end">
   <h2>Go on, throw it something</h2>
-  <div class="get">{{dog}}<div class="box"><code>curl -fsSL https://superfetcher.pages.dev/install | sh</code><button>Copy</button></div></div>
+  <div class="get">{{dog}}<a class="box go" href="#get"><b>Get Superfetcher</b></a></div>
 </section>
 </main>
 <footer><span>MIT licensed</span><a href="https://github.com/ksmostofa/superfetcher">Source</a><a href="https://github.com/ksmostofa/superfetcher/blob/main/README.md#limits">What it can’t do yet</a></footer>
@@ -129,6 +134,11 @@ document.querySelectorAll('.box button').forEach(b => b.onclick = async () => {
   try { await navigator.clipboard.writeText(c.textContent); b.textContent = 'Copied' } catch { getSelection().selectAllChildren(c); b.textContent = 'Press Ctrl+C' }
   setTimeout(() => b.textContent = 'Copy', 1800);
 });
+// Shows what fits this device first. Everything else is one click away.
+const pick = os => { document.querySelectorAll('#os button').forEach(b => b.setAttribute('aria-pressed', b.dataset.os === os)); document.querySelectorAll('.way').forEach(w => w.hidden = !w.dataset.for.split(' ').includes(os)) };
+document.querySelector('#os').onclick = e => e.target.dataset.os && pick(e.target.dataset.os);
+{ const u = navigator.userAgent; pick(/Android/.test(u) ? 'android' : /iPhone|iPad|iPod/.test(u) || /Mac/.test(u) && navigator.maxTouchPoints > 1 ? 'iphone' : /Mac/.test(u) ? 'mac' : /Windows/.test(u) ? 'windows' : 'linux') }
+document.querySelector('#mark').onclick = e => e.preventDefault();
 const race = {{race}}, $ = i => document.getElementById(i), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let run = 0;
 // The first tab is a score, where more is better. The others are races, where less is.
