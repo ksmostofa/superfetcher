@@ -221,6 +221,10 @@ fn find_sum(text: &str, name: &str, alone: bool) -> Option<String> {
     })
 }
 
+pub fn percent_decode_plus(s: &str) -> String {
+    percent_decode(&s.replace('+', " "))
+}
+
 /// `bytes 0-99/1234` -> (0, 1234)
 pub fn content_range(r: &Response<Body>) -> Option<(u64, u64)> {
     let (range, total) = header(r, "content-range")?.strip_prefix("bytes ")?.split_once('/')?;
@@ -255,7 +259,7 @@ pub fn url_name(url: &str) -> String {
 }
 
 /// A server must never choose a directory, a hidden file, or a control character.
-fn clean_name(s: &str) -> String {
+pub fn clean_name(s: &str) -> String {
     let s: String = s.rsplit(['/', '\\']).next().unwrap_or("").chars()
         .map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
     let s = s.trim().trim_start_matches('.').trim_end_matches('.');

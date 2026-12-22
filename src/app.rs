@@ -39,7 +39,7 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map_or(".".into(), PathBuf::from)
 }
 
@@ -85,7 +85,7 @@ impl Queue {
         }
         let id = self.next;
         self.next += 1;
-        self.items.push(json!({"id": id, "url": url, "name": crate::net::url_name(url), "state": "waiting",
+        self.items.push(json!({"id": id, "url": url, "name": if crate::torrent::is_magnet(url) { crate::torrent::magnet_name(url) } else { crate::net::url_name(url) }, "state": "waiting",
             "dir": self.settings["dir"], "added": now()}));
     }
 }
@@ -165,6 +165,29 @@ pub fn run(args: &[String]) -> Res<()> {
     Ok(())
 }
 
+/// Calls the running app, starting it first if needed.
+pub fn ask(method: &str, path: &str, body: &Value) -> Option<Value> {
+    let note = data_dir()?.join("app.json");
+    let once = || {
+        let v: Value = serde_json::from_str(&fs::read_to_string(&note).ok()?).ok()?;
+        let r = call(v["port"].as_u64()? as u16, v["token"].as_str()?, method, path, &body.to_string())?;
+        serde_json::from_str(&r).ok()
+    };
+    if let Some(v) = once() {
+        return Some(v);
+    }
+    let mut c = Command::new(std::env::current_exe().ok()?);
+    c.arg("app").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // The browser ends its helper's whole group; the app must outlive it.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    c.spawn().ok()?;
+    (0..50).find_map(|_| {
+        thread::sleep(Duration::from_millis(100));
+        once()
+    })
+}
+
 fn schedule(q: &Shared) {
     let mut g = q.lock().unwrap();
     let limit = g.settings["at_once"].as_u64().unwrap_or(3) as usize;
@@ -175,8 +198,15 @@ fn schedule(q: &Shared) {
         let child = me.and_then(|me| {
             let mut c = Command::new(me);
             c.args(["--json", "--child", "-d", i["dir"].as_str().unwrap_or(".")]);
+            if i["audio"] == true {
+                c.arg("--audio");
+            }
             if let Some(old) = i["replaces"].as_str() {
                 c.args(["--replaces", old]);
+            }
+            // Logins go through the environment: arguments are visible to every user.
+            if i["headers"].is_object() {
+                c.env("SUPERFETCHER_HEADERS", i["headers"].to_string());
             }
             c.args(["--", i["url"].as_str().unwrap_or("")])
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
@@ -208,7 +238,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
         let Some(i) = g.item(id) else { continue };
         let kind = v["event"].as_str().unwrap_or("").to_string();
         for k in ["name", "done", "total", "bytes_per_second", "seconds_left", "connections", "network_bytes", "reused_bytes",
-            "seconds", "path", "size", "sha256", "verified_against"] {
+            "seconds", "path", "size", "sha256", "verified_against", "note"] {
             if !v[k].is_null() {
                 i[k] = v[k].clone();
             }
@@ -218,6 +248,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
             i["done"] = v["size"].clone();
             i["total"] = v["size"].clone();
             i["finished"] = now().into();
+            i["headers"] = Value::Null; // do not keep logins longer than needed
             if let Some(n) = v["path"].as_str().and_then(|p| Path::new(p).file_name()).and_then(|n| n.to_str()) {
                 i["name"] = n.into();
             }
@@ -295,7 +326,12 @@ fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
     match (method.as_str(), path.as_str()) {
         ("GET", "/api/state") => {
             let g = q.lock().unwrap();
-            let v = json!({"items": g.items, "settings": g.settings, "version": env!("CARGO_PKG_VERSION")});
+            let shown: Vec<Value> = g.items.iter().map(|i| {
+                let mut i = i.clone();
+                i.as_object_mut().map(|o| o.remove("headers"));
+                i
+            }).collect();
+            let v = json!({"items": shown, "settings": g.settings, "version": env!("CARGO_PKG_VERSION")});
             drop(g);
             send("200 OK", "application/json", &v.to_string())
         }
@@ -303,10 +339,22 @@ fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
             let mut g = q.lock().unwrap();
             let mut n = 0;
             for u in body["urls"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                if u.starts_with("https://") || u.starts_with("http://") {
+                if u.starts_with("https://") || u.starts_with("http://") || crate::torrent::is_magnet(u) {
                     g.add(u);
                     n += 1;
                 }
+            }
+            for i in body["items"].as_array().into_iter().flatten() {
+                let Some(u) = i["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://") || crate::torrent::is_magnet(u)) else { continue };
+                g.add(u);
+                if let Some(x) = g.items.iter_mut().rfind(|x| x["url"] == u) {
+                    x["headers"] = i["headers"].clone();
+                    x["audio"] = i["audio"].clone();
+                    if let Some(n) = i["name"].as_str().filter(|n| !n.is_empty()) {
+                        x["name"] = crate::net::clean_name(n).into();
+                    }
+                }
+                n += 1;
             }
             g.save();
             send("200 OK", "application/json", &json!({"added": n}).to_string())

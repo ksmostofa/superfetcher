@@ -1,10 +1,14 @@
 mod app;
+mod browser;
+mod deliver;
 mod fetch;
 mod index;
 mod mcp;
 mod net;
+mod torrent;
 mod ui;
 mod util;
+mod video;
 mod zip;
 
 use fetch::{Job, LIMIT, STOP, Source, gulp, throttle};
@@ -25,9 +29,13 @@ use util::*;
 const HELP: &str = "\
 superfetcher: a downloader that skips the bytes you already have
 
+Takes links to files, pages with a video (with yt-dlp installed), magnet links
+and .torrent files.
+
   superfetcher URL...              save into the current folder
   superfetcher URL -o FILE         save to an exact path, replacing it only on success
   superfetcher app                 open the app (--no-open only prints its address)
+  superfetcher browser             connect your browser
   superfetcher mcp                 serve AI agents over the Model Context Protocol
 
   -d, --dir DIR          save into DIR
@@ -35,6 +43,8 @@ superfetcher: a downloader that skips the bytes you already have
       --sha256 HEX       require this checksum
       --from FILE        an older version to reuse parts of (ZIP-based formats)
       --mirror URL       another source for the same file; needs a known checksum
+      --audio            only the sound of a video
+      --raw              save the page or .torrent itself, not the video or files
   -c, --connections N    most connections to use (default 32)
       --limit SPEED      most to use per second, like 500K or 2M
       --replaces URL     continue a download whose link expired, using this new one
@@ -50,7 +60,11 @@ Exit codes: 0 done, 1 network, 2 usage, 3 not found, 4 wrong checksum,
 5 disk, 130 interrupted (can be resumed)";
 
 #[derive(Default)]
-struct Opts {
+pub struct Opts {
+    /// Only the sound of a video.
+    audio: bool,
+    /// Save what the address holds, not what it leads to.
+    raw: bool,
     urls: Vec<String>,
     out: Option<PathBuf>,
     dir: PathBuf,
@@ -83,6 +97,9 @@ fn speed(s: &str) -> Option<u64> {
 
 fn parse() -> Res<Opts> {
     let mut o = Opts { dir: ".".into(), connections: 32, ..Default::default() };
+    if let Some(Value::Object(h)) = std::env::var("SUPERFETCHER_HEADERS").ok().and_then(|h| serde_json::from_str(&h).ok()) {
+        o.headers.extend(h.into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_string()))).filter(|(k, v)| !(k.clone() + v).contains(['\r', '\n'])));
+    }
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let (key, inline) = match a.split_once('=') {
@@ -114,6 +131,8 @@ fn parse() -> Res<Opts> {
                 None => return fail(USAGE, "A speed looks like 500K or 2M"),
             },
             "--replaces" => o.replaces = Some(value()?),
+            "--audio" => o.audio = true,
+            "--raw" => o.raw = true,
             "--fresh" => o.fresh = true,
             "--json" => o.json = true,
             "-q" | "--quiet" => o.quiet = true,
@@ -140,11 +159,14 @@ fn parse() -> Res<Opts> {
         return fail(USAGE, "--sha256 needs 64 hexadecimal digits");
     }
     for u in o.urls.iter_mut().chain(&mut o.mirrors) {
+        if torrent::is_magnet(u) || u.ends_with(".torrent") && Path::new(u).is_file() {
+            continue;
+        }
         if !u.contains("://") {
             *u = format!("https://{u}");
         }
         if !u.starts_with("https://") && !u.starts_with("http://") {
-            return fail(USAGE, format!("Only http and https are supported: {u}"));
+            return fail(USAGE, format!("Only http, https and magnet links are supported: {u}"));
         }
     }
     Ok(o)
@@ -152,6 +174,9 @@ fn parse() -> Res<Opts> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if browser::called(&args) {
+        return browser::answer(&args);
+    }
     match args.first().map(String::as_str) {
         Some("app") => {
             if let Err(f) = app::run(&args[1..]) {
@@ -161,6 +186,13 @@ fn main() {
             return;
         }
         Some("mcp") => return mcp::run(),
+        Some("browser") => {
+            if let Err(f) = browser::install() {
+                eprintln!("{}", f.msg);
+                exit(f.code);
+            }
+            return;
+        }
         _ => {}
     }
     let o = parse().unwrap_or_else(|f| {
@@ -240,6 +272,17 @@ fn wait(t: Lookup) -> Option<String> {
 }
 
 fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
+    // Torrents and videos end up as files or folders of their own naming.
+    let into = match &o.out {
+        Some(p) if p.is_dir() => p.clone(),
+        Some(p) => p.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf(),
+        None => o.dir.clone(),
+    };
+    if torrent::is_magnet(url) || !url.contains("://") {
+        fs::create_dir_all(&into)?;
+        let file = if torrent::is_magnet(url) { None } else { Some(fs::read(url)?) };
+        return torrent::get(url, file, o, &into);
+    }
     // Ask for the published checksum at the same time as the file.
     let api: Option<Lookup> = o.sha256.is_none().then(|| {
         let (net, url) = (net.clone(), url.to_string());
@@ -253,6 +296,20 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     let ask = if seen { 1 } else { PROBE };
     let first = probe(net, url, ask)?;
     let name = file_name(url, &first.res);
+    let kind = header(&first.res, "content-type").unwrap_or("").to_lowercase();
+    if !o.raw && (kind.starts_with("application/x-bittorrent") || name.to_lowercase().ends_with(".torrent")) {
+        fs::create_dir_all(&into)?;
+        let mut b = vec![];
+        let whole = net.open(url, None, None).or_else(|e| fail(NETWORK, e))?;
+        whole.res.into_body().into_reader().take(32 << 20).read_to_end(&mut b)?;
+        return torrent::get(url, Some(b), o, &into);
+    }
+    if !o.raw && (kind.starts_with("text/html") || o.audio) {
+        fs::create_dir_all(&into)?;
+        if video::get(url, o, &into)? {
+            return Ok(());
+        }
+    }
     let (dir, exact) = match &o.out {
         Some(p) if p.is_dir() => (p.clone(), None),
         Some(p) => {

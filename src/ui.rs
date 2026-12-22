@@ -42,7 +42,20 @@ pub fn span(s: f64) -> String {
     }
 }
 
+fn short(label: &str) -> String {
+    match label.char_indices().nth(40) {
+        Some((i, _)) => format!("{}…", &label[..i]),
+        None => label.into(),
+    }
+}
+
 impl Ui {
+    /// When the real name becomes known only later.
+    pub fn rename(&mut self, name: &str) {
+        self.label = short(name);
+        self.event(json!({"event": "name", "name": name}));
+    }
+
     pub fn new(label: &str, json: bool, quiet: bool) -> Self {
         let mode = match (json, quiet, stderr().is_terminal()) {
             (true, ..) => Mode::Json,
@@ -51,11 +64,7 @@ impl Ui {
             _ => Mode::Log,
         };
         let now = Instant::now();
-        let label = match label.char_indices().nth(40) {
-            Some((i, _)) => format!("{}…", &label[..i]),
-            None => label.into(),
-        };
-        Ui { mode, label, start: now, logged: now, speed: 0., sample: (now, 0), drawn: false }
+        Ui { mode, label: short(label), start: now, logged: now, speed: 0., sample: (now, 0), drawn: false }
     }
 
     pub fn elapsed(&self) -> Duration {

@@ -182,3 +182,36 @@ fn agents_can_download() {
     assert_eq!(got[4]["isError"], true);
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+#[cfg(unix)]
+fn a_browser_can_hand_over_a_download_with_its_login() {
+    let (base, dir) = (files(), temp("browser"));
+    let app = App::start(dir.clone());
+    app.call("POST", "/api/settings", json!({"dir": dir.join("out")}));
+    let talk = |from: &str, m: Value| -> Value {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_superfetcher")).arg(from).env("XDG_DATA_HOME", dir.join("data"))
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let m = m.to_string();
+        let mut w = c.stdin.take().unwrap();
+        w.write_all(&(m.len() as u32).to_ne_bytes()).unwrap();
+        let _ = w.write_all(m.as_bytes());
+        let mut b = vec![];
+        c.stdout.take().unwrap().read_to_end(&mut b).unwrap();
+        c.wait().unwrap();
+        assert_eq!(u32::from_ne_bytes(b[..4].try_into().unwrap()) as usize, b.len() - 4);
+        serde_json::from_slice(&b[4..]).unwrap()
+    };
+    let m = json!({"add": [{"url": format!("{base}/a.bin"), "name": "Nice name.bin", "headers": {"Cookie": "secret=1"}}]});
+    assert_eq!(talk("chrome-extension://someoneelse/", m.clone())["ok"], false);
+    let manifest: Value = serde_json::from_str(include_str!("../extension/manifest.json")).unwrap();
+    assert!(manifest["key"].is_string());
+    assert_eq!(talk("chrome-extension://nhenbolfnmbiadhppbakcglekcgkepam/", m)["ok"], true);
+    let seen = app.call("GET", "/api/state", Value::Null).to_string();
+    assert!(!seen.contains("secret=1"), "logins must not reach the page");
+    app.wait(0, "done");
+    thread::sleep(Duration::from_millis(300));
+    assert!(!fs::read_to_string(dir.join("data/superfetcher/queue.json")).unwrap().contains("secret=1"), "logins must not outlive the download");
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}
