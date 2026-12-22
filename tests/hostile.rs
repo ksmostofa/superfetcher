@@ -280,13 +280,27 @@ fn signed_links_that_expire() {
 
 #[test]
 fn file_replaced_midway_is_never_mixed() {
-    let (b, data) = (Box_::new("swap"), bytes(20 * MB, 1));
-    let (url, _) = serve(Rules { swap: Some(4), slow: Duration::from_millis(3), ..Default::default() }, &[("f.bin", &data)]);
-    let o = b.run(&[&format!("{url}/f.bin")]);
-    assert_eq!(o.status.code(), Some(1));
-    assert!(!b.0.join("out/f.bin").exists());
-    good(&b.run(&[&format!("{url}/f.bin")]));
-    assert!(b.read("f.bin") == bytes(20 * MB, 999));
+    // Swapped after a different number of requests each time. Big pieces may finish
+    // before the swap, which is fine; what may never happen is some of each.
+    let (old, new) = (bytes(20 * MB, 1), bytes(20 * MB, 999));
+    let mut refused = 0;
+    for after in 1..=6 {
+        let b = Box_::new(&format!("swap{after}"));
+        let (url, _) = serve(Rules { swap: Some(after), slow: Duration::from_millis(3), ..Default::default() }, &[("f.bin", &old)]);
+        let u = format!("{url}/f.bin");
+        let o = b.run(&[&u]);
+        match o.status.code() {
+            Some(0) => assert!(b.read("f.bin") == old, "mixed contents, swapped after {after}"),
+            Some(1) => {
+                refused += 1;
+                assert!(!b.0.join("out/f.bin").exists());
+                good(&b.run(&[&u]));
+                assert!(b.read("f.bin") == new, "mixed contents after resuming, swapped after {after}");
+            }
+            c => panic!("exit {c:?}"),
+        }
+    }
+    assert!(refused >= 1, "the swap was never noticed");
 }
 
 #[test]
