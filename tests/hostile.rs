@@ -116,7 +116,7 @@ fn one(s: &Site, c: &TcpStream) -> Option<()> {
             return reply("403 Forbidden", "", b"");
         }
     }
-    if k.flaky.is_some_and(|n| hit % n == 0) {
+    if k.flaky.is_some_and(|n| hit.is_multiple_of(n)) {
         let _ = c.shutdown(std::net::Shutdown::Both);
         return None;
     }

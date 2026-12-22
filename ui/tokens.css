@@ -29,6 +29,8 @@
   --accent-soft: color-mix(in oklab, var(--accent) 15%, transparent);
   --focus: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
 
+  --disc: #e8313f; /* the frisbee: the one colour that belongs to the dog, not the theme */
+
   /* light */
   color-scheme: light;
   --lift: #fff; --faint: 84%;
