@@ -2,7 +2,7 @@
 # On an emulator: share a link from "another app" and find the right file in Downloads.
 set -eux
 d=$(mktemp -d); head -c 30000000 /dev/urandom > "$d/shared.bin"; head -c 5000000 /dev/urandom > "$d/linked.bin"
-(cd "$d" && python3 -m http.server 8123 >/dev/null 2>&1 &)
+python3 -m http.server 8123 -d "$d" >/dev/null 2>&1 & trap "kill $!" EXIT
 adb install -r superfetcher-android.apk
 adb shell pm grant dev.superfetcher android.permission.POST_NOTIFICATIONS
 adb shell am start -W -n dev.superfetcher/.Main

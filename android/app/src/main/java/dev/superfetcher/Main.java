@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.*;
 import android.content.*;
+import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
@@ -43,6 +44,7 @@ public class Main extends Activity {
             return v.onApplyWindowInsets(all);
         });
         setContentView(page);
+        bars(getResources().getConfiguration());
         if (Build.VERSION.SDK_INT <= 29) requestPermissions(new String[] { Manifest.permission.WRITE_EXTERNAL_STORAGE }, 1);
         else if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1);
         startService(new Intent(this, Engine.class));
@@ -51,6 +53,23 @@ public class Main extends Activity {
             else say(String.valueOf(e.getMessage()));
         }));
         if (old == null) take(getIntent());
+    }
+
+    @Override public void onConfigurationChanged(Configuration now) {
+        super.onConfigurationChanged(now);
+        bars(now);
+    }
+
+    /** The bars at the top and bottom are part of the page: its color, and a clock you can read on it. */
+    private void bars(Configuration now) {
+        if (Build.VERSION.SDK_INT < 30) return;
+        int both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        boolean night = (now.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int paper = night ? 0xFF131315 : 0xFFFBFBFC;
+        page.setBackgroundColor(paper);
+        getWindow().setStatusBarColor(paper);
+        getWindow().setNavigationBarColor(paper);
+        getWindow().getInsetsController().setSystemBarsAppearance(night ? 0 : both, both);
     }
 
     @Override protected void onNewIntent(Intent i) {
