@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Superfetcher
+Comment=Download files, videos and torrents
+Exec=superfetcher app %u
+Icon=superfetcher
+Categories=Network;FileTransfer;
+MimeType=x-scheme-handler/magnet;x-scheme-handler/superfetcher;
+StartupWMClass=superfetcher

@@ -1,50 +1,117 @@
+# Every device: a program for each system and processor, packages for each kind of Linux, and the Android app.
+# A version tag publishes them. Started by hand, it only builds and tries them.
 name: release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, arch: amd64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, arch: arm64 }
+          - { os: ubuntu-latest, target: i686-unknown-linux-musl, arch: '386', cross: true }
+          - { os: ubuntu-latest, target: armv7-unknown-linux-musleabihf, arch: arm7, cross: true }
+          - { os: ubuntu-latest, target: arm-unknown-linux-musleabihf, arch: arm6, cross: true }
+          - { os: ubuntu-latest, target: riscv64gc-unknown-linux-musl, arch: riscv64, cross: true }
+          - { os: ubuntu-latest, target: x86_64-unknown-freebsd, cross: true }
           - { os: macos-latest, target: aarch64-apple-darwin }
           - { os: macos-latest, target: x86_64-apple-darwin }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { os: windows-latest, target: i686-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
-      - if: contains(matrix.target, 'musl')
+      - if: contains(matrix.target, 'musl') && !matrix.cross
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - if: matrix.cross
+        run: cargo install cross --git https://github.com/cross-rs/cross --locked
+      - run: ${{ matrix.cross && 'cross' || 'cargo' }} build --release --locked --target ${{ matrix.target }}
       - name: Package
         run: |
           mkdir dist
           name=superfetcher-${{ matrix.target }}
           bin=target/${{ matrix.target }}/release/superfetcher
           if [ -f "$bin.exe" ]; then
-            cp README.md LICENSE "$bin.exe" . 2>/dev/null || true
-            7z a "dist/$name.zip" superfetcher.exe README.md LICENSE
+            cp "$bin.exe" . && 7z a "dist/$name.zip" superfetcher.exe README.md LICENSE
           else
-            cp "$bin" superfetcher-bin && mkdir "$name" && cp README.md LICENSE "$name/" && mv superfetcher-bin "$name/superfetcher"
-            tar czf "dist/$name.tar.gz" "$name"
+            mkdir "$name" && cp README.md LICENSE "$bin" "$name/" && tar czf "dist/$name.tar.gz" "$name"
           fi
+      - name: Packages for Linux
+        if: matrix.arch
+        run: |
+          v=2.43.4; curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v$v/nfpm_${v}_Linux_$(uname -m | sed s/aarch64/arm64/).tar.gz" | tar xz nfpm
+          cp target/${{ matrix.target }}/release/superfetcher superfetcher
+          export ARCH=${{ matrix.arch }} VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          for kind in deb rpm apk archlinux; do ./nfpm package -f packages.yaml -p $kind -t dist/; done
+          cd dist && for f in superfetcher[_-][0-9]*.apk; do mv "$f" "${f%.apk}.alpine.apk"; done; ls -la
       - uses: actions/upload-artifact@v4
-        with: { name: '${{ matrix.target }}', path: dist }
-  publish:
+        with: { name: 'build-${{ matrix.target }}', path: dist }
+  # On the real thing, not only on the machine that built it.
+  try:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'archlinux:latest', get: 'pacman -U --noconfirm *x86_64.pkg.tar.zst' }
+          - { image: 'debian:stable', get: 'dpkg -i *amd64.deb' }
+          - { image: 'ubuntu:22.04', get: 'dpkg -i *amd64.deb' }
+          - { image: 'fedora:latest', get: 'rpm -i *x86_64.rpm' }
+          - { image: 'opensuse/tumbleweed:latest', get: 'rpm -i *x86_64.rpm' }
+          - { image: 'alpine:latest', get: 'apk add --allow-untrusted *x86_64.alpine.apk' }
+          - { image: 'debian:stable', get: 'dpkg -i *i386.deb', target: i686-unknown-linux-musl, platform: linux/386 }
+          - { image: 'debian:stable', get: 'dpkg -i *armhf.deb', target: armv7-unknown-linux-musleabihf, platform: linux/arm/v7 }
+          - { image: 'alpine:latest', get: 'tar xzf *.tar.gz && mv superfetcher-*/superfetcher /usr/bin/', target: arm-unknown-linux-musleabihf, platform: linux/arm/v6 }
+          - { image: 'alpine:latest', get: 'apk add --allow-untrusted *riscv64.alpine.apk', target: riscv64gc-unknown-linux-musl, platform: linux/riscv64 }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: "build-${{ matrix.target || 'x86_64-unknown-linux-musl' }}", path: dist }
+      - if: matrix.platform
+        run: docker run --privileged --rm tonistiigi/binfmt --install all > /dev/null
+      - run: |
+          docker run --rm --platform ${{ matrix.platform || 'linux/amd64' }} -v "$PWD/dist:/dist:ro" ${{ matrix.image }} sh -euc '
+            mkdir /w && cp /dist/* /w && cd /w && ${{ matrix.get }}
+            superfetcher --version
+            superfetcher https://nodejs.org/dist/v22.11.0/win-x64/node.lib -o /tmp/f --sha256 3581a06b68c4584d146372113eaa8c4d102127222e5041195ba38f185eef419c'
+  freebsd:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: build-x86_64-unknown-freebsd, path: dist }
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          run: |
+            tar xzf dist/*.tar.gz && ./superfetcher-*/superfetcher --version
+            ./superfetcher-*/superfetcher https://nodejs.org/dist/v22.11.0/win-x64/node.lib -o /tmp/f --sha256 3581a06b68c4584d146372113eaa8c4d102127222e5041195ba38f185eef419c
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - run: sh android/build.sh
+        env: { KEY: '${{ secrets.ANDROID_KEYSTORE }}', KEYSTORE_PASSWORD: '${{ secrets.ANDROID_KEYSTORE_PASSWORD }}' }
+      - uses: actions/upload-artifact@v4
+        with: { name: build-android, path: superfetcher-android.apk }
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, try, freebsd, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { path: dist, pattern: 'build-*', merge-multiple: true }
       - run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
         env: { GH_TOKEN: '${{ github.token }}' }

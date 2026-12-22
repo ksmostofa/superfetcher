@@ -2,7 +2,7 @@
 #   irm https://superfetcher.pages.dev/install.ps1 | iex
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'aarch64' } elseif ([Environment]::Is64BitOperatingSystem) { 'x86_64' } else { 'i686' }
 $file = "superfetcher-$arch-pc-windows-msvc.zip"
 $from = if ($env:SUPERFETCHER_FROM) { $env:SUPERFETCHER_FROM } else { 'https://github.com/ksmostofa/superfetcher/releases/latest/download' }
 $to = "$env:LOCALAPPDATA\Programs\Superfetcher"

@@ -1,0 +1,17 @@
+# One description, four kinds of Linux package: nfpm makes them from the ready program.
+name: superfetcher
+arch: ${ARCH}
+version: ${VERSION}
+maintainer: ksmostofa <57563737+ksmostofa@users.noreply.github.com>
+description: One downloader for files, videos and torrents. It checks what it brings and fetches only what changed.
+homepage: https://superfetcher.pages.dev
+license: MIT
+section: net
+contents:
+  - { src: superfetcher, dst: /usr/bin/superfetcher, file_info: { mode: 0755 } }
+  - { src: packages.desktop, dst: /usr/share/applications/superfetcher.desktop }
+  - { src: ui/icon.svg, dst: /usr/share/icons/hicolor/scalable/apps/superfetcher.svg }
+  - { src: LICENSE, dst: /usr/share/licenses/superfetcher/LICENSE }
+overrides:
+  deb: { suggests: [yt-dlp, ffmpeg] }
+  rpm: { suggests: [yt-dlp] }
