@@ -4,39 +4,29 @@ on:
 permissions:
   contents: read
 jobs:
-  fdm:
-    runs-on: ubuntu-latest
-    steps:
-      - run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xdotool imagemagick openbox sqlite3 libegl1 libgl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libpulse0 libnss3 dbus-x11 >/dev/null
-      - run: |
-          curl -fsSLO https://files2.freedownloadmanager.org/6/latest/freedownloadmanager.deb
-          sudo apt-get install -y -q ./freedownloadmanager.deb | tail -3; dpkg -L freedownloadmanager | grep -vE "\.(qml|png|so|svg)" | head -40; cat /usr/share/applications/*free*.desktop; dpkg -s freedownloadmanager | grep Version
-          ldd /opt/freedownloadmanager/fdm | grep 'not found' || true
-          strings -n 4 -e l /opt/freedownloadmanager/fdm | grep -E '^-' | sort -u | head -40
-      - run: |
-          export DISPLAY=:7; Xvfb :7 -screen 0 1100x800x24 & sleep 2; export DISPLAY=:7; openbox & sleep 1
-          mkdir -p web && head -c 40000000 /dev/urandom > web/a.bin && (cd web && python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 &)
-          /opt/freedownloadmanager/fdm > fdm.log 2>&1 & sleep 12; import -window root s1.png
-          timeout 20 /opt/freedownloadmanager/fdm http://127.0.0.1:8123/a.bin & sleep 8; import -window root s2.png
-          xdotool search --name "" getwindowname %@ 2>/dev/null | sort -u | head; xdotool key Return; sleep 10; import -window root s3.png
-          find ~ -newer web/a.bin -type f 2>/dev/null | grep -v cache | head -40; ls -la ~/Downloads || true; tail -20 fdm.log; for f in $(find ~/.local/share/Softdeluxe ~/.config/Softdeluxe -name '*.sqlite*' 2>/dev/null); do echo "== $f"; sqlite3 $f .schema | head -30; sqlite3 $f 'select * from settings' 2>/dev/null | head -80; done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: fdm, path: 's*.png' }
   idm:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-24.04, ubuntu-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - run: |
-          sudo dpkg --add-architecture i386; sudo apt-get update -q; sudo apt-get install -y -q xvfb xdotool imagemagick openbox wine wine32:i386 wine64 >/dev/null; wine --version
-          curl -fsSLO https://download.internetdownloadmanager.com/idman643build21.exe; ls -la; sha256sum *.exe
+          sudo dpkg --add-architecture i386; sudo apt-get update -q >/dev/null; sudo apt-get install -y -q xvfb xdotool imagemagick openbox wine wine32:i386 wine64 >/dev/null; wine --version
+          curl -fsSLO https://download.internetdownloadmanager.com/idman643build21.exe
       - run: |
-          export WINEDEBUG=-all DISPLAY=:7; Xvfb :7 -screen 0 1100x800x24 & sleep 2; openbox & sleep 1
-          time timeout 120 wineboot -i; time timeout 180 wine idman643build21.exe /skipdlgs; sleep 5; import -window root s1.png
-          D=$(find ~/.wine -iname "IDMan.exe" | head -1); echo "found $D"; ls "$(dirname "$D")" | head -40
-          mkdir -p web out && head -c 40000000 /dev/urandom > web/a.bin && (cd web && python3 -m http.server 8123 --bind 127.0.0.1 >web.log 2>&1 &)
-          G=$(dirname "$D"); wine reg add 'HKCU\\Software\\Wine' /v Version /d win7 /f; mv "$G/IDMIntegrator64.exe" "$G/off64"; mv "$G/IDMNetMon64.dll" "$G/off64b"
-          wineserver -k; sleep 2; wine reg query 'HKCU\\Software\\DownloadManager' | head -60; (wine "$D" /onboot &) ; sleep 12; import -window root s4.png
-          (timeout 60 wine "$D" /n /q /d http://127.0.0.1:8123/a.bin /p "Z:$PWD/out" /f b.bin; echo "exit $?") & sleep 15; import -window root s2.png; ls -la out; sleep 20; import -window root s3.png; ls -la out; cmp out/b.bin web/a.bin && echo SAME; tail web/web.log; ps aux | grep -i idm | head; wine reg query 'HKCU\\Software\\DownloadManager' | head -80
+          set +e; export WINEDEBUG=-all DISPLAY=:7; (Xvfb :7 -screen 0 1100x800x24 &) >/dev/null 2>&1; sleep 2; (openbox &) >/dev/null 2>&1
+          shot() { import -window root "s$1.png"; echo "--- $1: $(for w in $(xdotool search --onlyvisible --name . 2>/dev/null); do xdotool getwindowname $w; done | sort -u | tr '\n' '|')"; }
+          timeout 120 wineboot -i >/dev/null 2>&1; timeout 180 wine idman643build21.exe /skipdlgs >/dev/null 2>&1; sleep 4; shot 1
+          D="$HOME/.wine/drive_c/Program Files (x86)/Internet Download Manager/IDMan.exe"; [ -f "$D" ] || D="$HOME/.wine/drive_c/Program Files/Internet Download Manager/IDMan.exe"; ls -la "$D"
+          wineserver -k; sleep 2; K='HKCU\Software\DownloadManager'; wine reg query "$K" 2>/dev/null | head -80
+          for f in IDMIntegrator64.exe IDMNetMon64.dll IEMonitor.exe; do mv "$(dirname "$D")/$f" "$(dirname "$D")/off-$f"; done
+          mkdir -p web out; head -c 40000000 /dev/urandom > web/a.bin; (cd web && python3 -m http.server 8123 --bind 127.0.0.1 >web.log 2>&1 &)
+          (WINEDEBUG=err+all,fixme-all wine "$D" /onboot >idm.log 2>&1 &); sleep 12; shot 2
+          (timeout 60 wine "$D" /n /q /d http://127.0.0.1:8123/a.bin /p "Z:$PWD/out" /f b.bin >/dev/null 2>&1; echo "exit $?") & sleep 12; shot 3; ls -la out; sleep 15; shot 4; ls -la out
+          cmp out/b.bin web/a.bin && echo SAME; tail -5 web/web.log; tail -40 idm.log; ps aux | grep -i "[i]dm" | cut -c60-200
+          find "$HOME/.wine" -iname "*DwnlData*" -o -iname "*.log" -newer web/a.bin | head
+          wine reg query "$K" 2>/dev/null | head -60; wineserver -k; pkill Xvfb; true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: idm, path: 's*.png' }
+        with: { name: "idm-${{ matrix.os }}", path: 's*.png' }

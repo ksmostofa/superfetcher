@@ -17,6 +17,9 @@ def serve(folder):
             if self.path == '/big.bin' and 'login=yes' not in self.headers.get('Cookie', ''):
                 return self.send_error(403)
             super().do_GET()
+        def copyfile(self, a, b):  # 8 MB/s: with no wait at all the browser is done before anyone can take over
+            while p := a.read(80_000):
+                b.write(p); time.sleep(.01)
         def log_message(self, *a): pass
     s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory=folder))
     threading.Thread(target=s.serve_forever, daemon=True).start()

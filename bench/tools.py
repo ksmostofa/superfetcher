@@ -23,13 +23,14 @@ TOOLS = {
     'FluxDown': lambda u, d, f: [find('fluxdown/*/fluxdown'), 'add', '--local', '-d', d, '-o', f, u],
     # Names the file itself, after the address
     'Gopeed': lambda u, d, f: [find('gopeed/gopeed'), '-D', d, u],
+    'FDM': lambda u, d, f: [sys.executable, str(HERE / 'fdm.py'), find('fdm/opt/freedownloadmanager/fdm'), u, d],
     'Chrome': lambda u, d, f: [sys.executable, str(HERE / 'chrome.py'), CHROME, u, d],
 }
 
 
 def installed(name):
     cmd = TOOLS[name]('u', 'd', 'f')
-    return shutil.which(CHROME if name == 'Chrome' else cmd[0]) is not None
+    return shutil.which(cmd[2] if cmd[0] == sys.executable else cmd[0]) is not None
 
 
 def pick(part=''):

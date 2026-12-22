@@ -24,6 +24,7 @@ LINES = {
 USEFUL = 1448 / 1514  # what is left of a packet after the addresses
 DOC = 2_000_000
 HOST, URL = '10.77.0.1', 'http://10.77.0.1:8000/'
+WINDOWS = ('Chrome', 'FDM')  # apps that open first; only the download is timed
 LIMIT = 150  # seconds, after which a person has given up
 
 
@@ -163,6 +164,8 @@ def run(tool, line, what, root, want):
     out.mkdir()
     env = {**os.environ, 'HOME': str(root), 'XDG_DATA_HOME': f'{root}/data', 'XDG_CONFIG_HOME': f'{root}/config', 'XDG_CACHE_HOME': f'{root}/cache',
            'XDG_STATE_HOME': f'{root}/state', 'TMPDIR': str(root)}
+    if tool == 'FDM':  # waits for ever if the computer has no way to the internet, so it is shown one that leads nowhere
+        sh('ip -n sfb route replace default via 10.77.0.1')
     rx = lambda: int(subprocess.check_output(inside('sfb', 'cat', '/sys/class/net/sfb0/statistics/rx_bytes')))
     before, begin, peak = rx(), time.monotonic(), 0
     p = subprocess.Popen(inside('sfb', *tools.TOOLS[tool](URL + what, str(out), what)), env=env, cwd=root, start_new_session=True,
@@ -178,22 +181,23 @@ def run(tool, line, what, root, want):
         pid, status, u = os.wait4(p.pid, os.WNOHANG)
         if pid:
             use, p.returncode = u, os.waitstatus_to_exitcode(status)
-        elif time.monotonic() - begin > LIMIT:
+        elif time.monotonic() - begin > LIMIT + (10 if tool in WINDOWS else 0):
             os.killpg(p.pid, 9)
         else:
             time.sleep(.01)
     end = time.monotonic()
     secs = end - begin
     said = (root / 'said').read_text(errors='replace')
-    if tool == 'Chrome' and (m := re.search(r'^seconds ([\d.]+)', said, re.M)):
+    if tool in WINDOWS and (m := re.search(r'^seconds ([\d.]+)', said, re.M)):
         secs = float(m[1])
     time.sleep(.3 + LINES[line][1] / 1000)
+    sh('ip -n sfb route del default', check=False)
     used = (rx() - before) * USEFUL
     ok = p.returncode == 0 and any(hashlib.file_digest(open(f, 'rb'), 'sha256').hexdigest() == want for f in out.rglob('*') if f.is_file())
     if not ok:
         print(f'  {tool}, {what}: failed after {secs:.0f} s, exit {p.returncode}: {said.strip()[-300:]}', flush=True)
     r = dict(line=line, what=what, tool=tool, ok=ok, seconds=round(secs, 3), ideal=round(ideal(line, what), 3), bytes=size(line, what), received=int(used),
-             cpu_seconds=round(use.ru_utime + use.ru_stime, 2), memory_mb=round(peak, 1) if tool != 'Chrome' else None)
+             cpu_seconds=round(use.ru_utime + use.ru_stime, 2), memory_mb=round(peak, 1) if tool not in WINDOWS else None)
     return r, end - secs, end
 
 

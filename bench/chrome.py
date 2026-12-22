@@ -5,6 +5,7 @@ time Chrome needs to start is not held against it."""
 import json, os, subprocess, sys, tempfile, time
 
 chrome, url, folder = sys.argv[1:]
+born = time.monotonic()
 to_r, to_w = os.pipe()
 from_r, from_w = os.pipe()
 home = tempfile.TemporaryDirectory(prefix='chrome-', ignore_cleanup_errors=True)
@@ -43,6 +44,7 @@ try:
     while hear().get('id') != 1:
         pass
     begin = time.monotonic()
+    print('open after', round(begin - born, 3), flush=True)
     say(2, 'Target.createTarget', url=url)
     while True:
         m = hear()

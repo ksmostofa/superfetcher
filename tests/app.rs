@@ -212,7 +212,7 @@ fn a_browser_can_hand_over_a_download_with_its_login() {
             .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let m = m.to_string();
         let mut w = c.stdin.take().unwrap();
-        w.write_all(&(m.len() as u32).to_ne_bytes()).unwrap();
+        let _ = w.write_all(&(m.len() as u32).to_ne_bytes());
         let _ = w.write_all(m.as_bytes());
         let mut b = vec![];
         c.stdout.take().unwrap().read_to_end(&mut b).unwrap();

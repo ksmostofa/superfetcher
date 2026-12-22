@@ -13,3 +13,10 @@ if command -v go >/dev/null; then
   git clone -q --depth 1 -b v2.0.0 https://github.com/GopeedLab/gopeed gopeed-src
   (cd gopeed-src && go build -o ../gopeed/gopeed ./cmd/gopeed) || echo "Gopeed could not be built"
 fi
+# Free Download Manager is closed: this is the maker's own package, unpacked. The address always gives
+# the newest version, so a different sum is not a fault, but it is another program than the one we tested.
+if command -v dpkg-deb >/dev/null; then
+  curl -fsSL -o fdm.deb https://files2.freedownloadmanager.org/6/latest/freedownloadmanager.deb
+  echo "7313eb2ba7096df50b17519049024df702f9eef093389db60bc63a6753b8fa60  fdm.deb" | sha256sum -c - || echo "FDM is newer than 6.37.0.7199"
+  dpkg-deb -f fdm.deb Version; dpkg-deb -x fdm.deb fdm
+fi

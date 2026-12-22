@@ -137,7 +137,7 @@ def play(tool, mode):
     cmd = kit.TOOLS[tool](f'http://127.0.0.1:{srv.server_port}/file.zip', out, 'file.zip')
     if mode == 'again':
         pathlib.Path(out, 'file.zip').write_bytes(SMALL)
-    start, code, runs = time.monotonic(), None, 0
+    start, code, runs, opening = time.monotonic(), None, 0, 0
     # A person tries again, but not for ever.
     while runs < 5 and time.monotonic() - start < 75:
         if runs and code is not None:
@@ -151,6 +151,8 @@ def play(tool, mode):
             os.killpg(p.pid, signal.SIGKILL) if p.poll() is None else None
             p.wait()
             time.sleep(.3)
+            log.seek(0)
+            opening += sum(map(float, re.findall(r'^open after ([\d.]+)', log.read(), re.M)))
             continue
         try:
             code = p.wait(max(1, 75 - (time.monotonic() - start)))
@@ -159,6 +161,9 @@ def play(tool, mode):
             p.wait()
             code = 'too slow'
             break
+        # Apps with a window say how long they took to open. That is not the download.
+        log.seek(0)
+        opening += sum(map(float, re.findall(r'^open after ([\d.]+)', log.read(), re.M)))
         if code == 0 or mode == 'damaged':
             break
         # Some tools print the command that resumes. A person would use it.
@@ -166,7 +171,7 @@ def play(tool, mode):
         hint = re.search(r'resume with: surge (fetch --resume \S+)', log.read())
         if hint:
             cmd = [cmd[0], *hint[1].split()]
-    secs = time.monotonic() - start
+    secs = time.monotonic() - start - opening
     # Saving beside an existing file, as file.zip.1 say, is as good as replacing it.
     found = [f.read_bytes() for f in pathlib.Path(out).iterdir() if f.is_file()]
     right = any(b in (OLD, NEW) if mode == 'swapped' else b == NEW for b in found)
