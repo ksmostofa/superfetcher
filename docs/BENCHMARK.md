@@ -109,6 +109,40 @@ not change. Neither has a command line made for this, so this is how they run:
   simulated lines have none. In their turns they are shown a way that leads
   nowhere.
 
+Until the next official run has them, here is a race on a laptop: three rounds,
+raw results in `bench/laptop-idm-fdm.json`. It has fewer rounds than the rules
+ask for and another computer, so do not compare it with the official table.
+
+**Seconds for an app (ten seconds of the line)**
+
+| Line | Limit | Superfetcher | IDM | FDM |
+|---|---:|---:|---:|---:|
+| Phone, 4G | 10.64 | **11.05** | 11.42 | 11.74 |
+| Cable | 10.53 | **10.60** | 11.42 | 11.01 |
+| Fibre | 10.49 | **10.56** | 11.30 | 11.57 |
+| Slow DSL | 10.56 | **10.79** | **10.73** | **10.75** |
+| Host with 4 connections at most | 10.53 | **10.68** | 11.02 | 11.03 |
+| Busy cafe Wi-Fi | 10.61 | **11.49** | 12.26 | **11.41** |
+| Another continent | 11.12 | **14.03** | 18.58 | 18.66 |
+| Satellite, high orbit | 12.26 | **18.72** | 25.50 | 29.39 |
+| Satellite, low orbit | 10.59 | **12.38** | 18.93 | 18.50 |
+| Host with 1 MB/s per connection | 10.53 | **10.92** | 12.64 | 11.29 |
+
+**Seconds for a document (2 MB)**
+
+| Line | Limit | Superfetcher | IDM | FDM |
+|---|---:|---:|---:|---:|
+| Phone, 4G | 0.85 | **1.27** | 1.34 | 1.51 |
+| Cable | 0.24 | **0.31** | 0.41 | 0.51 |
+| Fibre | 0.06 | **0.12** | 0.17 | 0.20 |
+| Slow DSL | 2.89 | **2.96** | **3.02** | 3.06 |
+| Host with 4 connections at most | 0.24 | 0.44 | **0.41** | **0.42** |
+| Busy cafe Wi-Fi | 1.82 | **2.55** | **2.61** | 3.00 |
+| Another continent | 0.83 | **1.62** | 3.16 | 3.11 |
+| Satellite, high orbit | 2.22 | **4.23** | 7.29 | 8.46 |
+| Satellite, low orbit | 0.30 | **0.85** | **0.86** | 1.02 |
+| Host with 1 MB/s per connection | 0.24 | **0.51** | 0.76 | 0.62 |
+
 The drivers are `bench/idm.py` and `bench/fdm.py`. If you know a fairer way to
 run them, please tell us.
 
