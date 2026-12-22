@@ -24,13 +24,15 @@ TOOLS = {
     # Names the file itself, after the address
     'Gopeed': lambda u, d, f: [find('gopeed/gopeed'), '-D', d, u],
     'FDM': lambda u, d, f: [sys.executable, str(HERE / 'fdm.py'), find('fdm/opt/freedownloadmanager/fdm'), u, d],
+    # Asks what to do with a name that has no ending
+    'IDM': lambda u, d, f: [sys.executable, str(HERE / 'idm.py'), find('idm'), u, d, f if '.' in f else f + '.bin'],
     'Chrome': lambda u, d, f: [sys.executable, str(HERE / 'chrome.py'), CHROME, u, d],
 }
 
 
 def installed(name):
     cmd = TOOLS[name]('u', 'd', 'f')
-    return shutil.which(cmd[2] if cmd[0] == sys.executable else cmd[0]) is not None
+    return bool(shutil.which(cmd[2] if cmd[0] == sys.executable else cmd[0])) or name == 'IDM' and os.path.isdir(cmd[2])
 
 
 def pick(part=''):

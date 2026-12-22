@@ -24,8 +24,8 @@ LINES = {
 USEFUL = 1448 / 1514  # what is left of a packet after the addresses
 DOC = 2_000_000
 HOST, URL = '10.77.0.1', 'http://10.77.0.1:8000/'
-WINDOWS = ('Chrome', 'FDM')  # apps that open first; only the download is timed
-LIMIT = 150  # seconds, after which a person has given up
+WINDOWS = ('Chrome', 'FDM', 'IDM')  # apps that open first; only the download is timed
+LIMIT = int(os.environ.get("LIM", 150))  # seconds, after which a person has given up
 
 
 def size(line, what):
@@ -164,7 +164,7 @@ def run(tool, line, what, root, want):
     out.mkdir()
     env = {**os.environ, 'HOME': str(root), 'XDG_DATA_HOME': f'{root}/data', 'XDG_CONFIG_HOME': f'{root}/config', 'XDG_CACHE_HOME': f'{root}/cache',
            'XDG_STATE_HOME': f'{root}/state', 'TMPDIR': str(root)}
-    if tool == 'FDM':  # waits for ever if the computer has no way to the internet, so it is shown one that leads nowhere
+    if tool in ('FDM', 'IDM'):  # they wait for ever if the computer has no way to the internet, so they are shown one that leads nowhere
         sh('ip -n sfb route replace default via 10.77.0.1')
     rx = lambda: int(subprocess.check_output(inside('sfb', 'cat', '/sys/class/net/sfb0/statistics/rx_bytes')))
     before, begin, peak = rx(), time.monotonic(), 0
@@ -181,7 +181,7 @@ def run(tool, line, what, root, want):
         pid, status, u = os.wait4(p.pid, os.WNOHANG)
         if pid:
             use, p.returncode = u, os.waitstatus_to_exitcode(status)
-        elif time.monotonic() - begin > LIMIT + (10 if tool in WINDOWS else 0):
+        elif time.monotonic() - begin > LIMIT + (20 if tool in WINDOWS else 0):
             os.killpg(p.pid, 9)
         else:
             time.sleep(.01)

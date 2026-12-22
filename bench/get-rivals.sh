@@ -20,3 +20,19 @@ if command -v dpkg-deb >/dev/null; then
   echo "7313eb2ba7096df50b17519049024df702f9eef093389db60bc63a6753b8fa60  fdm.deb" | sha256sum -c - || echo "FDM is newer than 6.37.0.7199"
   dpkg-deb -f fdm.deb Version; dpkg-deb -x fdm.deb fdm
 fi
+# Internet Download Manager is for Windows, so it runs in Wine: same files for everyone, no screen needed.
+get wine.tar.xz https://github.com/Kron4ek/Wine-Builds/releases/download/11.23/wine-11.23-amd64-wow64.tar.xz 9f5cda8a0f5f8ca0e08337fd133952ae49f0eddf9f63a6879ccec47cdfcc294d
+get idm.exe https://download.internetdownloadmanager.com/idman643build21.exe 8be8f81888e387ab4a801e9012339e1e254295fd6377197ce56afa1ef374131c
+mkdir -p idm; tar xJf wine.tar.xz -C idm --strip-components 1; rm wine.tar.xz
+(
+  export HOME="$PWD" USER=bench WINEPREFIX="$PWD/idm/pre" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe,winebrowser.exe=d;mscoree,mshtml=' PATH="$PWD/idm/bin:$PATH"
+  unset DISPLAY WAYLAND_DISPLAY
+  key='HKCU\Software\DownloadManager'
+  { wine wineboot -i; wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d null /f; wine idm.exe /skipdlgs; } >/dev/null 2>&1
+  n=0; until [ -f "idm/pre/drive_c/Program Files (x86)/Internet Download Manager/Uninstall.exe" ] || [ $n = 60 ]; do sleep 1; n=$((n + 1)); done; sleep 10
+  # Without its link to browsers, which needs a part of Windows that Wine does not have
+  for v in EnableDriver StEnableBFEMsg LaunchOnStart; do wine reg add "$key" /v $v /t REG_DWORD /d 0 /f >/dev/null; done
+  # As many connections as aria2 and axel get; 8 is its default, and 32 is no faster
+  wine reg add "$key" /v MaxConnectionsNumber /t REG_DWORD /d 16 /f >/dev/null
+  wineserver -k; wineserver -w; ls idm/pre/drive_c/*/Internet*/IDMan.exe
+) || echo "IDM could not be installed"
