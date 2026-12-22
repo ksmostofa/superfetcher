@@ -180,6 +180,18 @@ pub fn read_at(f: &File, buf: &mut [u8], mut at: u64) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Different after every start of the computer. None where that cannot be told.
+pub fn boot() -> Option<String> {
+    let said = if cfg!(target_os = "linux") {
+        std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?
+    } else if cfg!(target_os = "macos") {
+        String::from_utf8(std::process::Command::new("/usr/sbin/sysctl").args(["-n", "kern.bootsessionuuid"]).output().ok()?.stdout).ok()?
+    } else {
+        return None;
+    };
+    Some(said.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,16 +212,4 @@ mod tests {
         assert_eq!(unbase64("aGVsbG8=").unwrap(), b"hello");
         assert_eq!(percent_decode("a%20b%zz%"), "a b%zz%");
     }
-}
-
-/// Different after every start of the computer. None where that cannot be told.
-pub fn boot() -> Option<String> {
-    let said = if cfg!(target_os = "linux") {
-        std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?
-    } else if cfg!(target_os = "macos") {
-        String::from_utf8(std::process::Command::new("/usr/sbin/sysctl").args(["-n", "kern.bootsessionuuid"]).output().ok()?.stdout).ok()?
-    } else {
-        return None;
-    };
-    Some(said.trim().to_string()).filter(|s| !s.is_empty())
 }

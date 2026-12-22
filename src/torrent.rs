@@ -57,7 +57,7 @@ pub fn is_magnet(url: &str) -> bool {
 
 /// The name in a magnet link, for showing before anything is known.
 pub fn magnet_name(url: &str) -> String {
-    let dn = url.split(['?', '&']).find_map(|p| p.strip_prefix("dn=")).map(|n| crate::net::percent_decode_plus(n));
+    let dn = url.split(['?', '&']).find_map(|p| p.strip_prefix("dn=")).map(crate::net::percent_decode_plus);
     dn.map_or("Torrent".into(), |n| crate::net::clean_name(&n))
 }
 

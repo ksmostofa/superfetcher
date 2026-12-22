@@ -16,6 +16,7 @@ Linux and Mac. For Windows, take the zip from [Releases](https://github.com/ksmo
 superfetcher https://example.com/big.zip     # download, or resume, one file
 superfetcher --audio https://youtu.be/...    # only the sound of a video
 superfetcher "magnet:?xt=..."                # a torrent
+superfetcher race                            # race every downloader you have, on your network
 superfetcher app                             # open the app
 superfetcher setup                           # add it to your app menu and browser
 superfetcher mcp                             # give an AI agent a download tool
@@ -25,8 +26,10 @@ superfetcher mcp                             # give an AI agent a download tool
 
 ## What it does
 
-- **Takes any link.** Files, magnet links and `.torrent` files need nothing else. Videos, music and playlists from the many sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) knows work once yt-dlp is installed. If part of a playlist is unavailable, it tells you which.
+- **Takes any link.** Files, magnet links, `.torrent` and Metalink files need nothing else; FTP uses the curl your system has. Videos, music and playlists from the many sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) knows work once yt-dlp is installed. If part of a playlist is unavailable, it tells you which.
 - **A browser button.** Send any link, or let it take over downloads over 10 MB, including from sites you are logged in to. The browser's own download is cancelled only after Superfetcher has accepted it. For Chrome-family browsers; Firefox is prepared but not yet tested or signed.
+- **Only what you want.** Pick files from a torrent, even while it runs. Choose a video's quality, its subtitles, or just the sound.
+- **Out of your way.** A queue, a speed limit you can change at any time, downloads at night, and proxies.
 - **Your phone too.** Turn on *Use on your phone*, scan the code, and add links or save finished files over your own Wi-Fi.
 - **Fetches only the difference.** For ZIP-based files (`.zip`, `.whl`, `.jar`, `.apk` and others) it finds the parts an older version on your disk already has. [How that works](#how-updates-work).
 - **Checks what it gets.** It looks up SHA-256 checksums from GitHub, PyPI, Hugging Face, response headers and checksum files. A wrong file is never kept.
@@ -41,9 +44,11 @@ superfetcher mcp                             # give an AI agent a download tool
 
 @RACE@
 
-Middle result of @ROUNDS@ rounds, in seconds. Bold is the best, or within 1% of it. Every file is checked afterwards. These are simulated lines on a GitHub server, and [the runs are public](https://github.com/ksmostofa/superfetcher/actions/workflows/benchmark.yml): fork the project and press *Run workflow* to repeat them.
+Middle result of @ROUNDS@ rounds; bold is the best, or within 3% of it. These are simulated lines on a GitHub server. [The rules](docs/BENCHMARK.md) were written before the first run, and [every single result](bench/v1.json) is public.
 
-On a first download no program can beat your line, so expect good downloaders to be close to each other. Updates are where it differs:
+**Check it on your own network:** press the stopwatch in the app, or run `superfetcher race`. It races every downloader it finds on your computer, with the same real files, in random order. To repeat the table above, fork the project and press *Run workflow*.
+
+On a clean line no program can beat the line, so good downloaders are close to each other. Updates are where it differs:
 
 @UPDATES@
 
@@ -79,7 +84,7 @@ That result is treated as a guess. It is accepted only if the whole file matches
 
 - Files packed as one block (`.tar.gz`, `.tar.zst`, most Linux packages) are downloaded in full.
 - ZIPs over 4 GB are downloaded in full.
-- No FTP, no uploads, and no app for phones themselves yet.
+- No uploads, and no app for phones themselves yet.
 - Torrents are shared while they download and stop when done; it does not keep seeding.
 - The browser button is not in the browser stores yet, so it is loaded by hand once.
 - Young software: version @VERSION@.

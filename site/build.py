@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
 """Builds the site into site/dist. Every number comes from the files in bench/."""
-import html, json, pathlib, re, shutil, statistics as st
+import contextlib, html, io, json, pathlib, re, shutil, statistics as st, sys
 root = pathlib.Path(__file__).resolve().parent.parent
 site, out = root / 'site', root / 'site/dist'
 shutil.rmtree(out, ignore_errors=True)
 out.mkdir()
 page = (root / 'ui/index.html').read_text()
 part = lambda n: re.search(f'<!--{n}-->(.*?)<!--/{n}-->', page, re.S)[1]
-runs = json.loads((root / 'bench/controlled.json').read_text())['runs']
-short = {'aria2 (16 connections)': 'aria2', 'hydra 1.2.0': 'Hydra', 'surge 0.13.1': 'Surge', 'superfetcher': 'Superfetcher'}
-names = {'steady': 'Home line', 'lossy': 'Bad Wi-Fi', 'server': 'Slow server', 'every': 'Broken links', 'fast': 'Fast and far'}
-race = []
-for line in dict.fromkeys(r['line'] for r in runs):
-    rows = []
-    for tool in dict.fromkeys(r['tool'] for r in runs):
-        mine = [r for r in runs if r['line'] == line and r['tool'] == tool]
-        good = [r['seconds'] for r in mine if r['ok']]
-        rows.append({'tool': short.get(tool, tool), 'seconds': st.median(good) if good else None, 'failed': len(mine) - len(good)})
-    race.append({'name': names[line.split()[0].strip(':')], 'about': line, 'rows': rows})
+sys.path.insert(0, str(root / 'bench'))
+import score as sums
+runs, troubles, situations, score, order = sums.read([root / 'bench/v1.json'])
+total = {t: st.mean(v) for t, v in score.items() if None not in v}
+order = sorted(total, key=lambda t: -total[t])
+rounds = max(r['round'] for r in runs) + 1
+# The site shows the lines people know. The README has all of them.
+tabs = {'Phone, 4G': 'Phone', 'Busy cafe Wi-Fi': 'Café Wi-Fi', 'Cable': 'Cable', 'Another continent': 'Far away', 'Satellite, low orbit': 'Satellite', 'Host with 1 MB/s per connection': 'Slow host'}
+where = {r['line']: r for r in runs}
+assert set(tabs) <= set(where), 'a line was renamed'
+race = [{'name': 'Overall', 'score': True, 'about': 'Out of 100: the average of speed, reliability, data and manners.', 'rows': [{'tool': t, 'value': total[t]} for t in order]}]
+for l, name in tabs.items():
+    rows = [{'tool': t, 'value': sums.middle(runs, l, 'app', t)} for t in order]
+    limit = next(r['ideal'] for r in runs if (r['line'], r['what']) == (l, 'app'))
+    race.append({'name': name, 'about': f'{l}: seconds for an app, shorter is better. The line itself allows {limit:.1f} s. The middle of {rounds} rounds on simulated lines.',
+                 'rows': sorted(rows, key=lambda r: r['value'] or 1e9)})
 real = json.loads((root / 'bench/results.json').read_text())['runs']
 mb = lambda n: f'{n / 1e6:.1f} MB' if n < 1e7 else f'{n / 1e6:.0f} MB'
 ups = ''
@@ -25,46 +30,47 @@ for f in dict.fromkeys(r['file'] for r in real if r['kind'] == 'update'):
     a, b = ([r['network_bytes'] for r in real if r['kind'] == 'update' and r['file'] == f and r['tool'].startswith(t)][0] for t in ('aria2', ('superf', 'fetchless')))
     name = html.escape(f.replace(', latest two', ''))
     ups += f'<li><span>{name}</span><i style="--w:100%"></i><b>{mb(a)}</b><i class="us" style="--w:{max(1, min(100, b / a * 100)):.1f}%"></i><b class="us">{mb(b)}</b></li>'
-# How far behind the fastest each tool is on its worst line.
-worst = {}
-for l in race:
-    best = min(r['seconds'] for r in l['rows'] if r['seconds'])
-    for r in l['rows']:
-        worst[r['tool']] = max(worst.get(r['tool'], 0), r['seconds'] / best if r['seconds'] else 1e9)
-ours = worst.pop('Superfetcher')
-rival, theirs = min(worst.items(), key=lambda w: w[1])
-assert ours < theirs, 'rewrite the verdict: it is no longer true'
-verdict = (f'No downloader wins on every line. What counts is not having a bad one: at its worst, Superfetcher takes {ours:.1f} times as long as '
-           f'the fastest. The next best, {rival}, takes {theirs:.1f} times as long.')
-fill = {'logo': part('logo'), 'dog': part('dog').replace(' hidden', ''), 'leap': (site / 'leap.svg').read_text(), 'got-it': (site / 'got-it.svg').read_text(), 'race': json.dumps(race),
-        'updates': ups, 'rounds': str(max(r['round'] for r in runs) + 1), 'verdict': verdict}
+us = 'Superfetcher'
+first, second = order[:2]
+assert first == us, 'rewrite the headline: it is no longer true'
+rank = lambda k: sorted(total, key=lambda t: -score[t][k]).index(us) + 1
+headline = f'First of {len(order)} in the everyday test'
+verdict = (f'Ten lines, ten everyday troubles, {len(order)} downloaders. Superfetcher scores {total[first]:.0f} of 100, the next best, {second}, {total[second]:.0f}. '
+           'On a clean line everyone is close, because the line is the limit. The difference is the bad days.')
+# One row per tool, one square per trouble.
+grid = ''
+right = {t: sum(r['verdict'] == 'right' for r in troubles if r['tool'] == t) for t in order}
+for t in sorted(order, key=lambda t: -score[t][1]):
+    cells, good = '', 0
+    for m, what in situations.items():
+        v = max((r['verdict'] for r in troubles if (r['tool'], r['situation']) == (t, m)), key=['right', 'gave up', 'WRONG FILE'].index)
+        good += v == 'right'
+        said = {'right': 'the right file', 'gave up': 'gave up', 'WRONG FILE': 'a wrong file, called a success'}[v]
+        cells += f'<i role="cell" class="{ {"right": "", "gave up": "gave", "WRONG FILE": "wrong"}[v] }" title="{html.escape(what)}. {t}: {said}."></i>'
+    grid += f'<div role="row"{" class=us" if t == us else ""}><span role="rowheader">{t}</span>{cells}<b role="cell">{good}/{len(situations)}</b></div>'
+fill = {'dog': part('dog').replace(' hidden', ''), 'leap': (site / 'leap.svg').read_text(), 'got-it': (site / 'got-it.svg').read_text(), 'qr': (site / 'qr.svg').read_text(), 'race': json.dumps(race),
+        'updates': ups, 'troubles': grid, 'headline': headline, 'verdict': verdict, 'logo': part('logo')}
 text = (site / 'template.html').read_text()
 for k, v in fill.items():
     text = text.replace('{{' + k + '}}', v)
 assert '{{' not in text, text[text.index('{{'):][:40]
 (out / 'index.html').write_text(text)
-for a, b in (('ui/icon.svg', 'icon.svg'), ('ui/inter.woff2', 'inter.woff2'), ('docs/app.png', 'app.png'), ('install.sh', 'install'), ('site/card.png', 'card.png')):
+for a, b in (('ui/icon.svg', 'icon.svg'), ('ui/inter.woff2', 'inter.woff2'), ('docs/app.png', 'app.png'), ('docs/race.png', 'race.png'), ('install.sh', 'install'), ('site/card.png', 'card.png')):
     if (root / a).exists():
         shutil.copy(root / a, out / b)
 (out / '_headers').write_text("/install\n  Content-Type: text/plain; charset=utf-8\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n")
 
 # README: the same numbers as tables.
-tools = [r['tool'] for r in race[0]['rows']]
-tools = ['Superfetcher'] + [t for t in tools if t != 'Superfetcher']
-rows = ['| Line | ' + ' | '.join(tools) + ' |', '|---|' + '---:|' * len(tools)]
-for l in race:
-    got = {r['tool']: r['seconds'] for r in l['rows']}
-    best = min(v for v in got.values() if v)
-    cell = lambda v: 'failed' if v is None else f'**{v:.1f}**' if v <= best * 1.01 else f'{v:.1f}'
-    about = l['about'].split(': ', 1)[-1] if ': ' in l['about'] else l['about']
-    rows.append(f"| {l['name']}: {about} | " + ' | '.join(cell(got[t]) for t in tools) + ' |')
+sys.argv = ['score.py', str(root / 'bench/v1.json')]
+with contextlib.redirect_stdout(io.StringIO()) as table:
+    sums.main()
 up = ['| Update | aria2 | Superfetcher |', '|---|---:|---:|']
 for f in dict.fromkeys(r['file'] for r in real if r['kind'] == 'update'):
     a, b = ([r['network_bytes'] for r in real if r['kind'] == 'update' and r['file'] == f and r['tool'].startswith(t)][0] for t in ('aria2', ('superf', 'fetchless')))
     up.append(f'| {f} | {mb(a)} | {mb(b)} |')
 version = re.search(r'^version = "(.*)"', (root / 'Cargo.toml').read_text(), re.M)[1]
 readme = (site / 'README.template.md').read_text()
-for k, v in {'VERDICT': verdict, 'RACE': '\n'.join(rows), 'UPDATES': '\n'.join(up), 'ROUNDS': fill['rounds'], 'VERSION': version}.items():
+for k, v in {'VERDICT': verdict, 'RACE': table.getvalue().strip(), 'UPDATES': '\n'.join(up), 'ROUNDS': str(rounds), 'VERSION': version}.items():
     readme = readme.replace(f'@{k}@', v)
 (root / 'README.md').write_text(readme)
 print('built', sum(f.stat().st_size for f in out.iterdir()) // 1000, 'KB')

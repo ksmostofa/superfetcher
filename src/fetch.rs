@@ -115,6 +115,7 @@ pub struct Job {
 pub type First = (Box<dyn Read + Send>, u64);
 
 impl Job {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(net: Arc<Net>, sources: Vec<Source>, file: File, size: u64, done: Ranges, max: usize, lesson: Option<Lesson>, trip: f64) -> Arc<Self> {
         let mut todo = done.gaps(size);
         todo.reverse();
