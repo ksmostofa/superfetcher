@@ -31,6 +31,8 @@ superfetcher mcp                             # give an AI agent a download tool
 
 ## Speed
 
+@VERDICT@
+
 @RACE@
 
 Middle result of @ROUNDS@ rounds, in seconds. Bold is the best, or within 1% of it. Every file is checked afterwards. These are simulated lines on a GitHub server, and [the runs are public](https://github.com/ksmostofa/superfetcher/actions/workflows/benchmark.yml): fork the project and press *Run workflow* to repeat them.
