@@ -72,7 +72,7 @@ struct State {
     /// The same, but fresh: over the last few tenths of a second. And its best so far.
     recent: f64,
     peak: f64,
-    /// Seconds from asking to the first byte: the best seen so far.
+    /// Seconds from asking to the first byte: the best seen so far, or 0. Use `wait()`.
     delay: f64,
     /// Trying out extra connections: keep their pieces short in case they are not kept.
     trial: bool,
@@ -117,7 +117,7 @@ impl Job {
             todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0,
             // Measured, not guessed: of 4, 6, 8, 12 and 16, this was best or level on
             // most kinds of line in bench/. The tuner and past lessons adjust it.
-            target: lesson.map_or(16, |l| l.good).min(size.div_ceil(MIN_SPLIT).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, settled: false, delay: 0.2, ceiling: max,
+            target: lesson.map_or(16, |l| l.good).min(size.div_ceil(MIN_SPLIT).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, settled: false, delay: 0., ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -245,7 +245,8 @@ impl Job {
         let o = self.net.open(&url, Some((a, b)), src.tag.as_deref()).map_err(Trouble::Retry)?;
         {
             let mut s = self.s.lock().unwrap();
-            s.delay = s.delay.min(asked.elapsed().as_secs_f64()).max(0.005);
+            let took = asked.elapsed().as_secs_f64().max(0.005);
+            s.delay = if s.delay > 0. { s.delay.min(took) } else { took };
         }
         match o.res.status().as_u16() {
             206 if content_range(&o.res) == Some((a, self.size)) => self.copy(id, Box::new(o.res.into_body().into_reader())),
@@ -391,7 +392,7 @@ struct Tuner {
 impl Tuner {
     fn step(&mut self, s: &mut State, size: u64) {
         // Long enough for several round trips, so slow starts can show themselves.
-        let window = Duration::from_secs_f64((s.delay * 6.).clamp(0.25, 1.));
+        let window = Duration::from_secs_f64((s.wait() * 6.).clamp(0.25, 1.));
         let Some((at, net)) = self.mark else {
             if self.since.elapsed() >= self.rest + window {
                 self.mark = Some((Instant::now(), s.net));
@@ -445,6 +446,10 @@ enum Trouble {
 }
 
 impl State {
+    fn wait(&self) -> f64 {
+        if self.delay > 0. { self.delay } else { 0.2 }
+    }
+
     fn begin(&mut self, a: u64, b: u64) -> u64 {
         let (id, now) = (self.next, Instant::now());
         self.next += 1;
@@ -471,7 +476,7 @@ impl State {
             // small that the round trip to ask for it matters.
             let speed = self.active.values().map(Active::speed).fold(0., f64::max);
             let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
-            let least = (speed * self.delay * 5.) as u64;
+            let least = (speed * self.wait() * 5.) as u64;
             let len = (waiting * 3 / (4 * self.target.max(1) as u64)).max(least).clamp(MIN_SPLIT, MAX_PIECE);
             let len = if self.trial { len.min(least.max(1 << 20) * 2) } else { len };
             // Do not leave a crumb behind.
@@ -486,16 +491,26 @@ impl State {
         if self.recent > self.peak * 0.85 {
             return None;
         }
+        // Silent for several round trips: most likely a lost packet, which can take a
+        // connection seconds to get over. A small rest is quicker fetched again.
+        let quiet = Duration::from_secs_f64((self.wait() * 3.).max(0.15));
+        if let Some(a) = self.active.values_mut().find(|a| !a.copied && a.end > a.pos && a.end - a.pos <= 2 * MIN_SPLIT && a.moved.elapsed() > quiet) {
+            a.copied = true;
+            let (pos, end) = (a.pos, a.end);
+            let id = self.begin(pos, end);
+            self.active.get_mut(&id)?.copied = true;
+            return Some((id, pos, end));
+        }
         // If everyone will finish at about the same time, helping only moves work
         // around and wastes what is in flight. Help those who are really behind.
         let open: u64 = self.active.values().map(|a| a.end - a.pos).sum();
         let speed = self.active.values().map(Active::speed).sum::<f64>().max(self.rate).max(1000.);
         let fair = open as f64 / speed;
         let usual = speed / self.active.len().max(1) as f64;
+        let help = (self.wait() * 5.).max(0.3); // what it takes for help to get going
         let slow = self.active.values_mut().filter(|a| !a.copied && a.end > a.pos)
             .max_by(|a, b| a.left().total_cmp(&b.left()))?;
         let (pos, end) = (slow.pos, slow.end);
-        let help = (self.delay * 5.).max(0.3); // what it takes for help to get going
         if slow.left() < help + 1.5 * fair || slow.start.elapsed().as_secs_f64() < help {
             return None; // it may finish before help could arrive
         }
