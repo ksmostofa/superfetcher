@@ -464,7 +464,9 @@ impl State {
             let own = (slow.speed() * fair.max(0.5)) as u64;
             let mid = pos + own.clamp(MIN_SPLIT / 4, (end - pos) / 2);
             slow.end = mid;
-            return Some((self.begin(mid, end), mid, end));
+            // Back on the list in small pieces, so everyone idle can share it.
+            self.todo.push((mid, end));
+            return self.take();
         }
         if slow.left() > 2. + 2. * fair {
             slow.copied = true;
