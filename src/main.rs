@@ -338,7 +338,11 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     let seen = !o.fresh && known.iter().any(|e| url.starts_with(&e.url) || e.path.file_name().is_some_and(|n| *n == *guess))
         || !o.fresh && !index::relatives(&guess, o.out.as_deref().and_then(Path::parent).unwrap_or(&o.dir), &known).is_empty();
     let ask = if seen { 1 } else { PROBE };
+    let asked = Instant::now();
     let first = probe(net, url, ask)?;
+    // Connecting takes a round trip or two and asking one more, at each address on the way.
+    let trips = if first.url.starts_with("https") { 3. } else { 2. } * if host(&first.url) == host(url) { 1. } else { 2. };
+    let trip = asked.elapsed().as_secs_f64() / trips;
     let name = file_name(url, &first.res);
     let kind = header(&first.res, "content-type").unwrap_or("").to_lowercase();
     if !o.raw && (kind.starts_with("application/x-bittorrent") || name.to_lowercase().ends_with(".torrent")) {
@@ -546,7 +550,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         let server = host(&served).to_string();
         let lesson = if o.fresh { None } else { index::recall(&server) };
         loop {
-            let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), lesson.map_or(o.connections, |l| l.most.min(o.connections)), lesson);
+            let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), lesson.map_or(o.connections, |l| l.most.min(o.connections)), lesson, trip);
             let over = Arc::new(AtomicBool::new(false));
             let enough = Arc::new(AtomicBool::new(false));
             // Hash the finished front of the file while the rest is still arriving.

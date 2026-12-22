@@ -109,15 +109,16 @@ pub struct Job {
 pub type First = (Box<dyn Read + Send>, u64);
 
 impl Job {
-    pub fn new(net: Arc<Net>, sources: Vec<Source>, file: File, size: u64, done: Ranges, max: usize, lesson: Option<Lesson>) -> Arc<Self> {
+    pub fn new(net: Arc<Net>, sources: Vec<Source>, file: File, size: u64, done: Ranges, max: usize, lesson: Option<Lesson>, trip: f64) -> Arc<Self> {
         let mut todo = done.gaps(size);
         todo.reverse();
         let now = Instant::now();
         let s = State {
             todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0,
-            // Measured, not guessed: of 4, 6, 8, 12 and 16, this was best or level on
-            // most kinds of line in bench/. The tuner and past lessons adjust it.
-            target: lesson.map_or(16, |l| l.good).min(size.div_ceil(MIN_SPLIT).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, settled: false, delay: 0., ceiling: max,
+            // Measured, not guessed, in bench/ with 8, 16, 24 and 32. The longer the round
+            // trip, the slower each connection gets going, and the more of them it takes.
+            // On short ones more only gets in the way of a video call. The tuner and past lessons adjust it.
+            target: lesson.map_or(if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(MIN_SPLIT).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, settled: false, delay: 0., ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
