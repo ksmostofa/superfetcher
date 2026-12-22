@@ -6,6 +6,7 @@ mod ftp;
 mod index;
 mod mcp;
 mod net;
+mod race;
 mod torrent;
 mod ui;
 mod util;
@@ -37,6 +38,7 @@ and .torrent files.
   superfetcher URL -o FILE         save to an exact path, replacing it only on success
   superfetcher app                 open the app (--no-open only prints its address)
   superfetcher setup               add it to your app menu and browser
+  superfetcher race                race the downloaders on this computer (--quick, --trouble, --json)
   superfetcher mcp                 serve AI agents over the Model Context Protocol
 
   -d, --dir DIR          save into DIR
@@ -217,6 +219,13 @@ fn main() {
             return;
         }
         Some("mcp") => return mcp::run(),
+        Some("race") => {
+            if let Err(f) = race::cli(&args[1..]) {
+                eprintln!("{}", f.msg);
+                exit(f.code);
+            }
+            return;
+        }
         Some("setup") => {
             if let Err(f) = browser::install() {
                 eprintln!("{}", f.msg);

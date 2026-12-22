@@ -418,6 +418,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         let action = body["action"].as_str().unwrap_or("");
         let fine = match path.as_str() {
             "/api/state" | "/api/add" | "/api/save" => true,
+            "/api/race" => method == "GET", // a phone may watch
             "/api/act" => ["pause", "resume"].contains(&action),
             _ => false,
         };
@@ -437,6 +438,17 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": g.settings, "version": env!("CARGO_PKG_VERSION")});
             drop(g);
             send("200 OK", "application/json", &v.to_string())
+        }
+        ("GET", "/api/race") => send("200 OK", "application/json", &crate::race::state().to_string()),
+        ("POST", "/api/race") => {
+            if body["on"] != true {
+                crate::race::stop();
+            } else if !q.lock().unwrap().running.is_empty() {
+                return send("400 Bad Request", "text/plain", "Your downloads would slow the race. Pause them first");
+            } else if let Err(f) = crate::race::start(body["rounds"].as_u64().unwrap_or(1)) {
+                return send("400 Bad Request", "text/plain", &f.msg);
+            }
+            send("200 OK", "application/json", "{}")
         }
         ("POST", "/api/add") => {
             let mut g = q.lock().unwrap();

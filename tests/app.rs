@@ -257,3 +257,19 @@ fn a_phone_can_add_and_collect_but_not_control_the_computer() {
     drop(app);
     let _ = fs::remove_dir_all(dir);
 }
+
+/// The race plays out everyday trouble without the internet, and we have to come through all of it.
+#[test]
+fn race_trouble() {
+    let home = std::env::temp_dir().join(format!("sf-race-{}", std::process::id()));
+    fs::create_dir_all(&home).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_superfetcher")).args(["race", "--trouble", "--json"]).env("XDG_DATA_HOME", &home).env("LOCALAPPDATA", &home).output().unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["phase"], "done");
+    for t in v["trouble"].as_array().unwrap() {
+        assert_eq!(t["tools"]["Superfetcher"]["state"], "ok", "{}", t["about"]);
+    }
+    assert_eq!(v["trouble"].as_array().unwrap().len(), 7);
+    assert!(!home.join("superfetcher/race").exists(), "leaves nothing behind");
+    fs::remove_dir_all(home).unwrap();
+}

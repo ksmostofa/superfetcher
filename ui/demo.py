@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes a standalone page with sample data: demo.py OUT [theme] [light|dark] [empty|settings]"""
+"""Writes a standalone page with sample data: demo.py OUT [theme] [light|dark] [empty|settings|race:FILE]"""
 import base64, json, pathlib, sys
 ui = pathlib.Path(__file__).parent
 out, theme, mode, what = (sys.argv[1:] + ['superfetcher', 'dark', ''][len(sys.argv) - 2:])[:4]
@@ -18,8 +18,10 @@ data = dict(items=[] if what in ('empty', 'video') else items, settings=dict(dir
 h = (ui / 'index.html').read_text()
 h = h.replace('inter.woff2', 'data:font/woff2;base64,' + base64.b64encode((ui / 'inter.woff2').read_bytes()).decode())
 h = h.replace('<link rel="stylesheet" href="tokens.css">', '<style>' + (ui / 'tokens.css').read_text() + '</style>').replace('<link rel="icon" href="icon.svg">', '')
-boot = f"window.THEMES={(ui / 'themes.json').read_text()};window.DEMO=async p=>p==='add'?{{added:1}}:{json.dumps(data)};try{{localStorage.theme={theme!r};localStorage.mode={mode!r}}}catch{{}}"
+raced = json.loads(pathlib.Path(what.split(':', 1)[1]).read_text()) if what.startswith('race:') else {}
+boot = f"window.THEMES={(ui / 'themes.json').read_text()};window.DEMO=async p=>p==='add'?{{added:1}}:p==='race'?{json.dumps(raced)}:{json.dumps(data)};try{{localStorage.theme={theme!r};localStorage.mode={mode!r}}}catch{{}}"
 h = h.replace('<script>', '<script>' + boot + '</script><script>', 1)
 if what == 'video': h = h.replace('</body>', "<script>setTimeout(()=>{const u=document.querySelector('#url');u.value='https://www.youtube.com/watch?v=jNQXAC9IVRw';u.oninput()},300)</script></body>")
+if raced: h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#flag').click(),300)</script></body>")
 if what == 'settings': h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#gear').click(),300)</script></body>")
 pathlib.Path(out).write_text(h)
