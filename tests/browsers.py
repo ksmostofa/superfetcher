@@ -66,11 +66,13 @@ def chromium(home, theirs):
     profile = home / 'profile'
     shutil.copytree(home / '.config/chromium/NativeMessagingHosts', profile / 'NativeMessagingHosts')
     o = webdriver.ChromeOptions()
-    o.browser_version = 'stable'  # Selenium fetches Chrome for Testing, which still loads unpacked extensions
-    for a in (f'--user-data-dir={profile}', f'--load-extension={root / "extension"}', '--no-sandbox', '--no-first-run', '--disable-features=DisableLoadExtensionCommandLineSwitch'):
+    o.enable_bidi = o.enable_webextensions = True
+    for a in (f'--user-data-dir={profile}', '--no-sandbox', '--no-first-run'):
         o.add_argument(a)
     o.add_experimental_option('prefs', {'download.default_directory': str(theirs), 'download.prompt_for_download': False})
-    return webdriver.Chrome(options=o)
+    b = webdriver.Chrome(options=o)
+    b.webextension.install(path=str(root / 'extension'))
+    return b
 
 
 wrong = []

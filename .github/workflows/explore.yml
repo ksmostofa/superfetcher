@@ -7,19 +7,19 @@ jobs:
   fdm:
     runs-on: ubuntu-latest
     steps:
-      - run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xdotool imagemagick openbox sqlite3 >/dev/null
+      - run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xdotool imagemagick openbox sqlite3 libegl1 libgl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libpulse0 libnss3 dbus-x11 >/dev/null
       - run: |
           curl -fsSLO https://files2.freedownloadmanager.org/6/latest/freedownloadmanager.deb
           sudo apt-get install -y -q ./freedownloadmanager.deb | tail -3; dpkg -L freedownloadmanager | grep -vE "\.(qml|png|so|svg)" | head -40; cat /usr/share/applications/*free*.desktop; dpkg -s freedownloadmanager | grep Version
-          strings -n 4 /opt/freedownloadmanager/fdm | grep -E "^-{1,2}[a-z][a-z-]+$" | sort -u | head -60
-          timeout 10 xvfb-run /opt/freedownloadmanager/fdm --help 2>&1 | head -40 || true
+          ldd /opt/freedownloadmanager/fdm | grep 'not found' || true
+          strings -n 4 -e l /opt/freedownloadmanager/fdm | grep -E '^-' | sort -u | head -40
       - run: |
           export DISPLAY=:7; Xvfb :7 -screen 0 1100x800x24 & sleep 2; export DISPLAY=:7; openbox & sleep 1
           mkdir -p web && head -c 40000000 /dev/urandom > web/a.bin && (cd web && python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 &)
           /opt/freedownloadmanager/fdm > fdm.log 2>&1 & sleep 12; import -window root s1.png
           timeout 20 /opt/freedownloadmanager/fdm http://127.0.0.1:8123/a.bin & sleep 8; import -window root s2.png
           xdotool search --name "" getwindowname %@ 2>/dev/null | sort -u | head; xdotool key Return; sleep 10; import -window root s3.png
-          find ~ -newer web/a.bin -type f 2>/dev/null | grep -v cache | head -40; ls -la ~/Downloads || true; tail -20 fdm.log
+          find ~ -newer web/a.bin -type f 2>/dev/null | grep -v cache | head -40; ls -la ~/Downloads || true; tail -20 fdm.log; for f in $(find ~/.local/share/Softdeluxe ~/.config/Softdeluxe -name '*.sqlite*' 2>/dev/null); do echo "== $f"; sqlite3 $f .schema | head -30; sqlite3 $f 'select * from settings' 2>/dev/null | head -80; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: fdm, path: 's*.png' }
@@ -34,21 +34,9 @@ jobs:
           time timeout 120 wineboot -i; time timeout 180 wine idman643build21.exe /skipdlgs; sleep 5; import -window root s1.png
           D=$(find ~/.wine -iname "IDMan.exe" | head -1); echo "found $D"; ls "$(dirname "$D")" | head -40
           mkdir -p web out && head -c 40000000 /dev/urandom > web/a.bin && (cd web && python3 -m http.server 8123 --bind 127.0.0.1 >web.log 2>&1 &)
-          (timeout 60 wine "$D" /n /q /d http://127.0.0.1:8123/a.bin /p "Z:$PWD/out" /f b.bin; echo "exit $?") & sleep 15; import -window root s2.png; ls -la out; sleep 20; import -window root s3.png; ls -la out; cmp out/b.bin web/a.bin && echo SAME; cat web/web.log | tail; ps aux | grep -i idm | head
+          G=$(dirname "$D"); wine reg add 'HKCU\\Software\\Wine' /v Version /d win7 /f; mv "$G/IDMIntegrator64.exe" "$G/off64"; mv "$G/IDMNetMon64.dll" "$G/off64b"
+          wineserver -k; sleep 2; wine reg query 'HKCU\\Software\\DownloadManager' | head -60; (wine "$D" /onboot &) ; sleep 12; import -window root s4.png
+          (timeout 60 wine "$D" /n /q /d http://127.0.0.1:8123/a.bin /p "Z:$PWD/out" /f b.bin; echo "exit $?") & sleep 15; import -window root s2.png; ls -la out; sleep 20; import -window root s3.png; ls -la out; cmp out/b.bin web/a.bin && echo SAME; tail web/web.log; ps aux | grep -i idm | head; wine reg query 'HKCU\\Software\\DownloadManager' | head -80
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: idm, path: 's*.png' }
-  idm-windows:
-    runs-on: windows-latest
-    steps:
-      - shell: powershell
-        run: |
-          Invoke-WebRequest https://download.internetdownloadmanager.com/idman643build21.exe -OutFile idm.exe
-          $p = Start-Process .\idm.exe -ArgumentList '/skipdlgs' -PassThru; $p.WaitForExit(120000); Start-Sleep 5
-          $d = "${env:ProgramFiles(x86)}\Internet Download Manager\IDMan.exe"; Test-Path $d; Get-Process | Where-Object Name -match 'idm'
-          mkdir web, out | Out-Null; $b = New-Object byte[] 40000000; (New-Object Random).NextBytes($b); [IO.File]::WriteAllBytes("$PWD\web\a.bin", $b)
-          Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1' -WorkingDirectory web -WindowStyle Hidden; Start-Sleep 2
-          $t = Get-Date; Start-Process $d -ArgumentList '/n','/q','/d','http://127.0.0.1:8123/a.bin','/p',"$PWD\out",'/f','b.bin'
-          foreach ($i in 1..60) { if (Test-Path out\b.bin) { break }; Start-Sleep -Milliseconds 500 }; "$(((Get-Date) - $t).TotalSeconds) s"
-          Get-ChildItem out; Get-Process | Where-Object Name -match 'idm'
-          (Get-FileHash out\b.bin).Hash -eq (Get-FileHash web\a.bin).Hash
