@@ -13,7 +13,7 @@ import argparse, hashlib, http.server, json, os, pathlib, re, shutil, statistics
 
 ME = str(pathlib.Path(__file__).resolve().parent.parent / 'target' / os.environ.get('PROFILE_DIR', 'release') / 'superfetcher')
 URL = 'http://10.77.0.1:8000/'
-SIZES = {'capped': 20_000_000, 'far': 600_000_000}
+SIZES = {'capped': 20_000_000, 'far': 600_000_000, 'phone': 15_000_000, 'dsl': 8_000_000, 'sat': 20_000_000, 'giga': 600_000_000, 'small': 300_000}
 SIZE = lambda mode: SIZES.get(mode, 40_000_000)
 RIVALS = pathlib.Path(os.environ.get('RIVALS', pathlib.Path.home() / '.cache/fl-bench/rivals'))
 TOOLS = {
@@ -31,6 +31,11 @@ LINES = {
     'server allows 300 KB/s per connection': ('rate 40mbit delay 20ms limit 400', 'capped'),
     'every 4th connection crawls at 20 KB/s': ('rate 40mbit delay 20ms limit 400', 'dud'),
     'fast and far: no limit, 100 ms, 600 MB': ('delay 50ms limit 200000', 'far'),
+    'phone data: 15 Mbit/s, 70 ms, jitter, 0.5% loss': ('rate 15mbit delay 35ms 15ms distribution normal loss 0.5% limit 300', 'phone'),
+    'dsl: 6 Mbit/s, 30 ms': ('rate 6mbit delay 15ms limit 100', 'dsl'),
+    'satellite: 50 Mbit/s, 600 ms': ('rate 50mbit delay 300ms limit 3000', 'sat'),
+    'gigabit at home: 1 Gbit/s, 3 ms': ('rate 1gbit delay 1.5ms limit 5000', 'giga'),
+    'little file: 0.3 MB at 40 Mbit/s, 40 ms': ('rate 40mbit delay 20ms limit 400', 'small'),
 }
 
 
@@ -137,7 +142,8 @@ def main():
         rx = lambda: int(subprocess.check_output(['ip', 'netns', 'exec', 'sfb', 'cat', '/sys/class/net/sfb0/statistics/rx_bytes']))
         for name, (netem, mode) in LINES.items():
             sh('tc -n sfa qdisc replace dev sfa0 root netem ' + netem)
-            sh('tc -n sfb qdisc replace dev sfb0 root netem ' + ('delay 50ms limit 200000' if mode == 'far' else 'delay 20ms'))
+            back = {'far': 'delay 50ms limit 200000', 'phone': 'delay 35ms', 'dsl': 'delay 15ms', 'sat': 'delay 300ms limit 3000', 'giga': 'delay 1.5ms limit 5000'}
+            sh('tc -n sfb qdisc replace dev sfb0 root netem ' + back.get(mode, 'delay 20ms'))
             print(name, flush=True)
             for n in range(a.rounds):
                 order = list(TOOLS)[n % len(TOOLS):] + list(TOOLS)[:n % len(TOOLS)]

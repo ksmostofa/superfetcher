@@ -113,8 +113,9 @@ impl Job {
         let s = State {
             todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0,
             // Measured, not guessed: of 4, 6, 8, 12 and 16, this was best or level on
-            // every kind of line in bench/. The tuner and past lessons adjust it.
-            target: lesson.map_or(16, |l| l.good).min(max), trial: false, settled: false, delay: 0.2, ceiling: max,
+            // most kinds of line in bench/, but never more than one per megabyte: with
+            // less to do each, they end up redoing one another's work. The tuner and past lessons adjust it.
+            target: lesson.map_or(16, |l| l.good).min((size >> 20).max(1) as usize).min(max), trial: false, settled: false, delay: 0.2, ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -476,6 +477,7 @@ impl State {
         let open: u64 = self.active.values().map(|a| a.end - a.pos).sum();
         let speed = self.active.values().map(Active::speed).sum::<f64>().max(self.rate).max(1000.);
         let fair = open as f64 / speed;
+        let usual = speed / self.active.len().max(1) as f64;
         let slow = self.active.values_mut().filter(|a| !a.copied && a.end > a.pos)
             .max_by(|a, b| a.left().total_cmp(&b.left()))?;
         let (pos, end) = (slow.pos, slow.end);
@@ -492,7 +494,8 @@ impl State {
             self.todo.push((mid, end));
             return self.take();
         }
-        if slow.left() > 2. * help + 1.5 * fair {
+        // Fetching something twice is waste unless its connection really is in trouble.
+        if slow.left() > 2. * help + 1.5 * fair && slow.speed() < usual / 3. {
             slow.copied = true;
             let id = self.begin(pos, end);
             self.active.get_mut(&id)?.copied = true;
