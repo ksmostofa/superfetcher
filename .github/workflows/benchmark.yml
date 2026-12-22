@@ -1,32 +1,60 @@
 name: benchmark
-# Anyone can rerun this from the Actions tab of a fork.
+# Anyone can rerun this from the Actions tab of a fork. Rules: docs/BENCHMARK.md
 on:
   workflow_dispatch:
     inputs:
       rounds: { default: '5' }
-      tool: { default: '', description: 'part of a tool name, or empty for all' }
+      tool: { default: '', description: 'parts of tool names with commas, or empty for all' }
 permissions:
   contents: read
 jobs:
-  race:
-    strategy:
-      fail-fast: false
-      matrix:
-        line: [steady, lossy, server, every, fast]
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable && cargo build --release --locked
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq aria2 iproute2
-      - run: sudo modprobe sch_netem || { sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" && sudo modprobe sch_netem; }
-      - run: sh bench/get-rivals.sh "$PWD/rivals"
-      - run: |
-          nproc; grep -m1 'model name' /proc/cpuinfo; aria2c --version | head -1; curl --version | head -1
-          sudo env RIVALS="$PWD/rivals" PATH="$PATH" python3 -u bench/controlled.py --rounds '${{ inputs.rounds }}' --line '${{ matrix.line }}' --tool '${{ inputs.tool }}' | tee race.txt
-          { echo '```'; cat race.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - run: sh bench/get-rivals.sh "$PWD/rivals" && rm -rf rivals/gopeed-src rivals/*.tgz
+      - run: mkdir kit && cp target/release/superfetcher kit/ && tar czf kit/rivals.tgz rivals
       - uses: actions/upload-artifact@v4
-        with: { name: 'race-${{ matrix.line }}', path: bench/controlled.json }
+        with: { name: kit, path: kit, retention-days: 3 }
+  lines:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        line: [Fibre, Cable, Slow DSL, '4G', cafe, low orbit, high orbit, continent, per connection, at most]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps: &steps
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kit, path: kit }
+      - run: mkdir -p target/release && mv kit/superfetcher target/release/ && chmod +x target/release/superfetcher && tar xzf kit/rivals.tgz
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq aria2 axel wget iproute2
+      - run: sudo modprobe sch_netem || { sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" && sudo modprobe sch_netem; }
+      - run: |
+          nproc; grep -m1 'model name' /proc/cpuinfo; aria2c --version | head -1; curl --version | head -1; wget --version | head -1; axel --version | head -1; google-chrome --version
+          if [ -n '${{ matrix.line }}' ]; then
+            sudo env RIVALS="$PWD/rivals" PATH="$PATH" python3 -u bench/lines.py --rounds '${{ inputs.rounds }}' --line '${{ matrix.line }}' --tool '${{ inputs.tool }}' --out result.json
+          else
+            RIVALS="$PWD/rivals" python3 -u bench/life.py --rounds '${{ inputs.rounds }}' --tool '${{ inputs.tool }}' --out result.json
+          fi
+      - uses: actions/upload-artifact@v4
+        with: { name: "result-${{ matrix.line || 'trouble' }}", path: result.json }
+  trouble:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps: *steps
+  score:
+    needs: [lines, trouble]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'result-*', path: results }
+      - run: python3 bench/score.py results | tee -a "$GITHUB_STEP_SUMMARY"
   updates:
     runs-on: ubuntu-24.04
     if: inputs.tool == ''

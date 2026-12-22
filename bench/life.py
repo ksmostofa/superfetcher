@@ -5,26 +5,15 @@
 
 A local server plays out situations people really meet. Every tool gets the
 command its own manual suggests for unreliable downloads, and where a person
-would simply run the command again, it is run again. Three things count: is
-the file right, how long did it take, and how much was sent for nothing.
+would simply run the command again, it is run again. The rules are in
+docs/BENCHMARK.md. Three things count: is the file right, how long did it take,
+and how much was sent for nothing.
 
 A wrong file that the tool calls a success is the worst result there is.
 Written by the authors of Superfetcher, so check it: it is short on purpose."""
 import argparse, collections, hashlib, http.server, json, os, pathlib, re, shutil, signal, statistics as st, subprocess, tempfile, threading, time
+import tools as kit
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-ME = ROOT / 'target' / os.environ.get('PROFILE_DIR', 'release') / 'superfetcher'
-RIVALS = pathlib.Path(os.environ.get('RIVALS', pathlib.Path.home() / '.cache/fl-bench/rivals'))
-first = lambda *p: next((str(x) for g in p for x in RIVALS.glob(g)), 'missing')
-TOOLS = {
-    'Superfetcher': lambda u, d: [str(ME), '-q', '-o', f'{d}/file.zip', u],
-    'curl': lambda u, d: ['/usr/bin/curl', '-qfsSL', '-C', '-', '--retry', '20', '--retry-all-errors', '--retry-delay', '1', '-o', f'{d}/file.zip', u],
-    'wget': lambda u, d: ['/usr/bin/wget', '-q', '-c', '--tries=20', '--waitretry=1', '--retry-connrefused', '--read-timeout=15', '-O', f'{d}/file.zip', u],
-    'axel': lambda u, d: ['axel', '-q', '-n', '8', '-o', f'{d}/file.zip', u],
-    'aria2': lambda u, d: ['aria2c', '--no-conf', '-q', '-c', '-x8', '-s8', '-k1M', '--max-tries=20', '--retry-wait=1', '--file-allocation=none', '-d', d, '-o', 'file.zip', u],
-    'Hydra': lambda u, d: [first('hydra/*/hydra'), '-q', '-O', f'{d}/file.zip', u],
-    'Surge': lambda u, d: [first('surge/surge'), 'fetch', '--on-exists', 'rename', '-o', d, '--filename', 'file.zip', u],
-}
 SIZE = 16_000_000
 OLD, NEW = (hashlib.shake_128(s).digest(SIZE) for s in (b'old', b'new'))
 SMALL = hashlib.shake_128(b'last week').digest(SIZE * 5 // 8)
@@ -145,7 +134,7 @@ def play(tool, mode):
     out = home + '/out'
     os.mkdir(out)
     env = {**os.environ, 'HOME': home, 'XDG_DATA_HOME': home + '/data', 'XDG_CONFIG_HOME': home + '/config'}
-    cmd = TOOLS[tool](f'http://127.0.0.1:{srv.server_port}/file.zip', out)
+    cmd = kit.TOOLS[tool](f'http://127.0.0.1:{srv.server_port}/file.zip', out, 'file.zip')
     if mode == 'again':
         pathlib.Path(out, 'file.zip').write_bytes(SMALL)
     start, code, runs = time.monotonic(), None, 0
@@ -196,7 +185,7 @@ def main():
     a.add_argument('--tool', default='')
     a.add_argument('--out', default='bench/life.json')
     a = a.parse_args()
-    tools = [t for t in TOOLS if a.tool.lower() in t.lower() and shutil.which(TOOLS[t]('u', 'd')[0])]
+    tools = kit.pick(a.tool)
     res, lock = [], threading.Lock()
 
     def one(tool):  # situations in turn, tools side by side: each has its own server
