@@ -36,4 +36,23 @@ for a, b in (('ui/icon.svg', 'icon.svg'), ('ui/inter.woff2', 'inter.woff2'), ('d
     if (root / a).exists():
         shutil.copy(root / a, out / b)
 (out / '_headers').write_text("/install\n  Content-Type: text/plain; charset=utf-8\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n")
+
+# README: the same numbers as tables.
+tools = [r['tool'] for r in race[0]['rows']]
+tools = ['Superfetcher'] + [t for t in tools if t != 'Superfetcher']
+rows = ['| Line | ' + ' | '.join(tools) + ' |', '|---|' + '---:|' * len(tools)]
+for l in race:
+    got = {r['tool']: r['seconds'] for r in l['rows']}
+    best = min(v for v in got.values() if v)
+    cell = lambda v: 'failed' if v is None else f'**{v:.1f}**' if v <= best * 1.01 else f'{v:.1f}'
+    rows.append(f"| {l['name']}: {l['about']} | " + ' | '.join(cell(got[t]) for t in tools) + ' |')
+up = ['| Update | aria2 | Superfetcher |', '|---|---:|---:|']
+for f in dict.fromkeys(r['file'] for r in real if r['kind'] == 'update'):
+    a, b = ([r['network_bytes'] for r in real if r['kind'] == 'update' and r['file'] == f and r['tool'].startswith(t)][0] for t in ('aria2', ('superf', 'fetchless')))
+    up.append(f'| {f} | {mb(a)} | {mb(b)} |')
+version = re.search(r'^version = "(.*)"', (root / 'Cargo.toml').read_text(), re.M)[1]
+readme = (site / 'README.template.md').read_text()
+for k, v in {'RACE': '\n'.join(rows), 'UPDATES': '\n'.join(up), 'ROUNDS': fill['rounds'], 'VERSION': version}.items():
+    readme = readme.replace(f'@{k}@', v)
+(root / 'README.md').write_text(readme)
 print('built', sum(f.stat().st_size for f in out.iterdir()) // 1000, 'KB')

@@ -107,7 +107,7 @@ impl Job {
         todo.reverse();
         let now = Instant::now();
         let s = State {
-            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, target: if size > 100_000_000 { 16 } else { 8 }.min(max), delay: 0.2, ceiling: max,
+            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, target: if size > 16_000_000 { 16 } else { 8 }.min(max), delay: 0.2, ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })

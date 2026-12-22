@@ -1,0 +1,82 @@
+<img src="site/deliver.svg" width="260" align="right" alt="A spotted dog bringing back a red frisbee">
+
+# Superfetcher
+
+**Fetches fast. Fetches less.**
+
+A downloader for people and AI agents. It checks every file it can, survives bad connections, and when you update something, it fetches only what changed.
+
+```sh
+curl -fsSL https://superfetcher.pages.dev/install | sh
+```
+
+Linux and Mac. For Windows, take the zip from [Releases](https://github.com/ksmostofa/superfetcher/releases/latest). With Rust: `cargo install --git https://github.com/ksmostofa/superfetcher`.
+
+```sh
+superfetcher https://example.com/big.zip     # download, or resume, one file
+superfetcher app                             # open the app
+superfetcher mcp                             # give an AI agent a download tool
+```
+
+![The app](docs/app.png)
+
+## What it does
+
+- **Fetches only the difference.** For ZIP-based files (`.zip`, `.whl`, `.jar`, `.apk` and others) it finds the parts an older version on your disk already has. [How that works](#how-updates-work).
+- **Checks what it gets.** It looks up SHA-256 checksums from GitHub, PyPI, Hugging Face, response headers and checksum files. A wrong file is never kept.
+- **Doesn't give up.** It resumes after a crash or lost Wi-Fi, replaces connections that stall, and backs off when a server is busy. Expired link? Paste the new one and it continues.
+- **Needs no settings.** It measures how many connections help and uses that many.
+- **Never half a file.** A file appears under its name only when it is complete.
+- **Asks for nothing.** No account, no tracking. The app runs on your computer and listens only there.
+
+## Speed
+
+@RACE@
+
+Middle result of @ROUNDS@ rounds, in seconds. Bold is the best, or within 1% of it. Every file is checked afterwards. These are simulated lines on a GitHub server, and [the runs are public](https://github.com/ksmostofa/superfetcher/actions/workflows/benchmark.yml): fork the project and press *Run workflow* to repeat them.
+
+On a first download no program can beat your line, so expect good downloaders to be close to each other. Updates are where it differs:
+
+@UPDATES@
+
+Bytes received by the network card, including overhead. Some updates save little: everything changed, or the publisher offers no checksum.
+
+## For agents and scripts
+
+`superfetcher mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server with one tool, `download`:
+
+```json
+{ "mcpServers": { "superfetcher": { "command": "superfetcher", "args": ["mcp"] } } }
+```
+
+`--json` prints one object per line and ends with `done` or `error`. Running the same command again resumes.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Network or server problem; try again |
+| 2 | Wrong usage |
+| 3 | The server has no such file |
+| 4 | Wrong checksum; the file was discarded |
+| 5 | Disk problem |
+| 130 | Interrupted; can be resumed |
+
+## How updates work
+
+A ZIP ends with a list of its contents, including a checksum for each file inside. Superfetcher reads only that list from the server and compares it with an older version you have. It copies what matches, downloads the rest, and rebuilds the small headers in between.
+
+That result is treated as a guess. It is accepted only if the whole file matches the SHA-256 its publisher announced. If there is no published checksum, nothing is reused. If the guess is wrong, those parts are downloaded after all.
+
+## Limits
+
+- Files packed as one block (`.tar.gz`, `.tar.zst`, most Linux packages) are downloaded in full.
+- ZIPs over 4 GB are downloaded in full.
+- No torrents, no video sites, no browser button yet.
+- HTTP and HTTPS only.
+- Young software: version @VERSION@.
+
+## Contributing
+
+Bug reports with a link that fails are the most useful thing you can send. [DEVELOPING.md](DEVELOPING.md) explains the code.
+
+MIT licensed. The [Inter](https://rsms.me/inter/) font is under the SIL Open Font License.
