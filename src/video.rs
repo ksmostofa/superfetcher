@@ -96,7 +96,7 @@ fn fetch(tool: &Path, url: &str, o: &Opts, files: &Path, stream: bool, ui: &mut 
     let mut c = Command::new(tool);
     // Without the generic extractor, pages it does not know are refused at once.
     c.args(["--use-extractors", if stream { "default" } else { "default,-generic" }, "--no-playlist", "--ignore-errors", "--no-simulate", "--progress", "--newline", "--color", "never",
-        "--embed-metadata", "-o", "%(playlist_index&{} - |)s%(title).150B.%(ext)s", "--print", "before_dl:@name %(playlist_index&{} of |)s%(playlist_count&{}: |)s%(title)s",
+        "--embed-metadata", "-o", "%(playlist_index&{:0>2} - |)s%(title).150B.%(ext)s", "--print", "before_dl:@name %(playlist_index&{} of |)s%(playlist_count&{}: |)s%(title)s",
         "--print", "before_dl:@list %(playlist_title|)s", "--progress-template",
         "download:@p %(info.id)s/%(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s"]);
     c.arg("-P").arg(files);

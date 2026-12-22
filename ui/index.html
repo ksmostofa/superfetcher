@@ -65,25 +65,23 @@ li[data-state=paused] .bar i { background: var(--ink-3) }
 
 dialog { margin: auto; border: 0; padding: 0; color: inherit; background: var(--raised); border-radius: var(--r-lg); box-shadow: var(--shadow); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px) }
 dialog::backdrop { background: #0007 }
-.sheet { padding: var(--s4); display: grid; gap: var(--s4) }
-.sheet > div:first-child { display: flex; align-items: center; justify-content: space-between }
-.field { display: grid; gap: 6px } .field > span { color: var(--ink-2); font-size: var(--text-sm) }
+.sheet { padding: var(--s4) var(--s5) var(--s5); display: grid }
+.sheet > div:first-child { display: flex; align-items: center; justify-content: space-between; margin: 0 calc(-1 * var(--s2)) var(--s1) 0 }
+.field { display: grid; grid-template-columns: 1fr minmax(0, auto); align-items: center; gap: var(--s2) var(--s4); padding: 11px 0; border-top: 1px solid var(--line) } .field > span { color: var(--ink-2) }
+.field > input { width: 280px }
+@media (max-width: 560px) { .field { grid-template-columns: 1fr } .field > input { width: 100% } }
 .field input { height: var(--control); padding: 0 var(--s2); border: 0; border-radius: var(--r-md); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); width: 100% }
 .field input:focus-visible { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft) }
-form.add .seg { align-self: center } .seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; padding: 2px; border-radius: var(--r-md); background: var(--press); width: max-content }
+form.add .seg { align-self: center } small { color: var(--ink-3); font-size: var(--text-xs) }
+.seg { display: inline-flex; max-width: 100%; padding: 2px; border-radius: var(--r-md); background: var(--press); width: max-content }
 .seg button { height: calc(var(--control) - 4px); padding: 0 var(--s3); border-radius: calc(var(--r-md) - 2px); color: var(--ink-2); font-size: var(--text-sm) }
 .seg [aria-pressed=true] { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 1px 2px #0002 }
-#scan { display: flex; gap: var(--s4); align-items: center; color: var(--ink-2); font-size: var(--text-sm); margin-top: var(--s1) } #scan svg { width: 132px; height: 132px; flex: none; background: #fff; fill: #000; border-radius: var(--r-md) }
+#scan { grid-column: 1 / -1; display: flex; gap: var(--s4); align-items: center; color: var(--ink-2); font-size: var(--text-sm); margin-top: var(--s1) } #scan svg { width: 132px; height: 132px; flex: none; background: #fff; fill: #000; border-radius: var(--r-md) }
 /* On a phone, what only the computer can do is not shown. */
 .phone [data-pc], .phone .pc { display: none }
-.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: var(--s2) }
-.theme { padding: 0; border-radius: var(--r-md); overflow: hidden; box-shadow: 0 0 0 1px var(--line-2); text-align: left; font-size: var(--text-sm) }
-.theme[aria-pressed=true] { box-shadow: 0 0 0 2px var(--accent) }
-.theme:focus-visible { box-shadow: var(--focus) }
-.theme i { display: flex; align-items: flex-end; height: 40px; padding: 7px; gap: 4px }
-.theme i::before { content: ""; width: 46%; height: 5px; border-radius: 9px; background: var(--c) }
-.theme i::after { content: ""; width: 20%; height: 5px; border-radius: 9px; background: var(--k); opacity: .5 }
-.theme span { display: block; padding: 5px 8px }
+.themes { display: grid; grid-template-columns: repeat(7, 26px); gap: 9px }
+.theme { width: 26px; height: 26px; padding: 0; border-radius: 50%; background: linear-gradient(135deg, var(--g) 50%, var(--c) 50%); box-shadow: 0 0 0 1px var(--line-2); transition: box-shadow var(--fast) }
+.theme:hover { box-shadow: 0 0 0 1px var(--ink-3) } .theme[aria-pressed=true] { box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px var(--accent) } .theme:focus-visible { box-shadow: var(--focus) }
 
 #note { position: fixed; bottom: 22px; left: 50%; translate: -50% 12px; background: var(--ink); color: var(--ground); padding: 8px 14px; border-radius: var(--r-md); opacity: 0; pointer-events: none; transition: .2s var(--ease) }
 #note.on { opacity: 1; translate: -50% 0 }
@@ -99,14 +97,14 @@ form.add .seg { align-self: center } .seg { display: inline-flex; flex-wrap: wra
   <div id="groups"></div>
 </main>
 <canvas id="dither" aria-hidden="true"></canvas>
-<dialog id="settings"><div class="sheet">
+<dialog id="settings"><div class="sheet" tabindex="-1" autofocus>
   <div><h2>Settings</h2><button class="icon" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <label class="field" data-pc><span>Save downloads to</span><input id="dir" spellcheck="false"></label>
   <div class="field" data-pc><span>Downloads at the same time</span><div class="seg" id="atonce"></div></div>
-  <div class="field" data-pc><span>Speed limit</span><div class="seg" id="limit"></div></div>
+  <div class="field" data-pc><span>Speed limit <small>MB per second</small></span><div class="seg" id="limit"></div></div>
   <div class="field" id="phone" data-pc><span>Use on your phone</span><div class="seg"><button>Off</button><button>On</button></div><div id="scan" hidden><svg aria-label="Code to scan with your phone"></svg><p>Scan this with your phone’s camera, on the same Wi-Fi. Then add links and save finished files from there. Only turn it on in networks you trust.</p></div></div>
   <div class="field"><span>Appearance</span><div class="seg" id="mode"></div></div>
-  <div class="field"><span>Theme</span><div class="themes" id="themes"></div></div>
+  <div class="field"><span>Theme<br><small id="tname"></small></span><div class="themes" id="themes"></div></div>
 </div></dialog>
 <div id="note" role="status"></div>
 <script>
@@ -245,15 +243,15 @@ let themes = {}, theme = keep.get('theme', 'superfetcher'), mode = keep.get('mod
 const night = matchMedia('(prefers-color-scheme: dark)');
 function paint() {
   const dark = mode === 'dark' || mode === 'system' && night.matches, t = themes[theme] || Object.values(themes)[0];
-  root.classList.toggle('dark', dark);
+  root.classList.toggle('dark', dark); if (t) $('#tname').textContent = t.name;
   if (t) ['ground', 'ink', 'accent', 'on-accent'].forEach((k, n) => root.style.setProperty('--' + k, t[dark ? 'dark' : 'light'][n]));
-  document.querySelectorAll('.theme').forEach(b => { const c = themes[b.dataset.id][dark ? 'dark' : 'light'], i = b.firstChild; i.style.background = c[0]; i.style.setProperty('--k', c[1]); i.style.setProperty('--c', c[2]); b.setAttribute('aria-pressed', b.dataset.id === theme) });
+  document.querySelectorAll('.theme').forEach(b => { const c = themes[b.dataset.id][dark ? 'dark' : 'light']; b.style.setProperty('--g', c[0]); b.style.setProperty('--c', c[2]); b.setAttribute('aria-pressed', b.dataset.id === theme) });
   document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === mode));
 }
 night.onchange = paint;
 for (const [v, t] of [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]) { const b = el('button', { textContent: t, onclick: () => { mode = v; keep.set('mode', v); paint() } }); b.dataset.v = v; $('#mode').append(b) }
 for (const n of [1, 2, 3, 5, 10]) { const b = el('button', { textContent: n, onclick: () => api('settings', { at_once: n }).then(poll).then(once) }); b.dataset.v = n; $('#atonce').append(b) }
-for (const [n, t] of [[0, 'Off'], [5e5, '500 KB/s'], [1e6, '1 MB/s'], [2e6, '2 MB/s'], [5e6, '5 MB/s'], [1e7, '10 MB/s']]) { const b = el('button', { textContent: t, onclick: () => api('settings', { limit: n }).then(poll).then(once) }); b.dataset.v = n; $('#limit').append(b) }
+for (const [n, t] of [[0, 'Off'], [5e5, '0.5'], [1e6, '1'], [2e6, '2'], [5e6, '5'], [1e7, '10']]) { const b = el('button', { textContent: t, onclick: () => api('settings', { limit: n }).then(poll).then(once) }); b.dataset.v = n; $('#limit').append(b) }
 const once = () => [['#atonce', 'at_once'], ['#limit', 'limit']].forEach(([s, k]) => document.querySelectorAll(s + ' button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === (state.settings[k] || 0))));
 $('#phone .seg').onclick = e => e.target.matches('button') && api('phone', { on: e.target === $('#phone .seg').lastChild }).then(poll, e => note(e.message));
 $('#gear').onclick = () => { $('#dir').value = state.settings.dir || ''; once(); $('#settings').showModal() };
@@ -261,7 +259,7 @@ $('#dir').onchange = () => api('settings', { dir: $('#dir').value }).then(() => 
 $('#settings').onclick = e => { if (e.target === $('#settings') || e.target.closest('[data-close]')) $('#settings').close() };
 (async () => {
   themes = window.THEMES || await (await fetch('themes.json')).json();
-  for (const id in themes) { const b = el('button', { className: 'theme', onclick: () => { theme = id; keep.set('theme', id); paint() } }, el('i'), el('span', { textContent: themes[id].name })); b.dataset.id = id; $('#themes').append(b) }
+  for (const id in themes) { const b = el('button', { className: 'theme', onclick: () => { theme = id; keep.set('theme', id); paint() } }); b.title = themes[id].name; b.setAttribute('aria-label', themes[id].name); b.dataset.id = id; $('#themes').append(b) }
   paint(); poll();
 })();
 </script>
