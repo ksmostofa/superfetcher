@@ -35,7 +35,7 @@ and .torrent files.
   superfetcher URL...              save into the current folder
   superfetcher URL -o FILE         save to an exact path, replacing it only on success
   superfetcher app                 open the app (--no-open only prints its address)
-  superfetcher browser             connect your browser
+  superfetcher setup               add it to your app menu and browser
   superfetcher mcp                 serve AI agents over the Model Context Protocol
 
   -d, --dir DIR          save into DIR
@@ -186,7 +186,7 @@ fn main() {
             return;
         }
         Some("mcp") => return mcp::run(),
-        Some("browser") => {
+        Some("setup") => {
             if let Err(f) = browser::install() {
                 eprintln!("{}", f.msg);
                 exit(f.code);

@@ -73,6 +73,9 @@ dialog::backdrop { background: #0007 }
 form.add .seg { align-self: center } .seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; padding: 2px; border-radius: var(--r-md); background: var(--press); width: max-content }
 .seg button { height: calc(var(--control) - 4px); padding: 0 var(--s3); border-radius: calc(var(--r-md) - 2px); color: var(--ink-2); font-size: var(--text-sm) }
 .seg [aria-pressed=true] { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 1px 2px #0002 }
+#scan { display: flex; gap: var(--s4); align-items: center; color: var(--ink-2); font-size: var(--text-sm); margin-top: var(--s1) } #scan svg { width: 132px; height: 132px; flex: none; background: #fff; fill: #000; border-radius: var(--r-md) }
+/* On a phone, what only the computer can do is not shown. */
+.phone [data-pc] { display: none }
 .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: var(--s2) }
 .theme { padding: 0; border-radius: var(--r-md); overflow: hidden; box-shadow: 0 0 0 1px var(--line-2); text-align: left; font-size: var(--text-sm) }
 .theme[aria-pressed=true] { box-shadow: 0 0 0 2px var(--accent) }
@@ -98,9 +101,10 @@ form.add .seg { align-self: center } .seg { display: inline-flex; flex-wrap: wra
 <canvas id="dither" aria-hidden="true"></canvas>
 <dialog id="settings"><div class="sheet">
   <div><h2>Settings</h2><button class="icon" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-  <label class="field"><span>Save downloads to</span><input id="dir" spellcheck="false"></label>
-  <div class="field"><span>Downloads at the same time</span><div class="seg" id="atonce"></div></div>
-  <div class="field"><span>Speed limit</span><div class="seg" id="limit"></div></div>
+  <label class="field" data-pc><span>Save downloads to</span><input id="dir" spellcheck="false"></label>
+  <div class="field" data-pc><span>Downloads at the same time</span><div class="seg" id="atonce"></div></div>
+  <div class="field" data-pc><span>Speed limit</span><div class="seg" id="limit"></div></div>
+  <div class="field" id="phone" data-pc><span>Use on your phone</span><div class="seg"><button>Off</button><button>On</button></div><div id="scan" hidden><svg aria-label="Code to scan with your phone"></svg><p>Scan this with your phone’s camera, on the same Wi-Fi. Then add links and save finished files from there. Only turn it on in networks you trust.</p></div></div>
   <div class="field"><span>Appearance</span><div class="seg" id="mode"></div></div>
   <div class="field"><span>Theme</span><div class="themes" id="themes"></div></div>
 </div></dialog>
@@ -120,7 +124,7 @@ const api = async (path, body) => {
 };
 let timer; const note = t => { $('#note').textContent = t; $('#note').classList.add('on'); clearTimeout(timer); timer = setTimeout(() => $('#note').classList.remove('on'), 2600) };
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e };
-const icons = { pause: 'M9 6v12M15 6v12', resume: 'M8 5.5v13l10-6.5z', retry: 'M19 12a7 7 0 1 1-2-5M19 4v4h-4', remove: 'M6 6l12 12M18 6L6 18', folder: 'M4 18V7a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z', open: 'M13 5h6v6M19 5l-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4' };
+const icons = { active: 'M12 4v11M7 11l5 5 5-5M5 20h14', pause: 'M9 6v12M15 6v12', resume: 'M8 5.5v13l10-6.5z', retry: 'M19 12a7 7 0 1 1-2-5M19 4v4h-4', remove: 'M6 6l12 12M18 6L6 18', folder: 'M4 18V7a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z', open: 'M13 5h6v6M19 5l-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4' };
 const svg = d => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', icons[d]); s.append(p); return s };
 
 const size = n => { n = +n || 0; for (const [u, d] of [['GB', 1e9], ['MB', 1e6], ['KB', 1e3]]) if (n >= d) return (n / d < 10 ? (n / d).toFixed(1) : Math.round(n / d)) + ' ' + u; return n + ' B' };
@@ -151,7 +155,7 @@ function meta(i) {
   }
   return m;
 }
-const act = (i, action) => api('act', { id: i.id, action }).then(poll, e => note(e.message));
+const act = (i, action) => action === 'save' || state.phone && action === 'open' ? api('save', { id: i.id }).then(r => location = r.at, e => note(e.message)) : api('act', { id: i.id, action }).then(poll, e => note(e.message));
 const rows = new Map();
 function row(i) {
   let r = rows.get(i.id);
@@ -162,7 +166,7 @@ function row(i) {
     const had = r.acts.contains(document.activeElement);
     r.li.dataset.state = r.state = i.state;
     const b = (a, label, icon = a, quiet = '') => { const x = el('button', { className: 'icon ' + quiet, title: label, onclick: () => act(i, a) }, svg(icon)); x.setAttribute('aria-label', `${label}: ${i.name}`); return x };
-    r.acts.replaceChildren(...{ active: [b('pause', 'Pause')], waiting: [b('pause', 'Pause')], paused: [b('resume', 'Resume')], failed: [b('resume', 'Try again', 'retry')], done: [b('folder', 'Show in folder', 'folder', 'quiet')] }[i.state] || [], b('remove', 'Remove from list', 'remove', 'quiet'));
+    r.acts.replaceChildren(...{ active: [b('pause', 'Pause')], waiting: [b('pause', 'Pause')], paused: [b('resume', 'Resume')], failed: [b('resume', 'Try again', 'retry')], done: state.phone ? [b('save', 'Save to this phone', 'active')] : [b('folder', 'Show in folder', 'folder', 'quiet')] }[i.state] || [], ...(state.phone ? [] : [b('remove', 'Remove from list', 'remove', 'quiet')]));
     if (had) r.acts.firstChild.focus();
   }
   r.bar.hidden = !['active', 'paused'].includes(i.state) || !i.total;
@@ -170,6 +174,9 @@ function row(i) {
   return r.li;
 }
 function draw() {
+  document.body.classList.toggle('phone', !!state.phone);
+  $('#scan').hidden = !state.door; [...$('#phone .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.door));
+  if (state.qr) { const s = $('#scan svg'), n = state.qr.size + 6; if (s.dataset.for !== state.door) { s.dataset.for = state.door; s.setAttribute('viewBox', `-3 -3 ${n} ${n}`); s.innerHTML = `<path d="${state.qr.path}"/>` } }
   for (const g of groups) {
     const want = state.items.filter(i => g.states.includes(i.state)).sort((a, b) => g.title && b.id - a.id).map(row); // running ones never change places
     want.forEach((li, n) => { if (g.ul.children[n] !== li) g.ul.insertBefore(li, g.ul.children[n] || null) });
@@ -248,6 +255,7 @@ for (const [v, t] of [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']
 for (const n of [1, 2, 3, 5, 10]) { const b = el('button', { textContent: n, onclick: () => api('settings', { at_once: n }).then(poll).then(once) }); b.dataset.v = n; $('#atonce').append(b) }
 for (const [n, t] of [[0, 'Off'], [5e5, '500 KB/s'], [1e6, '1 MB/s'], [2e6, '2 MB/s'], [5e6, '5 MB/s'], [1e7, '10 MB/s']]) { const b = el('button', { textContent: t, onclick: () => api('settings', { limit: n }).then(poll).then(once) }); b.dataset.v = n; $('#limit').append(b) }
 const once = () => [['#atonce', 'at_once'], ['#limit', 'limit']].forEach(([s, k]) => document.querySelectorAll(s + ' button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === (state.settings[k] || 0))));
+$('#phone .seg').onclick = e => e.target.matches('button') && api('phone', { on: e.target === $('#phone .seg').lastChild }).then(poll, e => note(e.message));
 $('#gear').onclick = () => { $('#dir').value = state.settings.dir || ''; once(); $('#settings').showModal() };
 $('#dir').onchange = () => api('settings', { dir: $('#dir').value }).then(() => { note('Saved'); poll() }, e => { note(e.message); $('#dir').value = state.settings.dir });
 $('#settings').onclick = e => { if (e.target === $('#settings') || e.target.closest('[data-close]')) $('#settings').close() };

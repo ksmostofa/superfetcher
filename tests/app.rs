@@ -215,3 +215,45 @@ fn a_browser_can_hand_over_a_download_with_its_login() {
     drop(app);
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_phone_can_add_and_collect_but_not_control_the_computer() {
+    let (base, dir) = (files(), temp("phone"));
+    let app = App::start(dir.clone());
+    app.call("POST", "/api/settings", json!({"dir": dir.join("out")}));
+    assert!(app.call("GET", "/api/state", Value::Null)["door"].is_null(), "off until asked for");
+    app.call("POST", "/api/phone", json!({"on": true}));
+    let door = app.call("GET", "/api/state", Value::Null)["door"].as_str().unwrap().to_string();
+    let (at, key) = door.strip_prefix("http://").unwrap().split_once("/#").unwrap();
+    let ask = |method: &str, path: &str, host: &str, key: &str, body: Value| -> (u16, Vec<u8>) {
+        let mut c = TcpStream::connect(at).unwrap();
+        let body = body.to_string();
+        write!(c, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nX-Token: {key}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        let mut b = vec![];
+        c.read_to_end(&mut b).unwrap();
+        let i = b.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        (std::str::from_utf8(&b[9..12]).unwrap().parse().unwrap(), b[i + 4..].to_vec())
+    };
+    assert_ne!(key, app.token, "phones get their own key");
+    assert_eq!(ask("GET", "/api/state", at, "", json!({})).0, 401);
+    assert_eq!(ask("GET", "/api/state", at, &app.token, json!({})).0, 401);
+    assert_eq!(ask("GET", "/api/state", "evil.example", key, json!({})).0, 403);
+    assert_eq!(ask("POST", "/api/settings", at, key, json!({"dir": "/tmp"})).0, 403);
+    assert_eq!(ask("POST", "/api/phone", at, key, json!({"on": true})).0, 403);
+    for a in ["remove", "clear", "open", "folder"] {
+        assert_eq!(ask("POST", "/api/act", at, key, json!({"id": 1, "action": a})).0, 403);
+    }
+    assert_eq!(ask("POST", "/api/add", at, key, json!({"urls": [format!("{base}/a.bin")]})).0, 200);
+    app.wait(0, "done");
+    let (code, r) = ask("POST", "/api/save", at, key, json!({"id": 1}));
+    assert_eq!(code, 200);
+    let link = serde_json::from_slice::<Value>(&r).unwrap()["at"].as_str().unwrap().to_string();
+    let (code, got) = ask("GET", &link, at, "", json!({}));
+    assert!(code == 200 && got.len() == SIZE && got.iter().enumerate().all(|(i, x)| *x == (i % 251) as u8));
+    assert_eq!(ask("GET", "/file/guess", at, "", json!({})).0, 404);
+    app.call("POST", "/api/phone", json!({"on": false}));
+    thread::sleep(Duration::from_millis(300));
+    assert!(TcpStream::connect(at).is_err(), "off means off");
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}

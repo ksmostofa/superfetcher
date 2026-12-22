@@ -31,6 +31,10 @@ struct Queue {
     settings: Value,
     next: u64,
     file: PathBuf,
+    /// While phones are allowed: the address they use and their own key.
+    phone: Option<(String, String)>,
+    /// One-time keys for fetching a finished file: (key, path).
+    tickets: Vec<(String, PathBuf)>,
 }
 
 type Shared = Arc<Mutex<Queue>>;
@@ -96,24 +100,28 @@ pub fn run(args: &[String]) -> Res<()> {
     fs::create_dir_all(&dir)?;
     let note = dir.join("app.json");
 
+    // A link given on the way in, such as a magnet link clicked on a page.
+    let link = args.iter().find(|a| a.starts_with("http://") || a.starts_with("https://") || crate::torrent::is_magnet(a)).cloned();
+
     // Already open? Show that one instead of starting a second queue.
     if let Some(v) = fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
         && let (Some(port), Some(token)) = (v["port"].as_u64(), v["token"].as_str())
         && call(port as u16, token, "GET", "/api/state", "").is_some()
     {
+        if let Some(l) = link {
+            call(port as u16, token, "POST", "/api/add", &json!({"urls": [l]}).to_string());
+        }
         let url = format!("http://127.0.0.1:{port}/#{token}");
         println!("{url}");
         if !quiet {
-            open(&url);
+            window(&url);
         }
         return Ok(());
     }
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
-    let mut seed = [0u8; 24];
-    random(&mut seed)?;
-    let token = hex(&seed);
+    let token = key()?;
     write_private(&note, &json!({"port": port, "token": token}).to_string())?;
 
     let file = dir.join("queue.json");
@@ -132,7 +140,7 @@ pub fn run(args: &[String]) -> Res<()> {
         }
     }
     let q: Shared = Arc::new(Mutex::new(Queue {
-        items, running: HashMap::new(), settings, next: saved["next"].as_u64().unwrap_or(1), file,
+        items, running: HashMap::new(), settings, next: saved["next"].as_u64().unwrap_or(1), file, phone: None, tickets: vec![],
     }));
 
     let q2 = q.clone();
@@ -155,12 +163,15 @@ pub fn run(args: &[String]) -> Res<()> {
 
     let url = format!("http://127.0.0.1:{port}/#{token}");
     println!("{url}");
+    if let Some(l) = link {
+        q.lock().unwrap().add(&l);
+    }
     if !quiet {
-        open(&url);
+        window(&url);
     }
     for c in listener.incoming().flatten() {
         let (q, token) = (q.clone(), token.clone());
-        thread::spawn(move || serve(&q, c, port, &token));
+        thread::spawn(move || serve(&q, c, &[format!("127.0.0.1:{port}"), format!("localhost:{port}")], &token, false));
     }
     Ok(())
 }
@@ -272,13 +283,70 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
     g.save();
 }
 
-fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
+fn key() -> Res<String> {
+    let mut seed = [0u8; 24];
+    random(&mut seed)?;
+    Ok(hex(&seed))
+}
+
+/// Opens a second door for phones on the same network, with its own key.
+/// Through it one can add, pause and collect downloads, and nothing else.
+fn allow_phones(q: &Shared) -> Res<()> {
+    // Which address does this computer use on the network? Nothing is sent.
+    let s = std::net::UdpSocket::bind("0.0.0.0:0")?;
+    s.connect("192.0.2.1:9").or_else(|_| fail(NETWORK, "Not connected to a network"))?;
+    let ip = s.local_addr()?.ip();
+    let l = TcpListener::bind((ip, 0))?;
+    let at = l.local_addr()?.to_string();
+    let token = key()?;
+    q.lock().unwrap().phone = Some((at.clone(), token.clone()));
+    let q = q.clone();
+    l.set_nonblocking(true)?;
+    thread::spawn(move || {
+        while q.lock().unwrap().phone.as_ref().is_some_and(|p| p.1 == token) {
+            match l.accept() {
+                Ok((c, _)) => {
+                    let _ = c.set_nonblocking(false);
+                    let (q, at, token) = (q.clone(), at.clone(), token.clone());
+                    thread::spawn(move || serve(&q, c, &[at], &token, true));
+                }
+                Err(_) => thread::sleep(Duration::from_millis(60)),
+            }
+        }
+    });
+    Ok(())
+}
+
+/// A QR code as the outline of its dark squares.
+fn qr(text: &str) -> Value {
+    let Ok(c) = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Low) else { return Value::Null };
+    let n = c.size();
+    let d: String = (0..n).flat_map(|y| (0..n).map(move |x| (x, y))).filter(|&(x, y)| c.get_module(x, y)).map(|(x, y)| format!("M{x} {y}h1v1h-1z")).collect();
+    json!({"size": n, "path": d})
+}
+
+/// Sends a finished file, from where a broken transfer stopped if asked.
+fn send_file(c: &TcpStream, path: &Path, range: Option<u64>) -> Option<()> {
+    let mut f = fs::File::open(path).ok()?;
+    let size = f.metadata().ok()?.len();
+    let from = range.filter(|r| *r < size).unwrap_or(0);
+    std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(from)).ok()?;
+    let name = path.file_name()?.to_string_lossy();
+    let name: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let part = if range.is_some() { format!("206 Partial Content\r\nContent-Range: bytes {from}-{}/{size}", size.max(1) - 1) } else { "200 OK".into() };
+    let mut w = c;
+    write!(w, "HTTP/1.1 {part}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nContent-Disposition: attachment; filename*=UTF-8''{name}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n", size - from).ok()?;
+    let _ = c.set_write_timeout(Some(Duration::from_secs(60)));
+    std::io::copy(&mut f, &mut w).ok().map(|_| ())
+}
+
+fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -> Option<()> {
     let _ = c.set_read_timeout(Some(Duration::from_secs(10)));
     let (mut r, mut line) = (BufReader::new(&c).take(64 << 10), String::new());
     r.read_line(&mut line).ok()?;
     let mut w = line.split(' ');
     let (method, path) = (w.next()?.to_string(), w.next()?.to_string());
-    let (mut len, mut host, mut auth) = (0usize, String::new(), false);
+    let (mut len, mut host, mut auth, mut range) = (0usize, String::new(), false, None);
     loop {
         line.clear();
         if r.read_line(&mut line).ok()? <= 2 {
@@ -288,6 +356,7 @@ fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
         match (k.to_ascii_lowercase().as_str(), v.trim()) {
             ("content-length", v) => len = v.parse().ok()?,
             ("host", v) => host = v.into(),
+            ("range", v) => range = v.strip_prefix("bytes=").and_then(|r| r.split('-').next()?.parse().ok()),
             ("x-token", v) => auth = same(v, token),
             _ => {}
         }
@@ -310,7 +379,7 @@ fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
     r.set_limit(len as u64);
     r.read_exact(&mut body).ok()?;
     // A web page elsewhere can point its own name at 127.0.0.1; the Host header gives that away.
-    if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
+    if !hosts.contains(&host) {
         return send("403 Forbidden", "text/plain", "Wrong host");
     }
     match (method.as_str(), path.as_str()) {
@@ -319,10 +388,29 @@ fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
         ("GET", "/themes.json") => return send("200 OK", "application/json", THEMES),
         ("GET", "/icon.svg") => return send("200 OK", "image/svg+xml", ICON),
         ("GET", "/inter.woff2") => return send_bytes("200 OK", "font/woff2", FONT),
+        // The address itself is the key, so that a phone's own download manager can fetch it.
+        ("GET", p) if p.starts_with("/file/") => {
+            let path = q.lock().unwrap().tickets.iter().find(|t| same(&t.0, &p[6..])).map(|t| t.1.clone());
+            return match path {
+                Some(p) => send_file(&c, &p, range),
+                None => send("404 Not Found", "text/plain", "This link was for one download. Tap Save again"),
+            };
+        }
         _ if !auth => return send("401 Unauthorized", "text/plain", "Open the address that superfetcher printed"),
         _ => {}
     }
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    if phone {
+        let action = body["action"].as_str().unwrap_or("");
+        let fine = match path.as_str() {
+            "/api/state" | "/api/add" | "/api/save" => true,
+            "/api/act" => ["pause", "resume"].contains(&action),
+            _ => false,
+        };
+        if !fine {
+            return send("403 Forbidden", "text/plain", "Only on the computer");
+        }
+    }
     match (method.as_str(), path.as_str()) {
         ("GET", "/api/state") => {
             let g = q.lock().unwrap();
@@ -331,7 +419,8 @@ fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
                 i.as_object_mut().map(|o| o.remove("headers"));
                 i
             }).collect();
-            let v = json!({"items": shown, "settings": g.settings, "version": env!("CARGO_PKG_VERSION")});
+            let door = g.phone.as_ref().filter(|_| !phone).map(|p| format!("http://{}/#{}", p.0, p.1));
+            let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": g.settings, "version": env!("CARGO_PKG_VERSION")});
             drop(g);
             send("200 OK", "application/json", &v.to_string())
         }
@@ -358,6 +447,31 @@ fn serve(q: &Shared, c: TcpStream, port: u16, token: &str) -> Option<()> {
             }
             g.save();
             send("200 OK", "application/json", &json!({"added": n}).to_string())
+        }
+        ("POST", "/api/save") => {
+            let mut g = q.lock().unwrap();
+            let path = g.items.iter().find(|i| i["id"] == body["id"] && i["state"] == "done").and_then(|i| i["path"].as_str().map(PathBuf::from));
+            let Some(path) = path.filter(|p| p.is_file()) else {
+                return send("400 Bad Request", "text/plain", "Only single finished files can be saved to a phone");
+            };
+            let Ok(k) = key() else { return send("500 Error", "text/plain", "") };
+            if g.tickets.len() > 20 {
+                g.tickets.remove(0);
+            }
+            g.tickets.push((k.clone(), path));
+            send("200 OK", "application/json", &json!({"at": format!("/file/{k}")}).to_string())
+        }
+        ("POST", "/api/phone") => {
+            if body["on"] != true {
+                let mut g = q.lock().unwrap();
+                g.phone = None;
+                g.tickets.clear();
+            } else if q.lock().unwrap().phone.is_none()
+                && let Err(f) = allow_phones(q)
+            {
+                return send("400 Bad Request", "text/plain", &f.msg);
+            }
+            send("200 OK", "application/json", "{}")
         }
         ("POST", "/api/settings") => {
             let mut g = q.lock().unwrap();
@@ -436,6 +550,26 @@ fn random(buf: &mut [u8]) -> Res<()> {
         b.copy_from_slice(&v[..b.len()]);
     }
     Ok(())
+}
+
+/// Its own window where a Chrome-family browser is installed, otherwise a normal tab.
+fn window(url: &str) {
+    let names: &[&str] = if cfg!(windows) {
+        &["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"]
+    } else if cfg!(target_os = "macos") {
+        &["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
+    } else {
+        &["chromium", "google-chrome-stable", "google-chrome", "brave", "brave-browser", "microsoft-edge-stable", "vivaldi-stable", "helium-browser", "chromium-browser"]
+    };
+    for n in names {
+        let mut c = Command::new(n);
+        c.arg(format!("--app={url}")).args(["--class=superfetcher", "--window-size=860,760"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if let Ok(mut c) = c.spawn() {
+            thread::spawn(move || c.wait());
+            return;
+        }
+    }
+    open(url);
 }
 
 fn open(what: &str) {

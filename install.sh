@@ -28,4 +28,6 @@ mkdir -p "$to"
 install -m 755 "superfetcher-$target/superfetcher" "$to/superfetcher"
 echo "Installed $("$to/superfetcher" --version) in $to"
 case ":$PATH:" in *":$to:"*) ;; *) echo "Add $to to your PATH to run it by name." ;; esac
-echo "Try: superfetcher app"
+"$to/superfetcher" setup
+echo
+echo "Open it from your app menu, or run: superfetcher app"

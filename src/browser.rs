@@ -18,15 +18,19 @@ const FILES: [(&str, &[u8]); 5] = [
     ("128.png", include_bytes!("../extension/128.png")),
 ];
 
-/// Did a browser start us? It passes the extension's address.
+/// Firefox names extensions itself, in the manifest.
+const FOX: &str = "superfetcher@superfetcher.pages.dev";
+
+/// Did a browser start us? Chrome passes the extension's address; Firefox
+/// passes the path of our description file and the extension's name.
 pub fn called(args: &[String]) -> bool {
-    args.first().is_some_and(|a| a.starts_with("chrome-extension://"))
+    args.first().is_some_and(|a| a.starts_with("chrome-extension://")) || args.len() == 2 && args[0].ends_with(".json") && args[1].contains('@')
 }
 
 /// Answers one message: four length bytes, then JSON, both ways.
 pub fn answer(args: &[String]) {
     let reply = (|| -> Result<Value, String> {
-        if args[0].trim_end_matches('/') != format!("chrome-extension://{ID}") {
+        if args[0].trim_end_matches('/') != format!("chrome-extension://{ID}") && args.get(1).is_none_or(|a| a != FOX) {
             return Err("Unknown extension".into());
         }
         let mut n = [0; 4];
@@ -92,9 +96,42 @@ pub fn install() -> Res<()> {
             }
         }
     }
-    if found.is_empty() {
-        return fail(DISK, "No Chrome-family browser found");
+    let fox = json!({"name": NAME, "description": "Superfetcher", "path": me, "type": "stdio", "allowed_extensions": [FOX]}).to_string();
+    let home = app::home();
+    let (seen, hosts) = if cfg!(target_os = "macos") {
+        (home.join("Library/Application Support/Firefox"), home.join("Library/Application Support/Mozilla/NativeMessagingHosts"))
+    } else {
+        (home.join(".mozilla"), home.join(".mozilla/native-messaging-hosts"))
+    };
+    if !cfg!(windows) && seen.is_dir() && fs::create_dir_all(&hosts).is_ok() && fs::write(hosts.join(format!("{NAME}.json")), &fox).is_ok() {
+        found.push("Firefox".into());
     }
-    println!("Ready for: {}\n\nLast step, once per browser:\n  1. Open chrome://extensions\n  2. Turn on Developer mode\n  3. Choose \"Load unpacked\" and pick\n     {}", found.join(", "), ext.display());
+    launcher(&me)?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    println!("Browser button ready for: {}\n\nLast step, once per browser:\n  1. Open chrome://extensions\n  2. Turn on Developer mode\n  3. Choose \"Load unpacked\" and pick\n     {}", found.join(", "), ext.display());
+    Ok(())
+}
+
+/// An entry in the app menu.
+fn launcher(me: &Path) -> Res<()> {
+    if cfg!(target_os = "linux") {
+        let share = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or(app::home().join(".local/share"));
+        let (apps, icons) = (share.join("applications"), share.join("icons/hicolor/scalable/apps"));
+        fs::create_dir_all(&apps)?;
+        fs::create_dir_all(&icons)?;
+        fs::write(icons.join("superfetcher.svg"), include_str!("../ui/icon.svg"))?;
+        // Quoted as the desktop entry format asks, in case the path has spaces.
+        let run = me.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"").replace('`', "\\`").replace('$', "\\$").replace('%', "%%");
+        fs::write(apps.join("superfetcher.desktop"), format!(
+            "[Desktop Entry]\nType=Application\nName=Superfetcher\nComment=Download files, videos and torrents\nExec=\"{run}\" app %u\nIcon=superfetcher\nCategories=Network;FileTransfer;\nMimeType=x-scheme-handler/magnet;\nStartupWMClass=superfetcher\n"))?;
+        println!("Added to your app menu.");
+    } else if cfg!(windows) {
+        let ps = format!("$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs')+'\\Superfetcher.lnk');$s.TargetPath='{}';$s.Arguments='app';$s.WindowStyle=7;$s.Save()", me.to_string_lossy().replace('\'', "''"));
+        if std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ps]).status().is_ok_and(|s| s.success()) {
+            println!("Added to your Start menu.");
+        }
+    }
     Ok(())
 }

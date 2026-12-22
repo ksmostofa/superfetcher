@@ -100,7 +100,7 @@ leap = (f'<svg class="leap" viewBox="60 100 880 360" role="img" aria-label="A sp
 print('leap', len(leap), 'bytes')
 
 
-def scene(name, label):
+def scene(name, label, gaps=()):
     """A whole drawing as three flat layers: paper, red, ink. Cropped to its contents."""
     rgb = np.asarray(Image.open(here / f'{name}.png').convert('RGB')).astype(int)
     red = nd.binary_opening(rgb[..., 0] - rgb[..., 1] > 70, iterations=1)
@@ -110,6 +110,10 @@ def scene(name, label):
     k = 600 / w
     solid = nd.binary_fill_holes(nd.binary_dilation(ink | red, iterations=2))
     solid = nd.binary_opening(nd.binary_erosion(solid, iterations=2), iterations=7)
+    # Gaps one can see through, by a point inside each (fractions of the drawing).
+    white, _ = nd.label(~nd.binary_dilation(ink | red, iterations=1))
+    for u, v in gaps:
+        solid &= ~nd.binary_dilation(white == white[int(y + v * h), int(x + u * w)], iterations=3)
     lab, n = nd.label(solid)
     solid = lab == np.argmax(np.bincount(lab.ravel())[1:]) + 1
     svg = (f'<svg class="scene" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 {h * k:.0f}" role="img" aria-label="{label}">'
@@ -120,4 +124,4 @@ def scene(name, label):
 
 
 scene('got-it', 'The dog lying down with a paw on its frisbee, unimpressed')
-scene('deliver', 'The dog bringing back the frisbee')
+scene('deliver', 'The dog bringing back the frisbee', [(.79, .72), (.61, .78)])

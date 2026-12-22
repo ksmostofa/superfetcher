@@ -14,11 +14,12 @@ items = [
     dict(id=7, name='Inter-4.1.zip', state='active', done=9*M, total=34*M, bytes_per_second=3_100_000, seconds_left=8),
 ]
 for i in items: i['url'] = 'https://example.com/' + i['name']
-data = dict(items=[] if what == 'empty' else items, settings=dict(dir='/home/you/Downloads', at_once=3))
+data = dict(items=[] if what in ('empty', 'video') else items, settings=dict(dir='/home/you/Downloads', at_once=3))
 h = (ui / 'index.html').read_text()
 h = h.replace('inter.woff2', 'data:font/woff2;base64,' + base64.b64encode((ui / 'inter.woff2').read_bytes()).decode())
 h = h.replace('<link rel="stylesheet" href="tokens.css">', '<style>' + (ui / 'tokens.css').read_text() + '</style>').replace('<link rel="icon" href="icon.svg">', '')
 boot = f"window.THEMES={(ui / 'themes.json').read_text()};window.DEMO=async p=>p==='add'?{{added:1}}:{json.dumps(data)};try{{localStorage.theme={theme!r};localStorage.mode={mode!r}}}catch{{}}"
 h = h.replace('<script>', '<script>' + boot + '</script><script>', 1)
+if what == 'video': h = h.replace('</body>', "<script>setTimeout(()=>{const u=document.querySelector('#url');u.value='https://www.youtube.com/watch?v=jNQXAC9IVRw';u.oninput()},300)</script></body>")
 if what == 'settings': h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#gear').click(),300)</script></body>")
 pathlib.Path(out).write_text(h)

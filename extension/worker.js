@@ -23,7 +23,7 @@ async function hand(url, { referrer, name } = {}) {
 
 async function send(url, more) {
   try { await hand(url, more); flash('✓', true) }
-  catch (e) { flash('!', false); chrome.action.setTitle({ title: 'Superfetcher did not answer. Run: superfetcher browser\n' + e.message }) }
+  catch (e) { flash('!', false); chrome.action.setTitle({ title: 'Superfetcher did not answer. Run: superfetcher setup\n' + e.message }) }
 }
 
 chrome.runtime.onInstalled.addListener(async () => {

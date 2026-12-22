@@ -4,7 +4,7 @@
 
 **Fetches fast. Fetches less.**
 
-A downloader for people and AI agents. It checks every file it can, survives bad connections, and when you update something, it fetches only what changed.
+One box for any link: files, videos, music, playlists and torrents. It checks what it can, survives bad connections, and when you update something, it fetches only what changed. For people and AI agents.
 
 ```sh
 curl -fsSL https://superfetcher.pages.dev/install | sh
@@ -14,7 +14,10 @@ Linux and Mac. For Windows, take the zip from [Releases](https://github.com/ksmo
 
 ```sh
 superfetcher https://example.com/big.zip     # download, or resume, one file
+superfetcher --audio https://youtu.be/...    # only the sound of a video
+superfetcher "magnet:?xt=..."                # a torrent
 superfetcher app                             # open the app
+superfetcher setup                           # add it to your app menu and browser
 superfetcher mcp                             # give an AI agent a download tool
 ```
 
@@ -22,12 +25,15 @@ superfetcher mcp                             # give an AI agent a download tool
 
 ## What it does
 
+- **Takes any link.** Files, magnet links and `.torrent` files need nothing else. Videos, music and playlists from the many sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) knows work once yt-dlp is installed. If part of a playlist is unavailable, it tells you which.
+- **A browser button.** Send any link, or let it take over downloads over 10 MB, including from sites you are logged in to. The browser's own download is cancelled only after Superfetcher has accepted it. For Chrome-family browsers; Firefox is prepared but not yet tested or signed.
+- **Your phone too.** Turn on *Use on your phone*, scan the code, and add links or save finished files over your own Wi-Fi.
 - **Fetches only the difference.** For ZIP-based files (`.zip`, `.whl`, `.jar`, `.apk` and others) it finds the parts an older version on your disk already has. [How that works](#how-updates-work).
 - **Checks what it gets.** It looks up SHA-256 checksums from GitHub, PyPI, Hugging Face, response headers and checksum files. A wrong file is never kept.
 - **Doesn't give up.** It resumes after a crash or lost Wi-Fi, replaces connections that stall, and backs off when a server is busy. Expired link? Paste the new one and it continues.
 - **Needs no settings.** It measures how many connections help and uses that many.
 - **Never half a file.** A file appears under its name only when it is complete.
-- **Asks for nothing.** No account, no tracking. The app runs on your computer and listens only there.
+- **Asks for nothing.** No account, no tracking. The app runs on your computer and listens only there, unless you turn on phone access.
 
 ## Speed
 
@@ -73,8 +79,9 @@ That result is treated as a guess. It is accepted only if the whole file matches
 
 - Files packed as one block (`.tar.gz`, `.tar.zst`, most Linux packages) are downloaded in full.
 - ZIPs over 4 GB are downloaded in full.
-- No torrents, no video sites, no browser button yet.
-- HTTP and HTTPS only.
+- No FTP, no uploads, and no app for phones themselves yet.
+- Torrents are shared while they download and stop when done; it does not keep seeding.
+- The browser button is not in the browser stores yet, so it is loaded by hand once.
 - Young software: version @VERSION@.
 
 ## Contributing
