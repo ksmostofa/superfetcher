@@ -71,6 +71,8 @@ struct State {
     rate: f64,
     /// Seconds from asking to the first byte: the best seen so far.
     delay: f64,
+    /// Trying out extra connections: keep their pieces short in case they are not kept.
+    trial: bool,
     workers: usize,
     target: usize,
     ceiling: usize,
@@ -107,7 +109,7 @@ impl Job {
         todo.reverse();
         let now = Instant::now();
         let s = State {
-            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, target: if size > 16_000_000 { 16 } else { 8 }.min(max), delay: 0.2, ceiling: max,
+            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, target: 8.min(max), trial: false, delay: 0.2, ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -146,7 +148,7 @@ impl Job {
                 });
             }
         }
-        let mut tuner = Tuner { since: Instant::now(), mark: None, before: None, rest: Duration::ZERO };
+        let mut tuner = Tuner { since: Instant::now(), mark: None, last: 0., before: None, rest: Duration::ZERO };
         loop {
             {
                 let mut s = self.s.lock().unwrap();
@@ -348,42 +350,54 @@ impl Job {
     }
 }
 
-/// Finds how many connections this path rewards: try double, keep it only if
-/// throughput clearly rises, otherwise go back and leave it alone for a while.
+/// Finds how many connections this path rewards. While the ones it has are
+/// still gaining speed it waits: they may be enough. Once they level off it
+/// tries double, keeps that only if throughput clearly rises, and otherwise
+/// goes back and leaves it alone for a while.
 struct Tuner {
     since: Instant,
     mark: Option<(Instant, u64)>,
-    /// (connections, bytes per second) before the current experiment.
+    /// Bytes per second in the previous window.
+    last: f64,
+    /// (connections, bytes per second) before the current trial.
     before: Option<(usize, f64)>,
     rest: Duration,
 }
 
 impl Tuner {
     fn step(&mut self, s: &mut State) {
-        // New connections start slowly, so ignore the first moments after a change.
-        if self.since.elapsed() < self.rest + Duration::from_millis(700) {
-            return;
-        }
+        // Long enough for several round trips, so slow starts can show themselves.
+        let window = Duration::from_secs_f64((s.delay * 6.).clamp(0.25, 1.));
         let Some((at, net)) = self.mark else {
-            self.mark = Some((Instant::now(), s.net));
+            if self.since.elapsed() >= self.rest + window {
+                self.mark = Some((Instant::now(), s.net));
+            }
             return;
         };
-        if at.elapsed() < Duration::from_secs(1) {
+        if at.elapsed() < window {
             return;
         }
         let rate = (s.net - net) as f64 / at.elapsed().as_secs_f64();
+        let rising = rate > self.last * 1.15;
         s.rate = rate;
+        self.last = rate;
+        self.mark = Some((Instant::now(), s.net));
+        if rising {
+            return;
+        }
         self.rest = Duration::ZERO;
-        match self.before {
+        match self.before.take() {
             Some((count, old)) if rate < old * 1.15 => {
                 s.target = count.min(s.ceiling);
-                self.before = None;
+                s.trial = false;
                 self.rest = Duration::from_secs(20);
             }
-            _ => {
+            _ if s.target < s.ceiling => {
                 self.before = Some((s.target, rate));
                 s.target = (s.target * 2).min(s.ceiling);
+                s.trial = true;
             }
+            _ => s.trial = false,
         }
         (self.since, self.mark) = (Instant::now(), None);
     }
@@ -425,6 +439,7 @@ impl State {
             let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
             let least = (speed * self.delay * 5.) as u64;
             let len = (waiting * 3 / (4 * self.target.max(1) as u64)).max(least).clamp(MIN_SPLIT, MAX_PIECE);
+            let len = if self.trial { len.min(least.max(1 << 20) * 2) } else { len };
             // Do not leave a crumb behind.
             let cut = if b - a > len + len / 4 { a + len } else { b };
             if cut < b {
