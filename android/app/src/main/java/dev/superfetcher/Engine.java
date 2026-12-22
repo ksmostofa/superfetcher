@@ -14,7 +14,7 @@ import org.json.*;
 public class Engine extends Service {
     /** http://127.0.0.1:port/#token, once it runs. */
     static final CompletableFuture<String> address = new CompletableFuture<>();
-    private static Process program;
+    private static java.lang.Process program;
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final Handler clock = new Handler(Looper.getMainLooper());
     private boolean front;
