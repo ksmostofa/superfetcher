@@ -28,11 +28,18 @@ mkdir -p idm; tar xJf wine.tar.xz -C idm --strip-components 1; rm wine.tar.xz
   export HOME="$PWD" USER=bench WINEPREFIX="$PWD/idm/pre" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe,winebrowser.exe=d;mscoree,mshtml=' PATH="$PWD/idm/bin:$PATH"
   unset DISPLAY WAYLAND_DISPLAY
   key='HKCU\Software\DownloadManager'
-  { wine wineboot -i; wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d null /f; wine idm.exe /skipdlgs; } >/dev/null 2>&1
-  n=0; until [ -f "idm/pre/drive_c/Program Files (x86)/Internet Download Manager/Uninstall.exe" ] || [ $n = 60 ]; do sleep 1; n=$((n + 1)); done; sleep 10
+  idm="idm/pre/drive_c/Program Files (x86)/Internet Download Manager"
+  { wine wineboot -i; wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d null /f; } >/dev/null 2>&1
+  for try in 1 2 3; do
+    wineserver -k; wineserver -w  # "no screen" counts from the next start
+    wine idm.exe /skipdlgs >/dev/null 2>&1
+    n=0; until [ -f "$idm/IDMan.exe" ] || [ $n = 40 ]; do sleep 1; n=$((n + 1)); done
+    [ -f "$idm/IDMan.exe" ] && break
+  done
+  sleep 15  # it is still settling in
   # Without its link to browsers, which needs a part of Windows that Wine does not have
   for v in EnableDriver StEnableBFEMsg LaunchOnStart; do wine reg add "$key" /v $v /t REG_DWORD /d 0 /f >/dev/null; done
   # As many connections as aria2 and axel get; 8 is its default, and 32 is no faster
   wine reg add "$key" /v MaxConnectionsNumber /t REG_DWORD /d 16 /f >/dev/null
-  wineserver -k; wineserver -w; ls idm/pre/drive_c/*/Internet*/IDMan.exe
+  wineserver -k; wineserver -w; [ -f "$idm/IDMan.exe" ]
 ) || echo "IDM could not be installed"

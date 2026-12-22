@@ -32,7 +32,7 @@ TOOLS = {
 
 def installed(name):
     cmd = TOOLS[name]('u', 'd', 'f')
-    return bool(shutil.which(cmd[2] if cmd[0] == sys.executable else cmd[0])) or name == 'IDM' and os.path.isdir(cmd[2])
+    return bool(shutil.which(cmd[2] if cmd[0] == sys.executable else cmd[0])) or name == 'IDM' and any(pathlib.Path(cmd[2]).glob('pre/drive_c/*/Internet Download Manager/IDMan.exe'))
 
 
 def pick(part=''):
@@ -42,6 +42,8 @@ def pick(part=''):
         if not installed(t):
             print(f'not installed, so not tested: {t}', flush=True)
     have = [t for t in want if installed(t)]
+    if os.environ.get('ALL') and have != want:
+        sys.exit('some are missing')
     if not have:
         sys.exit('nothing to test')
     return have
