@@ -197,7 +197,7 @@ async function poll() {
   if (!demo) next = setTimeout(poll, lost ? 2000 : document.hidden ? 3000 : state.items.some(i => ['active', 'waiting'].includes(i.state)) ? 500 : 1500);
 }
 async function addText(text) {
-  const urls = (text.match(/\S+/g) || []).map(u => /^(https?:\/\/|magnet:)/i.test(u) ? u : /^[\w-]+(\.[\w-]+)+\/\S+/.test(u) ? 'https://' + u : null).filter(Boolean);
+  const urls = (text.match(/\S+/g) || []).map(u => /^(https?:\/\/|s?ftps?:\/\/|magnet:)/i.test(u) ? u : /^[\w-]+(\.[\w-]+)+\/\S+/.test(u) ? 'https://' + u : null).filter(Boolean);
   if (!urls.length) return note('That does not look like a link'), false;
   try { const audio = !$('#kind').hidden && $('#kind').lastChild.getAttribute('aria-pressed') === 'true', r = await api('add', { items: urls.map(url => ({ url, audio })) }); if (r.added > 1) note(r.added + ' links added'); poll(); return true } catch (e) { note(e.message); return false }
 }

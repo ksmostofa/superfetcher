@@ -23,9 +23,9 @@ pub fn known(url: &str) -> bool {
 }
 
 /// Ok(false): not a video page after all, so treat it as a plain file.
-pub fn get(url: &str, o: &Opts, dir: &Path) -> Res<bool> {
+pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
     let Some(tool) = tool() else {
-        if known(url) || o.audio {
+        if known(url) || o.audio || stream {
             return fail(USAGE, "Videos need yt-dlp. Install it from your package manager or https://github.com/yt-dlp/yt-dlp");
         }
         return Ok(false);
@@ -34,10 +34,10 @@ pub fn get(url: &str, o: &Opts, dir: &Path) -> Res<bool> {
     let lock = deliver::hold(&shop)?;
     let files = shop.join("files");
     let mut ui = Ui::new(crate::net::host(url), o.json, o.quiet);
-    let mut first = fetch(&tool, url, o, &files, &mut ui)?;
+    let mut first = fetch(&tool, url, o, &files, stream, &mut ui)?;
     if first.missing > 0 && !finished(&files).is_empty() {
         // Often it was only a hiccup. What is already here is not fetched again.
-        let again = fetch(&tool, url, o, &files, &mut ui)?;
+        let again = fetch(&tool, url, o, &files, stream, &mut ui)?;
         first = Run { net: first.net + again.net, list: again.list.or(first.list), ..again };
     }
     let mut done = finished(&files);
@@ -92,10 +92,10 @@ struct Run {
     said: String,
 }
 
-fn fetch(tool: &Path, url: &str, o: &Opts, files: &Path, ui: &mut Ui) -> Res<Run> {
+fn fetch(tool: &Path, url: &str, o: &Opts, files: &Path, stream: bool, ui: &mut Ui) -> Res<Run> {
     let mut c = Command::new(tool);
     // Without the generic extractor, pages it does not know are refused at once.
-    c.args(["--use-extractors", "default,-generic", "--no-playlist", "--ignore-errors", "--no-simulate", "--progress", "--newline", "--color", "never",
+    c.args(["--use-extractors", if stream { "default" } else { "default,-generic" }, "--no-playlist", "--ignore-errors", "--no-simulate", "--progress", "--newline", "--color", "never",
         "--embed-metadata", "-o", "%(playlist_index&{} - |)s%(title).150B.%(ext)s", "--print", "before_dl:@name %(playlist_index&{} of |)s%(playlist_count&{}: |)s%(title)s",
         "--print", "before_dl:@list %(playlist_title|)s", "--progress-template",
         "download:@p %(info.id)s/%(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s"]);

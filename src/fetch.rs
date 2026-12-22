@@ -104,12 +104,14 @@ pub struct Job {
 pub type First = (Box<dyn Read + Send>, u64);
 
 impl Job {
-    pub fn new(net: Arc<Net>, sources: Vec<Source>, file: File, size: u64, done: Ranges, max: usize) -> Arc<Self> {
+    pub fn new(net: Arc<Net>, sources: Vec<Source>, file: File, size: u64, done: Ranges, max: usize, took: Duration) -> Arc<Self> {
         let mut todo = done.gaps(size);
         todo.reverse();
         let now = Instant::now();
         let s = State {
-            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, target: 8.min(max), trial: false, delay: 0.2, ceiling: max,
+            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, // A distant server needs more connections to fill the line. Near one, extra
+            // connections only crowd each other while they get up to speed.
+            target: if took > Duration::from_millis(130) { 8 } else { 4 }.min(max), trial: false, delay: 0.2, ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })

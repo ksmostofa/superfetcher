@@ -176,6 +176,11 @@ pub fn run(args: &[String]) -> Res<()> {
     Ok(())
 }
 
+/// Kinds of link the app takes. Local files are left out on purpose.
+fn fits(u: &str) -> bool {
+    u.starts_with("https://") || u.starts_with("http://") || crate::torrent::is_magnet(u) || crate::ftp::is_ftp(u)
+}
+
 /// Calls the running app, starting it first if needed.
 pub fn ask(method: &str, path: &str, body: &Value) -> Option<Value> {
     let note = data_dir()?.join("app.json");
@@ -279,6 +284,15 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
     {
         i["state"] = "failed".into();
         i["error"] = "The download stopped unexpectedly".into();
+    }
+    // Say so once everything is through, not for every file of a batch.
+    if !g.items.iter().any(|i| ["active", "waiting"].contains(&i["state"].as_str().unwrap_or(""))) {
+        let state = g.item(id).map(|i| (i["state"].clone(), i["name"].as_str().unwrap_or("").to_string()));
+        match state {
+            Some((s, name)) if s == "done" => notify("Finished", &name),
+            Some((s, name)) if s == "failed" => notify("Needs you", &name),
+            _ => {}
+        }
     }
     g.save();
 }
@@ -428,13 +442,19 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             let mut g = q.lock().unwrap();
             let mut n = 0;
             for u in body["urls"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                if u.starts_with("https://") || u.starts_with("http://") || crate::torrent::is_magnet(u) {
+                for u in crate::batch(u).iter().filter(|u| fits(u)) {
                     g.add(u);
                     n += 1;
                 }
             }
             for i in body["items"].as_array().into_iter().flatten() {
-                let Some(u) = i["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://") || crate::torrent::is_magnet(u)) else { continue };
+                let Some(u) = i["url"].as_str().filter(|u| fits(u)) else { continue };
+                let many = crate::batch(u);
+                if many.len() > 1 {
+                    many.iter().for_each(|u| g.add(u));
+                    n += many.len();
+                    continue;
+                }
                 g.add(u);
                 if let Some(x) = g.items.iter_mut().rfind(|x| x["url"] == u) {
                     x["headers"] = i["headers"].clone();
@@ -550,6 +570,24 @@ fn random(buf: &mut [u8]) -> Res<()> {
         b.copy_from_slice(&v[..b.len()]);
     }
     Ok(())
+}
+
+fn notify(title: &str, text: &str) {
+    if std::env::var_os("SUPERFETCHER_SILENT").is_some() {
+        return;
+    }
+    let c = if cfg!(target_os = "macos") {
+        // Passed as arguments, never pasted into the script: file names come from strangers.
+        Command::new("osascript").args(["-e", "on run a", "-e", "display notification (item 2 of a) with title (item 1 of a)", "-e", "end run", title, text])
+            .stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    } else if cfg!(target_os = "linux") {
+        Command::new("notify-send").args(["-a", "Superfetcher", "-i", "superfetcher", "--", title, text]).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    } else {
+        return;
+    };
+    if let Ok(mut c) = c {
+        thread::spawn(move || c.wait());
+    }
 }
 
 /// Its own window where a Chrome-family browser is installed, otherwise a normal tab.

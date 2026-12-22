@@ -2,6 +2,7 @@ mod app;
 mod browser;
 mod deliver;
 mod fetch;
+mod ftp;
 mod index;
 mod mcp;
 mod net;
@@ -81,6 +82,32 @@ pub struct Opts {
     child: bool,
 }
 
+/// `photo[01-20].jpg` stands for twenty files. Anything else stands for itself.
+pub fn batch(url: &str) -> Vec<String> {
+    let found = url.match_indices('[').find_map(|(i, _)| {
+        let j = i + url[i..].find(']')?;
+        let (a, b) = url[i + 1..j].split_once('-')?;
+        let digits = |s: &str| !s.is_empty() && s.len() < 9 && s.bytes().all(|c| c.is_ascii_digit());
+        let (x, y): (u32, u32) = (digits(a) && digits(b)).then(|| Some((a.parse().ok()?, b.parse().ok()?)))??;
+        // More than a thousand is more likely a mistake than a wish.
+        (x < y && y - x < 1000).then(|| {
+            let wide = if a.starts_with('0') { a.len() } else { 0 };
+            (x..=y).map(|n| format!("{}{n:0wide$}{}", &url[..i], &url[j + 1..])).collect()
+        })
+    });
+    found.unwrap_or_else(|| vec![url.to_string()])
+}
+
+#[cfg(test)]
+#[test]
+fn batches() {
+    assert_eq!(batch("http://a/p[08-10].jpg"), ["http://a/p08.jpg", "http://a/p09.jpg", "http://a/p10.jpg"]);
+    assert_eq!(batch("http://a/[1-2]"), ["http://a/1", "http://a/2"]);
+    for same in ["http://[::1]/x", "http://a/[1-99999]", "http://a/[b-c]", "http://a/[2-1]", "http://a/x"] {
+        assert_eq!(batch(same), [same]);
+    }
+}
+
 /// "500K" or "2M" or "1.5 MB/s" as bytes per second.
 fn speed(s: &str) -> Option<u64> {
     let s = s.trim().to_uppercase();
@@ -158,7 +185,11 @@ fn parse() -> Res<Opts> {
     if o.sha256.as_deref().is_some_and(|s| !is_sha256(s)) {
         return fail(USAGE, "--sha256 needs 64 hexadecimal digits");
     }
+    o.urls = o.urls.iter().flat_map(|u| if Path::new(u).exists() { vec![u.clone()] } else { batch(u) }).collect();
     for u in o.urls.iter_mut().chain(&mut o.mirrors) {
+        if ftp::is_ftp(u) {
+            continue;
+        }
         if torrent::is_magnet(u) || u.ends_with(".torrent") && Path::new(u).is_file() {
             continue;
         }
@@ -166,7 +197,7 @@ fn parse() -> Res<Opts> {
             *u = format!("https://{u}");
         }
         if !u.starts_with("https://") && !u.starts_with("http://") {
-            return fail(USAGE, format!("Only http, https and magnet links are supported: {u}"));
+            return fail(USAGE, format!("This kind of link is not supported: {u}"));
         }
     }
     Ok(o)
@@ -278,6 +309,10 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         Some(p) => p.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf(),
         None => o.dir.clone(),
     };
+    if ftp::is_ftp(url) {
+        fs::create_dir_all(&into)?;
+        return ftp::get(url, o, &into);
+    }
     if torrent::is_magnet(url) || !url.contains("://") {
         fs::create_dir_all(&into)?;
         let file = if torrent::is_magnet(url) { None } else { Some(fs::read(url)?) };
@@ -296,6 +331,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     let ask = if seen { 1 } else { PROBE };
     let first = probe(net, url, ask)?;
     let name = file_name(url, &first.res);
+    let took = first.took;
     let kind = header(&first.res, "content-type").unwrap_or("").to_lowercase();
     if !o.raw && (kind.starts_with("application/x-bittorrent") || name.to_lowercase().ends_with(".torrent")) {
         fs::create_dir_all(&into)?;
@@ -304,9 +340,11 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         whole.res.into_body().into_reader().take(32 << 20).read_to_end(&mut b)?;
         return torrent::get(url, Some(b), o, &into);
     }
-    if !o.raw && (kind.starts_with("text/html") || o.audio) {
+    // A stream is a list of pieces; what people want is the video they make up.
+    let is_stream = kind.contains("mpegurl") || kind.starts_with("application/dash") || name.ends_with(".m3u8") || name.ends_with(".mpd");
+    if !o.raw && (kind.starts_with("text/html") || is_stream || o.audio) {
         fs::create_dir_all(&into)?;
-        if video::get(url, o, &into)? {
+        if video::get(url, o, &into, is_stream)? {
             return Ok(());
         }
     }
@@ -494,7 +532,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         let first: fetch::First = (Box::new(first.res.into_body().into_reader()), ask);
         let mut first = Some(first);
         loop {
-            let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), o.connections);
+            let job = Job::new(net.clone(), std::mem::take(&mut sources), file.try_clone()?, size, done.clone(), o.connections, took);
             let over = Arc::new(AtomicBool::new(false));
             let enough = Arc::new(AtomicBool::new(false));
             // Hash the finished front of the file while the rest is still arriving.

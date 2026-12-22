@@ -57,7 +57,7 @@ impl App {
     fn start(dir: PathBuf) -> App {
         fs::create_dir_all(dir.join("out")).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_superfetcher")).args(["app", "--no-open"])
-            .env("XDG_DATA_HOME", dir.join("data")).env("HOME", &dir).stdout(Stdio::piped()).spawn().unwrap();
+            .env("XDG_DATA_HOME", dir.join("data")).env("HOME", &dir).env("SUPERFETCHER_SILENT", "1").stdout(Stdio::piped()).spawn().unwrap();
         let mut line = String::new();
         BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
         let (a, token) = line.trim().split_once("/#").unwrap();
@@ -190,7 +190,7 @@ fn a_browser_can_hand_over_a_download_with_its_login() {
     let app = App::start(dir.clone());
     app.call("POST", "/api/settings", json!({"dir": dir.join("out")}));
     let talk = |from: &str, m: Value| -> Value {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_superfetcher")).arg(from).env("XDG_DATA_HOME", dir.join("data"))
+        let mut c = Command::new(env!("CARGO_BIN_EXE_superfetcher")).arg(from).env("XDG_DATA_HOME", dir.join("data")).env("SUPERFETCHER_SILENT", "1")
             .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let m = m.to_string();
         let mut w = c.stdin.take().unwrap();

@@ -355,7 +355,7 @@ fn failures_have_their_own_codes_and_keep_the_old_file() {
     fs::write(b.0.join("out/keep"), "mine").unwrap();
     assert_eq!(b.run(&[&format!("{url}/none"), "-o", "keep"]).status.code(), Some(3));
     assert_eq!(b.read("keep"), b"mine");
-    assert_eq!(b.run(&["ftp://x/y"]).status.code(), Some(2));
+    assert_eq!(b.run(&["gopher://x/y"]).status.code(), Some(2));
     assert_eq!(b.run(&[&format!("{url}/secret")]).status.code(), Some(1));
     good(&b.run(&[&format!("{url}/secret"), "-H", "X-Secret: 1"]));
 }
