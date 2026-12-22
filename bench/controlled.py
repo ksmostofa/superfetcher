@@ -11,7 +11,7 @@ namespaces joined by a virtual cable, shapes it, and removes it afterwards.
 """
 import argparse, hashlib, http.server, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile, threading, time
 
-ME = str(pathlib.Path(__file__).resolve().parent.parent / 'target/release/superfetcher')
+ME = str(pathlib.Path(__file__).resolve().parent.parent / 'target' / os.environ.get('PROFILE_DIR', 'release') / 'superfetcher')
 URL = 'http://10.77.0.1:8000/'
 SIZES = {'capped': 20_000_000, 'far': 600_000_000}
 SIZE = lambda mode: SIZES.get(mode, 40_000_000)
@@ -35,7 +35,7 @@ LINES = {
 
 
 def serve():
-    whole = memoryview(hashlib.shake_128(b'superfetcher').digest(max(SIZES.values())))
+    whole = memoryview(hashlib.shake_128(b'superfetcher').digest(max(SIZE(m) for _, m in LINES.values())))
     seen, lock = [0], threading.Lock()
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -108,19 +108,19 @@ def main():
     a.add_argument('--serve', action='store_true')
     a.add_argument('--sums', action='store_true')
     a = a.parse_args()
+    for l in list(LINES):
+        if a.line not in l:
+            del LINES[l]
     if a.serve:
         return serve()
     if a.sums:
-        whole = memoryview(hashlib.shake_128(b'superfetcher').digest(max(SIZES.values())))
+        whole = memoryview(hashlib.shake_128(b'superfetcher').digest(max(SIZE(m) for _, m in LINES.values())))
         return print(json.dumps({m: hashlib.sha256(whole[:SIZE(m)]).hexdigest() for _, m in LINES.values()}))
     for t in list(TOOLS):
         if a.tool not in t:
             del TOOLS[t]
-    for l in list(LINES):
-        if a.line not in l:
-            del LINES[l]
     # In a separate process: a child starts out with its parent's memory use.
-    sums = subprocess.run([sys.executable, __file__, '--sums'], capture_output=True, text=True, check=True).stdout
+    sums = subprocess.run([sys.executable, __file__, '--sums', '--line', a.line], capture_output=True, text=True, check=True).stdout
     want = json.loads(sums)
     root, res, server = pathlib.Path(tempfile.mkdtemp(prefix='sf-bench-')), [], None
     try:
@@ -128,7 +128,10 @@ def main():
                   'ip -n sfa addr add 10.77.0.1/24 dev sfa0', 'ip -n sfb addr add 10.77.0.2/24 dev sfb0',
                   'ip -n sfa link set sfa0 up', 'ip -n sfb link set sfb0 up', 'ip -n sfb link set lo up'):
             sh(c)
-        server = subprocess.Popen(['ip', 'netns', 'exec', 'sfa', sys.executable, __file__, '--serve'])
+        # What most servers use, whatever this computer is set to.
+        for n in ('sfa', 'sfb'):
+            sh(f'ip netns exec {n} sysctl -qw net.ipv4.tcp_congestion_control=cubic')
+        server = subprocess.Popen(['ip', 'netns', 'exec', 'sfa', sys.executable, __file__, '--serve', '--line', a.line])
         while subprocess.run(['ip', 'netns', 'exec', 'sfb', '/usr/bin/curl', '-s', '-r', '0-0', '-o', '/dev/null', URL + 'reset/f']).returncode:
             time.sleep(.5)
         rx = lambda: int(subprocess.check_output(['ip', 'netns', 'exec', 'sfb', 'cat', '/sys/class/net/sfb0/statistics/rx_bytes']))

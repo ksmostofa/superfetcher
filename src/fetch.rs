@@ -111,9 +111,10 @@ impl Job {
         todo.reverse();
         let now = Instant::now();
         let s = State {
-            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0, // A distant server needs more connections to fill the line. Near one, extra
-            // connections only crowd each other while they get up to speed.
-            target: lesson.map_or(4, |l| l.good).min(max), trial: false, settled: false, delay: 0.2, ceiling: max,
+            todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0,
+            // Measured, not guessed: of 4, 6, 8, 12 and 16, this was best or level on
+            // every kind of line in bench/. The tuner and past lessons adjust it.
+            target: lesson.map_or(16, |l| l.good).min(max), trial: false, settled: false, delay: 0.2, ceiling: max,
             next: 0, moved: now, busy: now, fatal: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
@@ -158,7 +159,7 @@ impl Job {
                 });
             }
         }
-        let mut tuner = Tuner { since: Instant::now(), mark: None, last: 0., before: None, rest: Duration::ZERO, kept: false };
+        let mut tuner = Tuner { since: Instant::now(), mark: None, last: 0., before: None, rest: Duration::ZERO, kept: false, refusals: 0 };
         loop {
             {
                 let mut s = self.s.lock().unwrap();
@@ -374,6 +375,7 @@ struct Tuner {
     rest: Duration,
     /// A trial has begun; another one means the first was kept.
     kept: bool,
+    refusals: u32,
 }
 
 impl Tuner {
@@ -403,7 +405,10 @@ impl Tuner {
                 s.target = count.min(s.ceiling);
                 s.trial = false;
                 s.settled = true;
-                self.rest = Duration::from_secs(20);
+                // One unlucky moment on a bad line can spoil a trial, so ask again
+                // soon, and less and less often if the answer stays no.
+                self.rest = Duration::from_secs(1 << self.refusals.min(5));
+                self.refusals += 1;
             }
             // A trial takes a while to pay off. Near the end it only gets in the way.
             _ if s.target < s.ceiling && (size - s.done.total()) as f64 > rate * 4. => {
