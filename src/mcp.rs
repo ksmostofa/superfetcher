@@ -34,7 +34,7 @@ fn tools() -> Value {
         tool("torrent_files", "Choose files of a torrent", "Lists the files of a torrent in the list, or keeps only some.", &["id"], json!({"id": {"type": "integer"}, "only": text("Numbers to get, like 1,3")}), (false, false)),
         tool("settings", "Read or change settings", "Without arguments, shows the app's settings. With key and value, changes one. Keys: dir, at-once (1-10), limit (500K, 2M, off), quality (1080 or best), subs, night, nearby, phone (on or off), name.",
             &[], json!({"key": text("Which setting"), "value": text("What it should be")}), (false, false)),
-        tool("nearby", "Devices nearby", "Phones and computers on this network that can receive files, with Superfetcher or LocalSend open.", &[], json!({}), (true, false)),
+        tool("nearby", "Devices nearby", "Phones and computers on this network that can receive files, with Superfetcher, LocalSend or Quick Share open.", &[], json!({}), (true, false)),
         tool("send", "Send to a device nearby", "Send files, folders or text to a phone or computer on this network. The person there has to accept. Only send what the user asked to send.",
             &["to"], json!({"to": text("Its name, part of it, or its address"), "paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of files and folders"}, "text": text("A message instead of files, or with them"), "pin": text("If the device asks for one")}), (false, false)),
         tool("answer", "Accept or decline", "Answer the device nearby that wants to send something (see asks in list). Ask the user first unless they already said so.",

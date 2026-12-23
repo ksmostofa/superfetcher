@@ -138,7 +138,7 @@ form.add .seg { align-self: center } small { color: var(--ink-3); font-size: var
   <div class="field"><span id="what"></span><div class="pick"><button class="btn" data-pick="files">Files</button><button class="btn" data-pick="dir" title="A whole folder">Folder</button><button class="btn" data-pick="text">Text</button></div></div>
   <textarea id="words" rows="3" hidden placeholder="A message, a link, a password" aria-label="Text to send"></textarea>
   <ul id="peers"></ul>
-  <p id="alone"><b>Looking around</b><br>Open Superfetcher or LocalSend on the other device, on the same Wi-Fi.</p>
+  <p id="alone"><b>Looking around</b><br>Open Superfetcher, LocalSend or Quick Share on the other device, on the same Wi-Fi.</p>
   <button id="web" class="peer"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 20h2"/></svg><span>A phone without an app<small>Scan a code. Works on every iPhone and Android, both ways.</small></span></button>
   <div class="scan" hidden><svg aria-label="Code to scan with your phone"></svg><p>Scan this with the phone’s camera, on the same Wi-Fi. Files you choose here can be saved there, and files chosen there land in your downloads.</p></div>
 </div></dialog>
@@ -183,7 +183,7 @@ function meta(i) {
   const m = [], add = (t, c) => t && m.push(el('span', { textContent: t, className: c || '' })), reused = i.reused_bytes || 0;
   if (i.text != null) return add(i.to ? 'To ' + i.to : 'From ' + i.from), m;
   if (i.state !== 'failed') add(i.to ? 'To ' + i.to : i.from && 'From ' + i.from);
-  if (i.to && i.state === 'active' && !i.done) return add('Waiting for a yes there'), m;
+  if (i.to && i.state === 'active' && !i.done) return add(i.pin ? `Waiting for a yes there. Both show ${i.pin}` : 'Waiting for a yes there'), m;
   if (i.state === 'active') {
     if (!i.total && !i.done) add('Starting');
     else { add(i.total ? `${size(i.done)} of ${size(i.total)}` : size(i.done)); add(i.bytes_per_second && size(i.bytes_per_second) + '/s'); add(i.seconds_left != null && i.bytes_per_second > 1000 && span(i.seconds_left) + ' left') }
@@ -366,7 +366,7 @@ function around() {
   const key = JSON.stringify([all]); if ($('#peers').dataset.key !== key) { $('#peers').dataset.key = key;
     $('#peers').replaceChildren(...all.map(p => { const b = el('button', { className: 'peer', onclick: () => give(p) }, svg(p.kind === 'mobile' ? 'mobile' : 'desktop'), el('span', {}, p.name, el('small', { textContent: p.app || p.address }))); return el('li', {}, b) })) }
   const a = near.ask; if (a && $('#ask').dataset.id != a.id) {
-    $('#ask').dataset.id = a.id; $('#who').textContent = `${a.from} wants to send you`; $('#offer').textContent = `${a.what}${a.count > 1 && !/^\d+ files$/.test(a.what) ? `, ${a.count} files` : ''}, ${size(a.size)}`; $('#always').hidden = !a.sure; $('#always input').checked = false;
+    $('#ask').dataset.id = a.id; $('#who').textContent = `${a.from} wants to send you`; $('#offer').textContent = `${a.what}${a.count > 1 && !/^\d+ files$/.test(a.what) ? `, ${a.count} files` : ''}, ${size(a.size)}${a.pin ? `. The other device should show ${a.pin}.` : ''}`; $('#always').hidden = !a.sure; $('#always input').checked = false;
     if (!$('#ask').open) $('#ask').showModal();
   } else if (!a && $('#ask').open) $('#ask').close();
 }

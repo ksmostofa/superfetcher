@@ -19,8 +19,8 @@ for f in shared linked; do
 done
 # From a computer to the phone, through a door in the emulator's wall
 if [ -n "${SUPERFETCHER:-}" ]; then
-  note=$(adb shell run-as dev.superfetcher find . -name app.json | tr -d '\r' | head -1)
-  at=$(adb shell run-as dev.superfetcher cat "$note"); get() { echo "$at" | python3 -c "import json,sys; print(json.load(sys.stdin)['$1'])"; }
+  adb root; sleep 3; adb wait-for-device # the test machine is ours, so we may look inside
+  at=$(adb shell "find /data/data/dev.superfetcher -name app.json -exec cat {} +"); get() { echo "$at" | python3 -c "import json,sys; print(json.load(sys.stdin)['$1'])"; }
   adb forward tcp:8124 "tcp:$(get port)"; adb forward tcp:53317 tcp:53317
   api() { curl -sS -H "Host: 127.0.0.1:$(get port)" -H "X-Token: $(get token)" "http://127.0.0.1:8124/api/$1" ${2:+-d "$2"}; }
   api nearby '{"on":true}'; sleep 2

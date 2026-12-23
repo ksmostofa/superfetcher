@@ -17,6 +17,7 @@ const HELP: &str = "\
   superfetcher nearby              list the devices nearby
 
       --to NAME          who gets it: a name, part of one, or an address
+      --scan             an Android phone gets it: scan the code it shows
       --pin PIN          if they ask for one
   -d, --dir DIR          where received files go (default: here)
       --once             stop after the first one
@@ -25,8 +26,8 @@ const HELP: &str = "\
       --json             one JSON object per line
   -q, --quiet            print only errors
 
-Works with LocalSend (localsend.org) on phones and computers. Both devices must
-be on the same network. Run it again and a broken transfer between two
+Works with LocalSend (localsend.org) on phones and computers, and with Quick
+Share, which Android has built in. Both devices must be on the same network. Run it again and a broken transfer between two
 Superfetchers goes on where it stopped.";
 
 #[derive(Default)]
@@ -37,6 +38,7 @@ struct Opts {
     dir: Option<PathBuf>,
     yes: bool,
     once: bool,
+    scan: bool,
     text: Option<String>,
     name: Option<String>,
     json: bool,
@@ -54,6 +56,7 @@ fn parse(args: &[String]) -> Res<Opts> {
             "--name" => o.name = Some(value()?),
             "--yes" => o.yes = true,
             "--once" => o.once = true,
+            "--scan" => o.scan = true,
             "--text" => o.text = Some(value()?),
             "--json" => o.json = true,
             "-q" | "--quiet" => o.quiet = true,
@@ -82,7 +85,7 @@ pub fn quiet_me(name: Option<&str>) -> Res<Arc<Me>> {
         v["nearby"]["peers"].as_array().into_iter().flatten().for_each(|p| me.introduce(p));
         return Ok(me);
     }
-    Me::start(&name.map_or_else(device_name, String::from), Box::new(|_| None), Box::new(|_| {}))
+    Ok(Me::start(&name.map_or_else(device_name, String::from), Box::new(|_| None), Box::new(|_| {}))?.with_quick_share(false))
 }
 
 /// The one device meant by `to`, waiting a little for it to show up.
@@ -91,7 +94,17 @@ pub fn pick(me: &Arc<Me>, to: &str, patience: Duration) -> Res<Peer> {
         .or_else(|| to.parse::<IpAddr>().ok().map(|ip| (ip, 53317).into()))
         .or_else(|| to.contains('.').then(|| (to, 53317).to_socket_addrs().ok()?.next()).flatten());
     if let Some(at) = at {
-        return me.find(at);
+        return me.find(at).or_else(|e| {
+            // Quick Share does not answer at a fixed door. It has to call out first.
+            let begun = Instant::now();
+            loop {
+                match me.peers().into_iter().find(|p| p.at.ip() == at.ip()) {
+                    Some(p) => return Ok(p),
+                    None if begun.elapsed() > patience.min(Duration::from_secs(3)) || STOP.load(SeqCst) => return Err(e),
+                    None => thread::sleep(Duration::from_millis(50)),
+                }
+            }
+        });
     }
     let (begun, low) = (Instant::now(), to.to_lowercase());
     loop {
@@ -105,7 +118,7 @@ pub fn pick(me: &Arc<Me>, to: &str, patience: Duration) -> Res<Peer> {
             _ if begun.elapsed() > patience || STOP.load(SeqCst) => {
                 let names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
                 return fail(NOT_FOUND, match (part.len(), names.len()) {
-                    (0, 0) => "No devices found. Is LocalSend or Superfetcher open there, on the same network? If so, try --to with its address".into(),
+                    (0, 0) => "No devices found. Is Superfetcher, LocalSend or Quick Share open there, on the same network? If so, try --to with its address".into(),
                     (0, _) => format!("No device called {to}. There is: {}", names.join(", ")),
                     _ => format!("Which one? {}", part.iter().map(|p| format!("{} ({})", p.name, p.at.ip())).collect::<Vec<_>>().join(", ")),
                 });
@@ -152,10 +165,20 @@ fn choose(me: &Arc<Me>) -> Res<Peer> {
     }
 }
 
+/// A code for a camera, two rows in one line of text. Dark on light, whatever the terminal's colours are.
+fn drawn(text: &str) -> Res<String> {
+    let c = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Low).map_err(oops)?;
+    let rows = (-2..c.size() + 2).step_by(2).map(|y| {
+        let row: String = (-2..c.size() + 2).map(|x| match (c.get_module(x, y), c.get_module(x, y + 1)) { (true, true) => '█', (true, false) => '▀', (false, true) => '▄', _ => ' ' }).collect();
+        format!("\x1b[30;107m{row}\x1b[0m\n")
+    });
+    Ok(rows.collect())
+}
+
 /// Sends, and keeps `show` posted with (done, total).
-pub fn send(me: &Me, to: &Peer, what: &[Going], pin: &str, t: Arc<Transfer>, mut show: impl FnMut(u64)) -> Res<usize> {
+pub fn send(me: &Me, to: &Peer, what: &[Going], pin: &str, code: Option<&quick::Code>, t: Arc<Transfer>, mut show: impl FnMut(u64)) -> Res<usize> {
     thread::scope(|s| {
-        let job = s.spawn(|| me.send(to, what, pin, &t));
+        let job = s.spawn(|| match code { Some(c) => me.send_scanned(to, what, &t, c), None => me.send(to, what, pin, &t) });
         while !job.is_finished() {
             show(t.done.load(SeqCst));
             if STOP.load(SeqCst) {
@@ -183,7 +206,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                 if o.json { println!("{}", show(p)) } else { println!("{}  {}  {}", p.name, p.model, p.at.ip()) }
             }
             if all.is_empty() && !o.json {
-                eprintln!("Nobody found. Is LocalSend or Superfetcher open there, on the same network?");
+                eprintln!("Nobody found. Is Superfetcher, LocalSend or Quick Share open there, on the same network?");
             }
             Ok(())
         }
@@ -197,7 +220,17 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             }
             let (count, total) = (files.len(), files.iter().map(|f| f.size).sum::<u64>());
             let me = quiet_me(o.name.as_deref())?;
+            let code = o.scan.then(quick::Code::new).transpose()?;
             let to = match &o.to {
+                _ if let Some(c) = &code => {
+                    if o.json {
+                        println!("{}", json!({"event": "scan", "url": c.url()}));
+                    } else {
+                        eprint!("{}", drawn(&c.url())?);
+                        eprintln!("Scan this with the phone's camera, on the same Wi-Fi. Ctrl+C to stop.");
+                    }
+                    me.scanned(c)?
+                }
                 Some(t) => pick(&me, t, Duration::from_secs(8))?,
                 None => choose(&me)?,
             };
@@ -207,7 +240,11 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             ui.say(&format!("Waiting for {} to say yes...", to.name));
             let t = Arc::new(Transfer { total, ..Default::default() });
             let mut begun: Option<Instant> = None;
-            let n = send(&me, &to, &files, &o.pin, t, |done| if done > 0 {
+            let mut told = false;
+            let n = send(&me, &to, &files, &o.pin, code.as_ref(), t.clone(), |done| if !told && let Ok(p) = t.pin.lock() && !p.is_empty() {
+                told = true;
+                ui.say(&format!("Both should show the number {p}"));
+            } else if done > 0 {
                 begun.get_or_insert_with(Instant::now);
                 ui.progress(done, done, Some(total), 1);
             })?;
@@ -236,7 +273,8 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                     let all: u64 = f.files.iter().map(|x| x.1).sum();
                     if !yes {
                         let what = if let [one] = f.files.as_slice() { one.0.clone() } else { format!("{} files", f.files.len()) };
-                        eprint!("{} wants to send you {what}, {}. Take it? [Y/n] ", f.from.name, size(all));
+                        let same = f.pin.as_ref().map_or(String::new(), |p| format!(" It should show {p}."));
+                        eprint!("{} wants to send you {what}, {}.{same} Take it? [Y/n] ", f.from.name, size(all));
                         let _ = std::io::stderr().flush();
                         if !read_line().is_some_and(|l| ["", "y", "yes"].contains(&l.to_lowercase().as_str())) {
                             return None;
@@ -272,7 +310,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                             }
                         }
                     }
-                }))?;
+                }))?.with_quick_share(true);
             if json {
                 println!("{}", json!({"event": "ready", "name": me.name, "port": me.port}));
             } else {

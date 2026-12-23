@@ -65,7 +65,7 @@ pub fn turn(q: &Shared, on: bool) -> Res<()> {
             let (id, path) = std::mem::take(&mut *current.lock().unwrap());
             end(&q2, id, r, path);
         }
-    }))?;
+    }))?.with_quick_share(true);
     g.near = Some(Near { me, called: Instant::now(), ask: None });
     Ok(())
 }
@@ -99,7 +99,7 @@ fn ask(q: &Shared, f: &Offer) -> Option<PathBuf> {
         let id = g.next;
         g.next += 1;
         let total: u64 = f.files.iter().map(|x| x.1).sum();
-        let v = json!({"id": id, "from": f.from.name, "sure": f.from.sure, "print": f.from.print, "what": names(&f.files), "count": f.files.len(), "size": total});
+        let v = json!({"id": id, "from": f.from.name, "sure": f.from.sure, "print": f.from.print, "what": names(&f.files), "count": f.files.len(), "size": total, "pin": f.pin});
         g.near.as_mut()?.ask = Some((id, v, tx));
         id
     };
@@ -150,6 +150,9 @@ fn watch(q: &Shared, g: &mut Queue, id: u64, t: Arc<Transfer>) {
             (last, at) = (done, Instant::now());
             if let Some(i) = g.item(id) {
                 i["done"] = done.into();
+                if let Ok(p) = t.pin.lock() && !p.is_empty() {
+                    i["pin"] = json!(*p);
+                }
                 i["bytes_per_second"] = (speed as u64).into();
                 i["seconds_left"] = if speed > 1000. { json!((t.total.saturating_sub(done) as f64 / speed) as u64) } else { Value::Null };
             }

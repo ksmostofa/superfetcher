@@ -23,6 +23,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[path = "quick.rs"]
+pub mod quick;
+
 const PORT: u16 = 53317;
 const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
 const API: &str = "/api/localsend/v2/";
@@ -54,6 +57,8 @@ pub struct Offer {
     pub files: Vec<(String, u64)>,
     /// A message rather than files. It is all here: saying yes is taking it.
     pub text: Option<String>,
+    /// Shown on both sides, to compare.
+    pub pin: Option<String>,
 }
 
 /// Longer messages go as a file.
@@ -65,6 +70,8 @@ pub struct Transfer {
     pub total: u64,
     pub done: AtomicU64,
     pub stop: AtomicBool,
+    /// A number that both sides show, where there is one.
+    pub pin: Mutex<String>,
 }
 
 struct Coming {
@@ -130,7 +137,7 @@ pub struct Me {
     tell: Box<Tell>,
 }
 
-fn oops(e: impl std::fmt::Display) -> Fail {
+pub fn oops(e: impl std::fmt::Display) -> Fail {
     Fail { code: NETWORK, msg: e.to_string() }
 }
 
@@ -219,6 +226,12 @@ impl Me {
         Ok(me)
     }
 
+    /// LocalSend's way works without this one, so nothing is said if it fails.
+    pub fn with_quick_share(self: Arc<Self>, visible: bool) -> Arc<Me> {
+        let _ = if visible { self.quick() } else { self.clone().signs(None) };
+        self
+    }
+
     /// Only to send: nobody can see or reach this one.
     pub fn hidden(name: &str) -> Res<Arc<Me>> {
         let (cert, key) = identity()?;
@@ -251,7 +264,9 @@ impl Me {
     pub fn peers(&self) -> Vec<Peer> {
         let mut p = self.peers.lock().unwrap();
         p.retain(|x| x.1.elapsed() < Duration::from_secs(60));
-        p.iter().rev().map(|x| x.0.clone()).collect()
+        // The same device may be there twice. LocalSend's way can go on after a break, so that one stays.
+        let known: Vec<IpAddr> = p.iter().filter(|x| x.0.model != quick::MODEL).map(|x| x.0.at.ip()).collect();
+        p.iter().rev().filter(|x| x.0.model != quick::MODEL || !known.contains(&x.0.at.ip())).map(|x| x.0.clone()).collect()
     }
 
     fn met(&self, card: &Value, ip: IpAddr) -> Option<Peer> {
@@ -481,7 +496,7 @@ impl Me {
                 (self.tell)(News::Ends(&s.from, Err("The connection was lost".into())));
             }
         }
-        let offer = Offer { files: list.iter().map(|f| (f.1.to_string_lossy().into_owned(), f.2)).collect(), from: from.clone(), text };
+        let offer = Offer { files: list.iter().map(|f| (f.1.to_string_lossy().into_owned(), f.2)).collect(), from: from.clone(), text, pin: None };
         let Some(dir) = (self.ask)(&offer) else { return (403, None) };
         if offer.text.is_some() {
             return (204, None);
@@ -597,7 +612,10 @@ impl Me {
     }
 
     /// Sends files, and returns once the other side has them all.
-    pub fn send(&self, to: &Peer, files: &[Going], pin: &str, t: &Transfer) -> Res<usize> {
+    pub fn send(&self, to: &Peer, files: &[Going], pin: &str, t: &Arc<Transfer>) -> Res<usize> {
+        if to.model == quick::MODEL {
+            return self.quick_send(to, files, t, None);
+        }
         let list: Map<String, Value> = files.iter().enumerate().map(|(i, f)| {
             let id = format!("f{i}");
             let mut v = json!({"id": id, "fileName": f.name, "size": f.size, "fileType": kind(&f.name), "metadata": {"modified": f.modified}});
