@@ -754,6 +754,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                         }
                         let last = over.load(SeqCst);
                         let done = job.done();
+                        start_writing(&file);
                         // A finished file needs no notes. Otherwise data reaches the disk before the
                         // note that calls it safe, so a power cut cannot leave false claims.
                         if done.total() < size {
@@ -962,4 +963,19 @@ fn stream(mut body: impl Read + Send + 'static, file: &File, ui: &mut Ui, total:
     }
     t.join().unwrap_or_else(|_| fail(NETWORK, "The download crashed"))?;
     Ok(count.load(SeqCst))
+}
+
+/// Asks the disk to begin with what we have, without waiting for it. Otherwise it all piles up in
+/// memory, and the last second of a fast download is spent watching the disk catch up.
+fn start_writing(file: &fs::File) {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn sync_file_range(fd: std::ffi::c_int, from: i64, len: i64, how: std::ffi::c_uint) -> std::ffi::c_int;
+        }
+        // SAFETY: the file is open, and the call only reads its arguments. If it fails, nothing is lost.
+        unsafe { sync_file_range(std::os::fd::AsRawFd::as_raw_fd(file), 0, 0, 2) };
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = file;
 }
