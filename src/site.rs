@@ -377,7 +377,8 @@ fn join(url: &str, o: &Opts, dir: &Path, info: &Value, formats: &[Value]) -> Res
     let start: u64 = heads.iter().map(|h| h.2.len() as u64).sum();
     let sum = |n: usize| counts.iter().map(|c| c[n].load(SeqCst)).sum::<u64>();
     // How far the common file goes from `at` on. Fragments get their number on the way.
-    let mut reach = |at: u64| -> std::io::Result<u64> {
+    // And which file is the one it waits for there.
+    let mut reach = |at: u64| -> std::io::Result<(u64, Option<usize>)> {
         let (mut to, mut n) = (at.max(plan.head.len() as u64), plan.chunk(at));
         let done: Vec<Ranges> = jobs.iter().map(|j| j.done()).collect();
         while let Some(c) = plan.chunks.get(n) {
@@ -385,7 +386,7 @@ fn join(url: &str, o: &Opts, dir: &Path, info: &Value, formats: &[Value]) -> Res
             let end = done[c.track].reach(from).min(c.from + c.len);
             if done[c.track].reach(c.from) < c.from + c.len {
                 // Not all of it: only the picture is of use then, and it has the right number already.
-                return Ok(if c.track == 0 { c.at + end - c.from } else { to });
+                return Ok((if c.track == 0 { c.at + end - c.from } else { to }, Some(c.track)));
             }
             if !numbered[n] {
                 plan.number(&file, c)?;
@@ -394,7 +395,7 @@ fn join(url: &str, o: &Opts, dir: &Path, info: &Value, formats: &[Value]) -> Res
             to = c.at + c.len;
             n += 1;
         }
-        Ok(to)
+        Ok((to, None))
     };
     let r = thread::scope(|s| {
         let runs: Vec<_> = jobs.iter().zip(&counts).map(|(j, c)| s.spawn(move || {
@@ -411,7 +412,9 @@ fn join(url: &str, o: &Opts, dir: &Path, info: &Value, formats: &[Value]) -> Res
                         j.look_at(next.map_or(j.size, |c| c.from + if c.at < at { at - c.at } else { 0 }));
                     }
                 }
-                play::tell(at, reach(at)?);
+                let (to, slow) = reach(at)?;
+                play::tell(at, to);
+                jobs.iter().enumerate().for_each(|(k, j)| j.calm(slow.is_some_and(|s| s != k)));
             }
             if saved.elapsed() > Duration::from_secs(1) {
                 save();
@@ -434,8 +437,9 @@ fn join(url: &str, o: &Opts, dir: &Path, info: &Value, formats: &[Value]) -> Res
         if f.code == PAUSED { ui.say("Paused. Run it again to continue.") }
         return Err(f);
     }
-    if let Some(at) = play::wanted() {
-        play::tell(at, reach(at)?);
+    if play::wanted().is_some() {
+        // All of it, also what was jumped over: from now on it is read without asking.
+        play::tell(0, reach(0)?.0);
     }
     ui.progress(whole, start + sum(1), Some(whole), 0);
     let made = shop.join(&name);

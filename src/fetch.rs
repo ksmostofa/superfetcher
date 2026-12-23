@@ -107,6 +107,8 @@ struct State {
     /// joins them says where; otherwise the wish of the whole program counts.
     want: Option<u64>,
     eye: bool,
+    /// Another file is what the watching waits for, so this one leaves the line to it.
+    calm: bool,
     /// The thread in `run`, woken the moment everything is here.
     boss: Option<thread::Thread>,
 }
@@ -147,7 +149,7 @@ impl Job {
             // trip, the slower each connection gets going, and the more of them it takes.
             // On short ones more only gets in the way of a video call. The tuner and past lessons adjust it.
             target: lesson.map_or(if small { 12 } else if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(least).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, capped: false, settled: false, delay: trip, least, eager: true, ceiling: max,
-            next: 0, late: 0., moved: now, busy: now, fatal: None, boss: None, want: None, eye: false,
+            next: 0, late: 0., moved: now, busy: now, fatal: None, boss: None, want: None, eye: false, calm: false,
         };
         Arc::new(Job { net, sources, file, size, most: max, place: None, s: Mutex::new(s) })
     }
@@ -168,6 +170,10 @@ impl Job {
         let mut s = self.s.lock().unwrap();
         s.want = Some(at);
         s.focus(at);
+    }
+
+    pub fn calm(&self, yes: bool) {
+        self.s.lock().unwrap().calm = yes;
     }
 
     pub fn failed(&self) -> bool {
@@ -378,7 +384,11 @@ impl Job {
             }
             let n = (n as u64).min(end.saturating_sub(pos));
             let put = match &self.place {
-                Some((plan, k)) => plan.write(&self.file, *k, &buf[..n as usize], pos),
+                // Only what is missing: finished fragments have been given their number already.
+                Some((plan, k)) => {
+                    let gaps = self.s.lock().unwrap().done.gaps_in(pos, pos + n);
+                    gaps.into_iter().try_for_each(|(a, b)| plan.write(&self.file, *k, &buf[(a - pos) as usize..(b - pos) as usize], a))
+                }
                 None => write_at(&self.file, &buf[..n as usize], pos),
             };
             put.map_err(|e| Trouble::Fatal(Fail {
@@ -553,6 +563,9 @@ impl State {
     /// How many may work now. A connection that is about to finish does not count: asking
     /// for the next piece then fills the round trip that would pass in silence.
     fn room(&self) -> usize {
+        if self.calm {
+            return self.target.min(2);
+        }
         if !self.eager || self.todo.is_empty() || LIMIT.load(SeqCst) > 0 {
             return self.target;
         }
@@ -629,16 +642,24 @@ impl State {
         if front > at + (64 << 20) {
             return; // there is plenty already; new pieces go to the right place anyway
         }
+        let short = self.short(at, front);
         for a in self.active.values_mut() {
             let soon = (a.speed() * 0.3) as u64;
             let near = a.end > front && a.pos < front + (16 << 20);
-            let cut = if near && a.pos < front && front - a.pos > soon.max(256 << 10) { front } else { a.pos + if near { SHORT } else { soon.clamp(16 << 10, 1 << 20) } };
+            let cut = if near && a.pos < front && front - a.pos > soon.max(256 << 10) { front } else { a.pos + if near { short } else { soon.clamp(16 << 10, 1 << 20) } };
             if cut < a.end {
                 self.todo.push((cut, a.end));
                 a.end = cut;
             }
         }
         self.todo.sort_by(|x, y| y.cmp(x));
+    }
+
+    /// How much to ask for at once while somebody watches. All connections share the line, so
+    /// what the watching waits for comes sooner if the pieces are small: a few round trips each.
+    fn short(&self, at: u64, front: u64) -> u64 {
+        let speed = self.active.values().map(Active::speed).fold(0., f64::max);
+        ((speed * self.wait() * 5.) as u64).clamp(if front < at + (16 << 20) { SHORT / 32 } else { SHORT / 8 }, SHORT)
     }
 
     /// The next piece for somebody who is watching: in order from there on, and short, so that
@@ -663,8 +684,7 @@ impl State {
         if a < from {
             self.todo.insert(n, (a, from));
         }
-        let speed = self.active.values().map(Active::speed).fold(0., f64::max);
-        let len = ((speed * self.wait() * 5.) as u64).clamp(SHORT / 8, SHORT);
+        let len = self.short(at, front);
         let cut = if b - from > len + len / 4 { from + len } else { b };
         if cut < b {
             self.todo.insert(n, (cut, b));

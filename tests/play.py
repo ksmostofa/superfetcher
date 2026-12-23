@@ -77,6 +77,7 @@ i = wait(id); made = pathlib.Path(i.get('path', '/')); ok('the page became one f
 ok('without asking the site twice', (d / 'asked').read_text().count('\n') == asked)
 md5 = lambda f, *k: subprocess.run(['ffmpeg', '-v', 'error', '-i', str(f), *k, '-c', 'copy', '-f', 'streamhash', '-hash', 'md5', '-'], capture_output=True, text=True).stdout
 ok('every frame is the same', md5(made, '-map', '0:v:0', '-map', '0:a') == md5(d / 'whole.mp4', '-map', '0:v:0', '-map', '0:a') != '', md5(made), md5(d / 'whole.mp4'))
+ok('whoever is watching can go back to what they jumped over', md5(url, '-map', '0:v:0', '-map', '0:a') == md5(d / 'whole.mp4', '-map', '0:v:0', '-map', '0:a'), md5(url))
 probe = lambda f: json.loads(subprocess.run(['ffprobe', '-v', 'error', '-of', 'json', '-show_format', '-show_chapters', '-show_streams', str(f)], capture_output=True, text=True).stdout)
 v, w = probe(made), probe(d / 'whole.mp4')
 ok('name, person, chapters and cover are in it', v['format']['tags']['title'] == 'A/B: a test' and v['format']['tags']['artist'] == 'Somebody' and [c['tags']['title'] for c in v['chapters']] == ['One', 'Two'] and any(x.get('disposition', {}).get('attached_pic') for x in v['streams']), v)
