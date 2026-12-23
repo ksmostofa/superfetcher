@@ -11,13 +11,14 @@ These work on the list in the app. It starts in the background if it is not open
                                    (--login firefox: with your login from that browser)
   superfetcher add URL...          put links in the list (--audio: only the sound;
                                    --quality 720; --photos: all photos of a post; --cover;
-                                   --grab: all files the page links to, --only '*.pdf')
+                                   --grab: all files the page links to, --only '*.pdf',
+                                   which also works for what is in a ZIP)
   superfetcher play URL|ID [N]     watch or listen while it downloads, in mpv, VLC or such
                                    (N: which file of a torrent; --address: only print
                                    the address, for any player)
   superfetcher list                what is in it, and who wants to send you something
   superfetcher pause ID...         or resume, remove, open, folder. \"all\" works too
-  superfetcher files ID [1,3]      the files of a torrent, or get only some
+  superfetcher files ID [1,3-5]    the files of a torrent or ZIP, or get only some
   superfetcher link FILE...        a link to files that opens in any browser, anywhere,
                                    while the app is open (--text TEXT: a message)
   superfetcher follow URL          a feed (podcast, torrents, channel) or a page: get what
@@ -134,7 +135,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             } else {
                 what.iter().flat_map(|u| crate::batch(u)).collect()
             };
-            let items: Vec<Value> = found.iter().map(|u| json!({"url": whole(u), "audio": audio, "quality": quality, "login": login})).collect();
+            let items: Vec<Value> = found.iter().map(|u| json!({"url": whole(u), "audio": audio, "quality": quality, "login": login, "only": only.filter(|_| !grab)})).collect();
             let v = call("POST", "/api/add", json!({"items": items}))?;
             if v["added"] == 0 { return fail(USAGE, "That is not a link the app can take") }
             say(v.clone(), format!("Added {}", v["added"]));
@@ -205,11 +206,17 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
         "files" => {
             let id = what.first().and_then(|w| w.parse::<u64>().ok()).ok_or(Fail { code: USAGE, msg: "Say which, with its number from superfetcher list".into() })?;
             if let Some(w) = what.get(1) {
-                let files: Vec<u64> = w.split(',').map(|n| n.trim().parse().map_err(|_| Fail { code: USAGE, msg: "Give numbers, like 1,3".into() })).collect::<Res<_>>()?;
+                let files: Vec<Vec<u64>> = w.split(',').map(|n| {
+                    let (a, b) = n.trim().split_once('-').unwrap_or((n.trim(), n.trim()));
+                    match (a.parse::<u64>(), b.parse::<u64>()) { (Ok(a), Ok(b)) if b < 1_000_000 => Ok((a..=b).collect()), _ => fail(USAGE, "Give numbers, like 1,3-5") }
+                }).collect::<Res<_>>()?;
+                let files = files.concat();
                 return call("POST", "/api/only", json!({"id": id, "files": files})).map(|v| say(v, String::new()));
             }
             let v = call("GET", "/api/state", Value::Null)?;
             let Some(i) = v["items"].as_array().into_iter().flatten().find(|i| i["id"] == id) else { return fail(NOT_FOUND, format!("There is no {id} in the list")) };
+            let mut i = i.clone();
+            if crate::inside::could(&i) { i["files"] = call("POST", "/api/inside", json!({"id": id}))?["files"].take() }
             let text: Vec<String> = i["files"].as_array().into_iter().flatten().enumerate().map(|(n, f)| format!("{:>4}  {}  ({})", n + 1, f["name"].as_str().unwrap_or(""), size(f["size"].as_u64().unwrap_or(0)))).collect();
             say(json!({"files": i["files"], "only": i["only"]}), text.join("\n"));
         }

@@ -29,12 +29,13 @@ fn like(pattern: &str, name: &str) -> bool {
     true
 }
 
-/// "1,3" or "*.pdf,*.epub" as positions in the list.
-fn chosen(which: &str, files: &[(PathBuf, u64)]) -> HashSet<usize> {
+/// "1,3-5" or "*.pdf,*.epub" as positions in the list.
+pub fn chosen(which: &str, files: &[(PathBuf, u64)]) -> HashSet<usize> {
     which.split(',').map(str::trim).filter(|w| !w.is_empty()).flat_map(|w| {
-        let n = w.parse::<usize>().ok();
+        let (a, b) = w.split_once('-').unwrap_or((w, w));
+        let n = a.parse::<usize>().ok().zip(b.parse::<usize>().ok());
         files.iter().enumerate().filter(move |(i, f)| match n {
-            Some(n) => n == i + 1,
+            Some((a, b)) => (a..=b).contains(&(i + 1)),
             None => like(w, &f.0.to_string_lossy()) || f.0.file_name().is_some_and(|x| like(w, &x.to_string_lossy())),
         }).map(|f| f.0)
     }).collect()
@@ -47,6 +48,7 @@ fn choices() {
     let get = |w| { let mut v: Vec<_> = chosen(w, &f).into_iter().collect(); v.sort(); v };
     assert_eq!(get("*.pdf"), [0]);
     assert_eq!(get("3, 1"), [0, 2]);
+    assert_eq!(get("2-3"), [1, 2]);
     assert_eq!(get("*t*o*"), [1]);
     assert_eq!(get("two.txt,a/*"), [0, 1]);
     assert!(get("nothing").is_empty() && get("9").is_empty() && get("").is_empty());

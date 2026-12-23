@@ -2900,6 +2900,7 @@ dependencies = [
  "aws-lc-rs",
  "crc32fast",
  "ctrlc",
+ "flate2",
  "librqbit",
  "network-interface",
  "qrcodegen",

@@ -25,6 +25,7 @@ header svg.logo { width: 30px; height: 30px }
 header button { margin-left: 0 } header h1 { margin-right: auto }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--control); padding: 0 var(--s3); border-radius: var(--r-md); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); white-space: nowrap; transition: background var(--fast), filter var(--fast) }
+.btn:disabled { opacity: .5; pointer-events: none }
 .btn:hover { background: color-mix(in oklab, var(--ink) 7%, var(--raised)) }
 .btn.main { background: var(--accent); color: var(--on-accent); box-shadow: none; font-weight: var(--weight-strong) }
 .btn.main:hover { filter: brightness(1.08) }
@@ -53,7 +54,7 @@ li + li { margin-top: 1px }
 .acts { display: flex } .acts .quiet { opacity: 0 } li:hover .quiet, li:focus-within .quiet { opacity: 1 }
 @media (hover: none) { .acts .quiet { opacity: 1 } }
 .bar { grid-column: 1 / -1; height: 6px; margin: 6px var(--s1) 2px 0; border-radius: 2px; background: var(--line); overflow: hidden }
-.files { grid-column: 1 / -1; margin: 6px 0 4px; max-height: 260px; overflow: auto } .files li { min-height: 0; padding: 0; grid-template-columns: minmax(0, 1fr) } .files label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--s2); align-items: center; padding: 5px var(--s2) 5px 0; font-size: var(--text-sm); color: var(--ink-2); cursor: pointer } .files input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0 } .files small { font-variant-numeric: tabular-nums }
+.files { grid-column: 1 / -1; margin: 6px 0 4px; max-height: 260px; overflow: auto } .files li { min-height: 0; padding: 0; grid-template-columns: minmax(0, 1fr) } .files label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--s2); align-items: center; padding: 5px var(--s2) 5px 0; font-size: var(--text-sm); color: var(--ink-2); cursor: pointer } .files input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0 } .files .go { position: sticky; bottom: 0; padding: var(--s1) 0; background: var(--ground) } .files .go .btn { justify-self: start } .files small { font-variant-numeric: tabular-nums }
 .bar i { display: block; height: 100%; background: var(--accent); mask: var(--edge) right / 64px 6px no-repeat, linear-gradient(#000 0 0) left / calc(100% - 64px) 100% no-repeat; transition: width var(--slow) linear }
 li[data-state=paused] .bar i { background: var(--ink-3) }
 
@@ -242,7 +243,7 @@ function row(i) {
   r.name.textContent = i.name; r.name.title = i.url;
   if (i.text != null) r.name.title = i.text;
   else if (i.state === 'done' && !i.to) { r.name.role = 'button'; r.name.tabIndex = 0; r.name.style.cursor = 'pointer'; r.name.title = T('Open'); r.name.onclick = () => act(i, 'open'); r.name.onkeydown = e => e.key === 'Enter' && act(i, 'open') } r.meta.replaceChildren(...meta(i));
-  const many = i.files?.length > 1 && !state.phone && ['active', 'paused'].includes(i.state), key = i.state + many + playable(i) + (i.state === 'waiting' && state.asleep && !i.now);
+  const zip = zipped(i), many = (zip || i.files?.length > 1) && !state.phone && ['active', 'paused', ...(zip ? ['waiting', 'failed'] : [])].includes(i.state), key = i.state + many + playable(i) + (i.state === 'waiting' && state.asleep && !i.now);
   if (!many) r.files.hidden = true;
   if (r.state !== key) {
     const had = r.acts.contains(document.activeElement);
@@ -333,12 +334,25 @@ $('#outside').onclick = elsewhere;
 $('#player video').onerror = () => { if (!$('#player video').getAttribute('src')) return; const p = $('#player p'); $('#player video').hidden = true; p.hidden = false; p.replaceChildren(T('This browser cannot play this kind of file.'), el('br'), ...(state.phone ? [] : [el('button', { className: 'btn', textContent: T('Open in another player'), onclick: elsewhere })])) };
 $('#player').onclick = e => { if (e.target === $('#player') || e.target.closest('[data-close]')) $('#player').close() };
 $('#player').onclose = () => { showing = { ...showing }; const v = $('#player video'); v.pause(); v.removeAttribute('src'); v.load() };
-// The files of a torrent. Untick what you do not want; it changes at once.
-function choose(id, r) {
-  const i = state.items.find(x => x.id === id), on = i.only && new Set(i.only.split(',').map(Number));
+// The files of a torrent: untick what you do not want, it changes at once. Of a ZIP: tick what you want.
+const zipped = i => /^http/.test(i.url || '') && [i.name || '', i.url.split(/[?#]/)[0]].some(n => /\.zip$/i.test(n));
+async function choose(id, r) {
+  const i = state.items.find(x => x.id === id), zip = zipped(i), on = i.only && i.only.split(',').map(p => p.split('-').map(Number));
   if (!r.files.hidden) return r.files.hidden = true;
-  r.files.replaceChildren(...i.files.map((f, n) => el('li', {}, el('label', { title: f.name }, el('input', { type: 'checkbox', checked: !on || on.has(n + 1) }), el('span', { className: 'name', textContent: f.name }), el('small', { textContent: size(f.size) })))));
-  r.files.onchange = e => { const files = [...r.files.querySelectorAll('input')].flatMap((x, n) => x.checked ? [n + 1] : []); api('only', { id, files }).then(poll, x => { e.target.checked = true; note(x.message) }) };
+  if (zip) {
+    if (r.asking) return;
+    r.asking = true; note(T('Looking…'));
+    try { i.files = r.inside ||= (await api('inside', { id })).files } catch (e) { return note(e.message) } finally { r.asking = false }
+    $('#note').classList.remove('on');
+  }
+  const ticked = n => on ? on.some(([a, b = a]) => n >= a && n <= b) : !zip;
+  r.files.replaceChildren(...i.files.map((f, n) => el('li', {}, el('label', { title: f.name }, el('input', { type: 'checkbox', checked: ticked(n + 1) }), el('span', { className: 'name', textContent: f.name }), el('small', { textContent: size(f.size) })))));
+  const chosen = () => [...r.files.querySelectorAll('input')].flatMap((x, n) => x.checked ? [n + 1] : []);
+  if (zip) {
+    const go = el('button', { className: 'btn main', onclick: () => api('only', { id, files: chosen() }).then(() => { r.files.hidden = true; poll() }, x => note(x.message)) });
+    const count = r.files.onchange = () => { const c = chosen(); go.disabled = !c.length; go.textContent = T('Download') + (c.length ? ' · ' + size(c.reduce((s, n) => s + i.files[n - 1].size, 0)) : '') };
+    r.files.append(el('li', { className: 'go' }, go)); count();
+  } else r.files.onchange = e => { const files = chosen(); api('only', { id, files }).then(poll, x => { e.target.checked = true; note(x.message) }) };
   r.files.hidden = false;
 }
 function draw() {

@@ -9,6 +9,7 @@ mod follow;
 mod ftp;
 mod hls;
 mod index;
+mod inside;
 mod link;
 mod mcp;
 mod metalink;
@@ -72,7 +73,7 @@ photo[01-20].jpg means twenty links.
       --quality N        at most N lines of picture, such as 1080
       --login BROWSER    use your own login from that browser, such as firefox
       --subs             put the subtitles in the video
-      --only WHICH       some files of a torrent: 1,3 or '*.pdf' (? lists them)
+      --only WHICH       some files of a torrent or ZIP: 1,3-5 or '*.pdf' (? lists)
       --grab             all files a page links to; with --only '*.pdf' just those
       --sort             into a folder for each kind: Videos, Music, Documents...
       --unpack           unpack archives when they are here
@@ -99,7 +100,7 @@ pub struct Opts {
     /// The most lines a video may have, such as 1080. 0: the best there is.
     quality: u32,
     subs: bool,
-    /// Which files of a torrent: numbers or patterns.
+    /// Which files of a torrent or ZIP: numbers or patterns.
     only: Option<String>,
     /// What to call it, when the server does not decide.
     name: Option<String>,
@@ -633,6 +634,11 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         for ext in ["part.json", "part"] {
             let _ = fs::rename(tmp(old, ext), tmp(url, ext));
         }
+    }
+    if let Some(which) = o.only.as_deref().filter(|_| inside::is(&name) || inside::is(&guess)) {
+        let Some((_, size)) = ranged else { return fail(NETWORK, "This server only gives the whole ZIP") };
+        drop(first.res);
+        return inside::get(net, url, first.url, o, which, &dir, &name, size, tag, trip, &part, &notes, &mut ui);
     }
 
     // Best case: this exact file is already on this computer. Either its checksum

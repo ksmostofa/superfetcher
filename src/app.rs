@@ -287,7 +287,9 @@ fn schedule(q: &Shared) {
             if let Some(old) = i["replaces"].as_str() {
                 c.args(["--replaces", old]);
             }
-            if let Some(n) = i["out"].as_str().filter(|_| i["url"].as_str().is_some_and(|u| u.starts_with("http"))) {
+            // A name for the whole ZIP does not fit what is in it.
+            let part = i["only"].is_string() && crate::inside::could(i);
+            if let Some(n) = i["out"].as_str().filter(|_| !part && i["url"].as_str().is_some_and(|u| u.starts_with("http"))) {
                 // Chosen once, so that a resumed download keeps its place.
                 let p = i["at"].as_str().map_or_else(|| crate::deliver::free_name(Path::new(i["dir"].as_str().unwrap_or(".")), n), PathBuf::from);
                 c.arg("-o").arg(&p);
@@ -391,6 +393,12 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
     {
         i["state"] = "failed".into();
         i["error"] = "The download stopped unexpectedly".into();
+    }
+    // Paused only to go on with other files.
+    if let Some(i) = g.item(id)
+        && i["again"].take() == true && i["state"] == "paused"
+    {
+        i["state"] = "waiting".into();
     }
     // Say so once everything is through, not for every file of a batch.
     if !g.items.iter().any(|i| ["active", "waiting"].contains(&i["state"].as_str().unwrap_or(""))) {
@@ -619,6 +627,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                     x["quality"] = i["quality"].as_u64().filter(|q| *q < 10_000).into();
                     x["out"] = i["out"].as_str().map(crate::net::clean_name).into();
                     x["login"] = i["login"].as_str().filter(|_| !phone).into();
+                    x["only"] = i["only"].as_str().filter(|_| crate::inside::could(x)).into();
                     if let Some(n) = i["name"].as_str().filter(|n| !n.is_empty()) {
                         x["name"] = crate::net::clean_name(n).into();
                     }
@@ -748,15 +757,43 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             }
             send("200 OK", "application/json", "{}")
         }
+        ("POST", "/api/inside") => {
+            let i = q.lock().unwrap().item(body["id"].as_u64().unwrap_or(0)).cloned();
+            let Some(i) = i.filter(crate::inside::could) else { return send("400 Bad Request", "text/plain", "This is not a ZIP") };
+            let headers = i["headers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+            match crate::inside::look(i["url"].as_str().unwrap_or(""), headers) {
+                Ok(files) => send("200 OK", "application/json", &json!({"files": files}).to_string()),
+                Err(f) => send("400 Bad Request", "text/plain", &f.msg),
+            }
+        }
         ("POST", "/api/only") => {
-            let which: Vec<String> = body["files"].as_array().into_iter().flatten().filter_map(Value::as_u64).map(|n| n.to_string()).collect();
+            // 1,2,3 as 1-3: a big ZIP has more files than a command line has room.
+            let mut runs: Vec<(u64, u64)> = vec![];
+            for n in body["files"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
+                match runs.last_mut() { Some(r) if r.1 + 1 == n => r.1 = n, _ => runs.push((n, n)) }
+            }
+            let which: Vec<String> = runs.iter().map(|(a, b)| if a == b { a.to_string() } else { format!("{a}-{b}") }).collect();
             let (id, which) = (body["id"].as_u64().unwrap_or(0), which.join(","));
             let mut g = q.lock().unwrap();
             if which.is_empty() {
                 return send("400 Bad Request", "text/plain", "Keep at least one file, or remove the download");
             }
             let Some(i) = g.item(id) else { return send("404 Not Found", "text/plain", "") };
+            if i["state"] == "done" {
+                return send("400 Bad Request", "text/plain", "That one is finished already");
+            }
             i["only"] = which.clone().into();
+            if crate::inside::could(i) {
+                // It starts again with these. What is here already stays.
+                if i["state"] == "active" {
+                    i["again"] = true.into();
+                    act(&mut g, Some(id), "pause");
+                } else if i["state"] != "waiting" {
+                    act(&mut g, Some(id), "resume");
+                }
+                g.save();
+                return send("200 OK", "application/json", "{}");
+            }
             if let Some(i) = g.running.get_mut(&id).and_then(|c| c.stdin.as_mut()) {
                 let _ = writeln!(i, "only {which}");
             }
