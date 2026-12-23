@@ -149,16 +149,22 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
             i => (i, Ok(None)),
         }
     };
+    let complain = |f: Fail| -> Res<Value> {
+        if f.code == PAUSED { return Err(f) }
+        let low = f.msg.to_lowercase();
+        let wall = ["log in", "login", "logged", "sign in", "cookies", "401", "403", "unauthorized", "private", "not granting", "rate-limit", "unavailable", "empty media", "blocked", "your age", "age-restricted", "authentic"].iter().any(|w| low.contains(w));
+        let closed = ["log in", "login", "logged", "sign in", "401", "unauthorized", "not granting", "empty media", "authentic"].iter().any(|w| low.contains(w));
+        let msg = if closed { "The site shows this only to people who are logged in".into() } else { f.msg };
+        Ok(json!({"known": true, "error": msg, "logins": if wall && login.is_none() { browsers() } else { vec![] }}))
+    };
     let pictures = stills.as_ref().ok().and_then(|s| s.clone()).unwrap_or_default();
     let Some(info) = info.as_ref().ok().and_then(|i| i.clone()).filter(|i| i["_type"] == "playlist" || i["formats"].as_array().is_some_and(|f| !f.is_empty())).or_else(|| (!pictures.is_empty()).then(|| json!({}))) else {
         return match (info, stills) {
             (Ok(_), Ok(_)) => Ok(json!({"known": false})),
-            (Err(f), _) | (_, Err(f)) => {
-                if f.code == PAUSED { return Err(f) }
-                let low = f.msg.to_lowercase();
-                let wall = ["log in", "login", "logged", "sign in", "cookies", "401", "403", "unauthorized", "private", "not granting", "rate-limit", "unavailable", "empty media", "blocked", "your age", "age-restricted", "authentic"].iter().any(|w| low.contains(w));
-                Ok(json!({"known": true, "error": f.msg, "logins": if wall && login.is_none() { browsers() } else { vec![] }}))
-            }
+            // A post with photos: that it has no video is not the reason.
+            (Err(a), Err(f)) if a.msg.to_lowercase().contains("no video") => complain(f),
+            (Err(a), Ok(_)) if a.msg.to_lowercase().contains("no video") => Ok(json!({"known": true, "error": "Nothing to download there", "logins": if login.is_none() { browsers() } else { vec![] }})),
+            (Err(f), _) | (_, Err(f)) => complain(f),
         };
     };
     let list = info["_type"] == "playlist";
@@ -176,7 +182,11 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
     };
     let sound = !list && formats().any(|f| f["acodec"] != "none" && !f["acodec"].is_null() || f["vcodec"] == "none");
     let name = info["title"].as_str().filter(|t| !t.is_empty()).or(pictures.first().and_then(|p| p["title"].as_str())).unwrap_or("").to_string();
-    let short = clean_name(&name.replace(['/', '\\'], "-").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>());
+    let by = info["channel"].as_str().or(info["uploader"].as_str()).or(pictures.first().and_then(|p| p["by"].as_str()));
+    // Without the links in it. A post without words is called after whoever wrote it.
+    let words = name.split_whitespace().filter(|w| !w.starts_with("http://") && !w.starts_with("https://")).collect::<Vec<_>>().join(" ");
+    let words = if words.is_empty() { by.unwrap_or("") } else { &words };
+    let short = if words.is_empty() { String::new() } else { clean_name(&words.replace(['/', '\\'], "-").chars().take(80).collect::<String>()) };
     let count = pictures.len();
     let stills: Vec<Value> = pictures.iter().enumerate().map(|(n, p)| {
         let stem = if short.is_empty() { "Photo" } else { short.trim_end_matches('.') };
@@ -188,7 +198,7 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
     let best = covers.iter().rev().find(jpg).or(covers.last()).and_then(|t| t["url"].as_str());
     let small = covers.iter().filter(jpg).find(|t| t["width"].as_u64().is_some_and(|w| (300..900).contains(&w))).and_then(|t| t["url"].as_str()).or(best).or(info["thumbnail"].as_str()).or(pictures.first().and_then(|p| p["url"].as_str()));
     let shown = small.and_then(picture).filter(|b| b.len() < 3 << 20).and_then(|b| Some(format!("data:{};base64,{}", look_of(&b)?, base64(&b))));
-    Ok(json!({"known": true, "title": name, "by": info["channel"].as_str().or(info["uploader"].as_str()).or(pictures.first().and_then(|p| p["by"].as_str())),
+    Ok(json!({"known": true, "title": name, "by": by,
         "seconds": info["duration"], "thumb": shown, "live": info["is_live"] == true, "picks": picks, "sound": sound.then(|| size(&choose(&info, true, 0, ff, true))),
         "list": if list { info["entries"].as_array().map(|e| e.len()) } else { None }, "photos": stills,
         "cover": best.filter(|_| pictures.is_empty() && !list).map(|u| json!({"url": u, "name": format!("{}.jpg", if short.is_empty() { "Cover" } else { short.trim_end_matches('.') })}))}))
