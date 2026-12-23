@@ -276,7 +276,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             let on = s["days"].as_str().unwrap_or("");
             let names: Vec<&str> = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].into_iter().zip('1'..).filter(|d| on.contains(d.1)).map(|d| d.0).collect();
             let when = if (1..7).contains(&names.len()) { format!("{} {}", names.join(","), s["hours"].as_str().unwrap_or("")) } else { s["hours"].as_str().unwrap_or("").into() };
-            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": if s["night"] == true { when.into() } else { false.into() }, "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "name": v["nearby"]["name"]});
+            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": if s["night"] == true { json!(when) } else { json!(false) }, "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "name": v["nearby"]["name"]});
             let show = |k: &str| match (k, &all[k]) {
                 ("limit", v) if v == 0 => "off".into(),
                 ("limit", v) => format!("{}/s", size(v.as_u64().unwrap_or(0))),
