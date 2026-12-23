@@ -2,7 +2,9 @@
 <resources>
     <style name="App" parent="android:Theme.DeviceDefault.DayNight" >
         <item name="android:windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">@bool/day</item>
         <item name="android:windowActionBar">false</item>
     </style>
+    <bool name="day">true</bool>
     <color name="icon">#FFFFFF</color>
 </resources>

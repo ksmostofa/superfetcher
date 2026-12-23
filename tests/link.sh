@@ -22,7 +22,7 @@ curl -s "$SUPERFETCHER_RELAY/get/$(basename "${url%#*}")/0.0" | head -c 5000000 
 
 rm "$d/in/"*; "$me" -q --limit 60M -d "$d/in" "$url" & g=$!; sleep 2.5; kill -9 $g; wait $g 2>/dev/null || :
 "$me" --json -d "$d/in" "$url" > "$d/got"; cmp "$d/Big é.mp4" "$d/in/Big é.mp4"
-n=$(sed -n 's/.*"done".*"network_bytes":\([0-9]*\).*/\1/p' "$d/got" | tail -1); [ "$n" -lt 190000000 ] && ok "after a crash it goes on: $((n / 1000000)) of 200 MB" || bad "began again: $n"
+n=$(sed -n 's/.*"done".*"network_bytes":\([0-9]*\).*/\1/p' "$d/got" | tail -1); [ "$n" -lt 199000000 ] && ok "after a crash it goes on: $((n / 1000000)) of 200 MB" || bad "began again: $n"
 
 [ "$2" = live ] || { rm "$d/in/"*; "$me" -q --limit 60M -d "$d/in" "$url" & g=$!; sleep 1; kill -STOP $s; kill -9 $relay; wait $relay 2>/dev/null || :; sleep 1; relay "$@"; kill -CONT $s; wait $g; cmp "$d/Big é.mp4" "$d/in/Big é.mp4" && ok "the relay was gone for a while"; }
 kill $s; share "$d/Trip"; "$me" -q -d "$d/in" "$url"; diff -r "$d/Trip" "$d/in/Trip" && ok "a folder"

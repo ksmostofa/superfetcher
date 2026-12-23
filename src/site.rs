@@ -207,7 +207,11 @@ fn look_of(b: &[u8]) -> Option<&'static str> {
 
 /// The reason in yt-dlp's complaint, without what only programmers want to read.
 pub fn why(said: &str) -> String {
-    let l = said.lines().rev().find_map(|l| l.strip_prefix("ERROR: ")).unwrap_or("The video could not be downloaded");
+    let Some(l) = said.lines().rev().find_map(|l| l.strip_prefix("ERROR: ")) else {
+        // Not its own words: something is wrong with the tool itself. The last line says what.
+        let l = said.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no answer");
+        return format!("The video could not be found: {}", l.chars().take(200).collect::<String>());
+    };
     let l = l.strip_prefix('[').and_then(|l| l.split_once("] ")).map_or(l, |x| x.1);
     let l = l.split_once(": ").filter(|x| !x.0.contains(' ')).map_or(l, |x| x.1);
     l.split(". ").next().unwrap_or(l).split("; please report").next().unwrap_or(l).trim_end_matches('.').to_string()

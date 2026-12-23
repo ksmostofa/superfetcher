@@ -161,9 +161,12 @@ public class Main extends Activity {
     /** The bars at the top and bottom are part of the page: its color, and a clock you can read on it. */
     private void bars(Configuration now) {
         if (Build.VERSION.SDK_INT < 30) return;
-        int both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         boolean night = (now.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        int paper = night ? 0xFF131315 : 0xFFFBFBFC;
+        bars(night ? 0xFF131315 : 0xFFFBFBFC, night);
+    }
+    private void bars(int paper, boolean night) {
+        if (Build.VERSION.SDK_INT < 30) return;
+        int both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         page.setBackgroundColor(paper);
         frame.setBackgroundColor(paper);
         getWindow().setStatusBarColor(paper);
@@ -224,6 +227,10 @@ public class Main extends Activity {
                     runOnUiThread(() -> say("A file could not be read"));
                 }
             });
+        }
+        /** The page was painted in this color. */
+        @JavascriptInterface public void paper(String color, boolean night) {
+            runOnUiThread(() -> { try { bars(android.graphics.Color.parseColor(color), night); } catch (IllegalArgumentException e) { /* leave it */ } });
         }
         @JavascriptInterface public void play(String at, String kind) {
             runOnUiThread(() -> {

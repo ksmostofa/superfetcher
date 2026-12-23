@@ -34,7 +34,12 @@ if [ -n "${SUPERFETCHER:-}" ]; then
   page=https://archive.org/details/SampleVideo1280x7205mb
   adb shell "am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://youtu.be/dQw4w9WgXcQ' -n dev.superfetcher/.Main"; sleep 3; adb exec-out screencap -p > screen6.png
   curl -sS -m 200 -H "Host: 127.0.0.1:$(get port)" -H "X-Token: $(get token)" "http://127.0.0.1:8124/api/look" -d "{\"url\":\"$page\"}" | cut -c1-600 | tee look.txt
-  grep -q '"picks":\[{' look.txt
+  grep -q '"picks":\[{' look.txt || {
+    lib=$(adb shell pm path dev.superfetcher | tr -d '\r' | sed 's/^package://;s/base.apk$//' | head -1); own=$(adb shell "find /data/data/dev.superfetcher -name yt-dlp" | tr -d '\r' | head -1); own=${own%/yt-dlp}
+    adb shell "ls -la $own $own/python $own/python/lib; find $lib -name '*.so'"
+    adb shell "run-as dev.superfetcher sh -c 'PYTHONHOME=$own/python LD_LIBRARY_PATH=$own/python/lib SSL_CERT_FILE=$own/python/certs.pem \$(find $lib -name \"*.so\" | head -1) --python $own/yt-dlp -v --version'" || true
+    adb logcat -d | grep -i -E "avc|linker|superfetcher" | tail -30; exit 1
+  }
   api add "{\"items\":[{\"url\":\"$page\"}]}"
   for i in $(seq 90); do adb shell ls /sdcard/Download | grep -q "ample.*mp4" && break; sleep 1; done
   adb shell ls -la /sdcard/Download; api state | tail -c 1500; adb shell ls /sdcard/Download | grep "ample.*mp4"

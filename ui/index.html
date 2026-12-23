@@ -523,6 +523,7 @@ function paint() {
   if (t) ['ground', 'ink', 'accent', 'on-accent'].forEach((k, n) => root.style.setProperty('--' + k, t[dark ? 'dark' : 'light'][n]));
   document.querySelectorAll('.theme').forEach(b => { const c = themes[b.dataset.id][dark ? 'dark' : 'light']; b.style.setProperty('--g', c[0]); b.style.setProperty('--c', c[2]); b.setAttribute('aria-pressed', b.dataset.id === theme) });
   document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === mode));
+  if (t && window.droid?.paper) { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = t[dark ? 'dark' : 'light'][0]; droid.paper(c.fillStyle, dark) }
 }
 night.onchange = paint;
 for (const [v, t] of [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]) { const b = el('button', { textContent: t, onclick: () => { mode = v; keep.set('mode', v); paint() } }); b.dataset.v = v; $('#mode').append(b) }
