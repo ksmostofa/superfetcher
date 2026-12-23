@@ -84,6 +84,10 @@ struct State {
     least: u64,
     /// Trying out extra connections: keep their pieces short in case they are not kept.
     trial: bool,
+    /// Ask for the next piece while the last one is still arriving.
+    eager: bool,
+    /// The server gives each connection only so much, so the last ones never speed up.
+    capped: bool,
     /// The tuner has compared at least two counts and picked one.
     settled: bool,
     workers: usize,
@@ -95,6 +99,8 @@ struct State {
     /// Last time the server said it was too busy.
     busy: Instant,
     fatal: Option<Fail>,
+    /// The thread in `run`, woken the moment everything is here.
+    boss: Option<thread::Thread>,
 }
 
 pub struct Source {
@@ -119,6 +125,9 @@ pub type First = (Box<dyn Read + Send>, u64);
 impl Job {
     #[allow(clippy::too_many_arguments)]
     pub fn new(net: Arc<Net>, sources: Vec<Source>, file: File, size: u64, done: Ranges, max: usize, lesson: Option<Lesson>, trip: f64) -> Arc<Self> {
+        // A small file is over before a connection gets up to speed, so more of them share it.
+        let small = size <= 4 << 20 && trip < 0.1;
+        let least = if small { 160 << 10 } else { least(trip) };
         let mut todo = done.gaps(size);
         todo.reverse();
         let now = Instant::now();
@@ -127,8 +136,8 @@ impl Job {
             // Measured, not guessed, in bench/ with 8, 16, 24 and 32. The longer the round
             // trip, the slower each connection gets going, and the more of them it takes.
             // On short ones more only gets in the way of a video call. The tuner and past lessons adjust it.
-            target: lesson.map_or(if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(least(trip)).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, settled: false, delay: trip, least: least(trip), ceiling: max,
-            next: 0, moved: now, busy: now, fatal: None,
+            target: lesson.map_or(if small { 12 } else if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(least).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, capped: false, settled: false, delay: trip, least, eager: true, ceiling: max,
+            next: 0, moved: now, busy: now, fatal: None, boss: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
     }
@@ -172,6 +181,7 @@ impl Job {
                 });
             }
         }
+        self.s.lock().unwrap().boss = Some(thread::current());
         let begun = Instant::now();
         let mut look = self.s.lock().unwrap().active.contains_key(&0);
         let mut seen = (begun, 0);
@@ -217,19 +227,20 @@ impl Job {
                 if look && begun.elapsed().as_secs_f64() > (s.wait() * 4.).max(0.1) {
                     look = false;
                     if s.wait() < 0.05 && s.active.get(&0).is_some_and(|a| a.pos - a.from < 160_000) {
+                        s.capped = true;
                         s.spread();
                     }
                 }
                 tuner.step(&mut s, self.size);
                 let left = self.size - s.done.total();
-                let useful = (left / s.least + 1).min(s.target as u64) as usize;
+                let useful = (left / s.least + 1).min(s.room() as u64) as usize;
                 while s.workers < useful {
                     s.workers += 1;
                     let job = self.clone();
                     thread::spawn(move || job.work());
                 }
             }
-            thread::sleep(Duration::from_millis(10));
+            thread::park_timeout(Duration::from_millis(10));
         }
     }
 
@@ -238,7 +249,7 @@ impl Job {
         loop {
             let (id, a, b) = {
                 let mut s = self.s.lock().unwrap();
-                let over = s.workers > s.target;
+                let over = s.workers > s.room();
                 if s.fatal.is_some() || STOP.load(SeqCst) || over || s.done.total() >= self.size {
                     s.workers -= 1;
                     return;
@@ -324,6 +335,9 @@ impl Job {
             let mut s = self.s.lock().unwrap();
             s.done.add(pos, pos + n);
             s.moved = Instant::now();
+            if s.done.0.first().is_some_and(|r| *r == (0, self.size)) {
+                s.boss.iter().for_each(thread::Thread::unpark);
+            }
             let Some(act) = s.active.get_mut(&id) else { return Err(Trouble::Gone) };
             act.pos = pos + n;
             act.moved = Instant::now();
@@ -367,6 +381,7 @@ impl Job {
                 }
                 Err(Trouble::Busy(pause)) => {
                     // This many connections is too many here: stay below it.
+                    if s.ceiling < self.most { s.eager = false }
                     s.ceiling = s.active.len().clamp(1, s.ceiling);
                     s.target = s.ceiling;
                     s.busy = Instant::now();
@@ -420,6 +435,7 @@ impl Tuner {
         // Connections that all run at one steady speed are being held back by the server,
         // each on its own. More of them is the answer, and the sooner the better.
         let held = self.before.is_none() && !self.kept && s.held();
+        s.capped |= held;
         let window = Duration::from_secs_f64((s.wait() * 6.).clamp(0.25, 1.) / if held { 2. } else { 1. });
         let Some((at, net)) = self.mark else {
             if self.since.elapsed() >= self.rest + window {
@@ -481,6 +497,16 @@ impl State {
         v.len() >= 4 && low > high * 0.9
     }
 
+    /// How many may work now. A connection that is about to finish does not count: asking
+    /// for the next piece then fills the round trip that would pass in silence.
+    fn room(&self) -> usize {
+        if !self.eager || self.todo.is_empty() || LIMIT.load(SeqCst) > 0 {
+            return self.target;
+        }
+        let ending = self.active.values().filter(|a| a.pos > a.from && ((a.end - a.pos) as f64) < a.speed() * self.wait()).count();
+        (self.target + ending).min(self.ceiling.max(self.target))
+    }
+
     fn wait(&self) -> f64 {
         if self.delay > 0. { self.delay } else { 0.2 }
     }
@@ -519,6 +545,15 @@ impl State {
             self.todo.iter().for_each(|t| held.add(t.0, t.1));
             self.todo.extend(held.gaps_in(a.pos, a.end));
             self.todo.sort_by(|x, y| y.cmp(x));
+            // What lies side by side is one piece again: fewer requests, fewer waits.
+            let mut all: Vec<(u64, u64)> = Vec::with_capacity(self.todo.len());
+            for t in self.todo.drain(..) {
+                match all.last_mut() {
+                    Some(l) if l.0 == t.1 => l.0 = t.0,
+                    _ => all.push(t),
+                }
+            }
+            self.todo = all;
         }
     }
 
@@ -533,6 +568,8 @@ impl State {
             let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
             let short = (speed * self.wait() * 5.) as u64;
             let len = (waiting * 3 / (4 * self.target.max(1) as u64)).max(short).clamp(self.least, MAX_PIECE);
+            // Few connections and little left: an equal share each, and nobody has to ask twice.
+            let len = if self.ceiling <= 6 { len.max(waiting.div_ceil(self.ceiling as u64).min(1 << 20)) } else { len };
             let len = if self.trial { len.min(short.max(1 << 20) * 2) } else { len };
             // Do not leave a crumb behind.
             let cut = if b - a > len + len / 4 { a + len } else { b };
@@ -543,7 +580,7 @@ impl State {
         }
         // While the line stays full, whoever is left speeds up by themselves as the
         // others finish. Only a drop in the total means that somebody needs help.
-        if self.recent > self.peak * 0.85 {
+        if !self.capped && self.recent > self.peak * 0.85 {
             return None;
         }
         // Silent for several round trips: most likely a lost packet, which can take a

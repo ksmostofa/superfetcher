@@ -1,3 +1,4 @@
+mod ahead;
 mod app;
 mod browser;
 mod deliver;
@@ -423,7 +424,14 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         || !o.fresh && !index::relatives(&guess, o.out.as_deref().and_then(Path::parent).unwrap_or(&o.dir), &known).is_empty();
     let ask = if seen { 1 } else { PROBE };
     let asked = Instant::now();
-    let first = probe(net, url, ask)?;
+    // Nothing to get ready for if it may be here already, or if few connections are wanted.
+    let from = host(url).split(':').next().unwrap_or("");
+    let first = if seen || (1..8).contains(&o.connections) { probe(net, url, ask)? } else {
+        ahead::with(if index::moves(from) { from } else { "" }, || probe(net, url, ask))?
+    };
+    if host(&first.url) != host(url) && !o.fresh {
+        index::moved(from);
+    }
     // Connecting takes a round trip or two and asking one more, at each address on the way.
     let trips = if first.url.starts_with("https") { 3. } else { 2. } * if host(&first.url) == host(url) { 1. } else { 2. };
     let trip = asked.elapsed().as_secs_f64() / trips;

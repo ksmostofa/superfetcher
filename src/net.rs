@@ -1,5 +1,5 @@
 //! HTTP plumbing: redirects we can inspect, exact ranges, published checksums.
-use crate::util::*;
+use crate::{ahead::Ahead, util::*};
 use std::{io::Read, time::Duration};
 use ureq::{Agent, Body, http::Response};
 
@@ -69,7 +69,7 @@ fn sha_header(r: &Response<Body>) -> Option<String> {
 impl Net {
     pub fn new(headers: Vec<(String, String)>, urls: &[String]) -> Self {
         let hosts = urls.iter().map(|u| host(u).to_string()).collect();
-        let agent = Agent::config_builder()
+        let config = Agent::config_builder()
             .max_redirects(0)
             .max_redirects_will_error(false)
             .http_status_as_error(false)
@@ -78,8 +78,8 @@ impl Net {
             .max_idle_connections(64)
             .max_idle_connections_per_host(64)
             .user_agent(concat!("superfetcher/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
+            .build();
+        let agent = Agent::with_parts(config, Ahead::default(), ureq::unversioned::resolver::DefaultResolver::default());
         Net { agent, headers, hosts }
     }
 

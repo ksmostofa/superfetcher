@@ -108,13 +108,28 @@ pub fn recall(host: &str) -> Option<Lesson> {
     Some(Lesson { good: v["good"].as_u64()?.clamp(1, 32) as usize, most: v["most"].as_u64()?.clamp(1, 128) as usize })
 }
 
+/// This server only sends people on to another one.
+pub fn moves(host: &str) -> bool {
+    lessons().is_some_and(|l| l.1[host]["moves"] == true)
+}
+
+pub fn moved(host: &str) {
+    if !moves(host) {
+        note(host, json!({"moves": true, "day": today()}));
+    }
+}
+
 /// Best effort, like the index: losing a lesson only costs a little time.
 pub fn learn(host: &str, l: Lesson) {
+    note(host, json!({"good": l.good, "most": l.most, "day": today()}));
+}
+
+fn note(host: &str, what: Value) {
     let Some((file, mut v)) = lessons() else { return };
     let _ = file.parent().map(fs::create_dir_all);
     let all = v.as_object_mut().expect("checked above");
     all.retain(|_, x| x["day"].as_u64().is_some_and(|d| d + LESSON_DAYS >= today()));
-    all.insert(host.into(), json!({"good": l.good, "most": l.most, "day": today()}));
+    all.insert(host.into(), what);
     let new = file.with_extension(format!("{}.new", std::process::id()));
     if fs::write(&new, v.to_string()).is_ok() {
         let _ = fs::rename(&new, &file);
