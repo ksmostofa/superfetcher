@@ -184,7 +184,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             let s = call("GET", "/api/state", Value::Null)?["settings"]["sum"].take();
             let n = |k: &str| s[k].as_u64().unwrap_or(0);
             let days = app::now().saturating_sub(n("since")) / 86400 + 1;
-            let text = format!("{} downloads, {} in {days} {}{}", n("files"), size(n("bytes")), if days == 1 { "day" } else { "days" },
+            let text = format!("{} download{}, {} in {days} {}{}", n("files"), if n("files") == 1 { "" } else { "s" }, size(n("bytes")), if days == 1 { "day" } else { "days" },
                 if n("saved") > 0 { format!(", {} of it was here already", size(n("saved"))) } else { String::new() });
             say(s, text);
         }
@@ -272,7 +272,11 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             }
             let v = call("GET", "/api/state", Value::Null)?;
             let s = &v["settings"];
-            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": if s["night"] == true { s["hours"].clone() } else { false.into() }, "days": s["days"], "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "name": v["nearby"]["name"]});
+            // As it can be typed back in
+            let on = s["days"].as_str().unwrap_or("");
+            let names: Vec<&str> = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].into_iter().zip('1'..).filter(|d| on.contains(d.1)).map(|d| d.0).collect();
+            let when = if (1..7).contains(&names.len()) { format!("{} {}", names.join(","), s["hours"].as_str().unwrap_or("")) } else { s["hours"].as_str().unwrap_or("").into() };
+            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": if s["night"] == true { when.into() } else { false.into() }, "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "name": v["nearby"]["name"]});
             let show = |k: &str| match (k, &all[k]) {
                 ("limit", v) if v == 0 => "off".into(),
                 ("limit", v) => format!("{}/s", size(v.as_u64().unwrap_or(0))),
