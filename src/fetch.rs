@@ -566,6 +566,14 @@ impl State {
         if self.calm {
             return self.target.min(2);
         }
+        // Somebody waits in front of the screen: what comes next has the line almost to itself,
+        // until there is enough for the next moments. Then it is all about speed again.
+        if let Some(at) = self.want.filter(|_| !self.capped) {
+            let front = self.done.reach(at);
+            if front - at < ((self.recent * 1.5) as u64).clamp(256 << 10, 16 << 20) && self.todo.iter().any(|t| t.1 > front) {
+                return self.target.min(4);
+            }
+        }
         if !self.eager || self.todo.is_empty() || LIMIT.load(SeqCst) > 0 {
             return self.target;
         }
