@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Superfetcher",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Sends big downloads, links and videos to Superfetcher on your computer.",
   "minimum_chrome_version": "121",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwQ9w7+kED+cc56nQY5xYwpmpJrCeKOaMXOo6jprD9IISQzV9RYZqa3eotlXuV0ZncdUCWzkRmpsjNVfDVBTWXPuvzkyGneqGRdVwTuK0be8mqCh3PbR/dxztVLR4nqzx/ipuNS5nXo57GTfq55QPT07xONQQI9N52LJvnmXkndWQWAG4UQmOAXqqKPZ/1qAiuNKw8yAs+8PQbw/XFZFxMTnh6wYwcFgk5RPo3ftp/6nQW6IxfivJngmEcOj8x+5Yfp6ERl0hobJXm4+RsMz2qO/txpYY8CbF04yNLQFsxXk6VSTKIDP4O2pI4Kgl4Txc/SZYxoZ8d0yqjmJ+QOtSLwIDAQAB",
