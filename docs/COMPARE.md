@@ -30,7 +30,7 @@ Speed is on [another page](../README.md#speed), measured.
 | For AI agents (MCP) | everything | ? | ? | ? | yes | ? |
 | Works with programs made for aria2 | yes | no | no | its engine does | yes | no |
 | Races every downloader on your own line | yes | no | no | no | no | no |
-| Languages | 1 | 40 | ? | 27 | 87 | ? |
+| Languages | 19 (the race and error messages are in English) | 40 | ? | 27 | 87 | ? |
 
 ## Sending
 

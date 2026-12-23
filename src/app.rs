@@ -20,6 +20,7 @@ use std::{
 const PAGE: &str = include_str!("../ui/index.html");
 const TOKENS: &str = include_str!("../ui/tokens.css");
 const THEMES: &str = include_str!("../ui/themes.json");
+const WORDS: &str = include_str!("../ui/words.json");
 const ICON: &str = include_str!("../ui/icon.svg");
 /// Inter, latin subset. SIL Open Font License, see ui/inter-license.txt.
 const FONT: &[u8] = include_bytes!("../ui/inter.woff2");
@@ -498,6 +499,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         ("GET", "/") => return send("200 OK", "text/html", PAGE),
         ("GET", "/tokens.css") => return send("200 OK", "text/css", TOKENS),
         ("GET", "/themes.json") => return send("200 OK", "application/json", THEMES),
+        ("GET", "/words.json") => return send("200 OK", "application/json", WORDS),
         ("GET", "/icon.svg") => return send("200 OK", "image/svg+xml", ICON),
         ("GET", "/inter.woff2") => return send_bytes("200 OK", "font/woff2", FONT),
         // The address itself is the key, so that a phone's own download manager can fetch it.

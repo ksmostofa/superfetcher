@@ -82,16 +82,16 @@ dialog::backdrop { background: #0007 }
 .field { display: grid; grid-template-columns: 1fr minmax(0, auto); align-items: center; gap: var(--s2) var(--s4); padding: 11px 0; border-top: 1px solid var(--line) } .field > span { color: var(--ink-2) }
 .field > input { width: 280px }
 @media (max-width: 560px) { .field { grid-template-columns: 1fr } .field > input { width: 100% } }
-.field input { height: var(--control); padding: 0 var(--s2); border: 0; border-radius: var(--r-md); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); width: 100% }
+.field input, .field select { height: var(--control); padding: 0 var(--s2); border: 0; border-radius: var(--r-md); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); width: 100% }
 .field input:focus-visible { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft) }
-form.add .seg { align-self: center } small { color: var(--ink-3); font-size: var(--text-xs) }
+[dir=rtl] #dir { direction: ltr } .meta span, .name { unicode-bidi: isolate } [dir=rtl] .meta span { direction: ltr } #lang { width: auto; color: inherit; font: inherit } #lang option { background: var(--raised) } form.add .seg { align-self: center } small { color: var(--ink-3); font-size: var(--text-xs) }
 .seg { display: inline-flex; max-width: 100%; padding: 2px; border-radius: var(--r-md); background: var(--press); width: max-content }
 .seg button { height: calc(var(--control) - 4px); padding: 0 var(--s3); border-radius: calc(var(--r-md) - 2px); color: var(--ink-2); font-size: var(--text-sm) }
 .seg [aria-pressed=true] { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 1px 2px #0002 }
 .scan { grid-column: 1 / -1; display: flex; gap: var(--s4); align-items: center; color: var(--ink-2); font-size: var(--text-sm); margin-top: var(--s1) } .scan svg { width: 132px; height: 132px; flex: none; background: #fff; fill: #000; border-radius: var(--r-md) }
 /* Sending: what, and to whom. */
 .pick, .yesno { display: flex; gap: var(--s2) } .yesno { justify-content: flex-end; margin-top: var(--s4) } #words { display: block; width: 100%; margin-top: var(--s3); padding: var(--s2); border: 0; border-radius: var(--r-md); background: var(--panel); color: inherit; font: inherit; resize: vertical; box-shadow: inset 0 0 0 1px var(--line-2); outline: 0 } #words[hidden] { display: none } #words:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft) } #what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.peer { display: flex; align-items: center; gap: var(--s3); width: 100%; text-align: left; padding: 10px var(--s2); margin: 0 calc(-1 * var(--s2)); width: calc(100% + 2 * var(--s2)); border-radius: var(--r-md); transition: background var(--fast) } .peer:hover { background: var(--hover) } .peer svg { width: 20px; height: 20px; color: var(--ink-3) } .peer small { display: block }
+.peer { display: flex; align-items: center; gap: var(--s3); width: 100%; text-align: start; padding: 10px var(--s2); margin: 0 calc(-1 * var(--s2)); width: calc(100% + 2 * var(--s2)); border-radius: var(--r-md); transition: background var(--fast) } .peer:hover { background: var(--hover) } .peer svg { width: 20px; height: 20px; color: var(--ink-3) } .peer small { display: block }
 .peer:focus-visible { box-shadow: var(--focus) } #peers { margin: 0; border-top: 1px solid var(--line); padding-top: var(--s1) } #peers li { display: block; padding: 0; min-height: 0 } #peers li:hover { background: none } #alone { color: var(--ink-3); font-size: var(--text-sm); padding: var(--s2) 0 var(--s3) } #alone b { color: var(--ink); font-size: var(--text-md); font-weight: var(--weight) }
 #ask { width: min(400px, calc(100vw - 32px)) } #ask .sheet { padding-top: var(--s5) } #ask p { color: var(--ink-2); margin-top: var(--s1); overflow-wrap: anywhere } #always { display: flex; gap: var(--s2); align-items: center; margin-top: var(--s3); color: var(--ink-2); font-size: var(--text-sm) } #always input { accent-color: var(--accent) }
 /* On a phone, what only the computer can do is not shown. */
@@ -133,6 +133,7 @@ form.add .seg { align-self: center } small { color: var(--ink-3); font-size: var
   <div class="field" data-pc><span>Subtitles in videos</span><div class="seg" id="subs"></div></div>
   <div class="field" id="phone" data-pc><span>Use on your phone</span><div class="seg"><button>Off</button><button>On</button></div><div class="scan" hidden><svg aria-label="Code to scan with your phone"></svg><p>Scan this with your phone’s camera, on the same Wi-Fi. Then add links and save finished files from there. Only turn it on in networks you trust.</p></div></div>
   <div class="field" id="nearby" data-pc><span>Visible to devices nearby<br><small id="myname"></small></span><div class="seg"><button>Off</button><button>On</button></div></div>
+  <label class="field"><span>Language</span><select id="lang"></select></label>
   <div class="field"><span>Appearance</span><div class="seg" id="mode"></div></div>
   <div class="field"><span>Theme<br><small id="tname"></small></span><div class="themes" id="themes"></div></div>
 </div></dialog>
@@ -174,6 +175,18 @@ const svg = d => { const s = document.createElementNS('http://www.w3.org/2000/sv
 const size = n => { n = +n || 0; for (const [u, d] of [['GB', 1e9], ['MB', 1e6], ['KB', 1e3]]) if (n >= d) return (n / d < 10 ? (n / d).toFixed(1) : Math.round(n / d)) + ' ' + u; return n + ' B' };
 const span = s => s < 60 ? Math.max(1, Math.round(s)) + ' sec' : s < 3600 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min';
 
+// The words of the page in the reader's language: ui/words.json holds every language in the same order, English first.
+const said = {}, T = (s, ...a) => (said[s] ?? s).replace(/\{(\d)\}/g, (_, n) => a[n]);
+function speak(words) {
+  const codes = Object.keys(words), mine = keep.get('lang', '') || navigator.languages.map(l => l.split('-')[0]).find(l => codes.includes(l)) || 'en', pick = $('#lang');
+  words.en.forEach((w, n) => said[w] = words[mine]?.[n] ?? w);
+  root.lang = mine; root.dir = mine === 'ar' ? 'rtl' : 'ltr';
+  for (const c of codes) pick.append(el('option', { value: c, textContent: new Intl.DisplayNames([c], { type: 'language' }).of(c), selected: c === mine }));
+  pick.onchange = () => { keep.set('lang', pick.value); location.reload() };
+  if (mine === 'en') return;
+  for (const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); w.nextNode();) { const v = w.currentNode.data.trim(); if (said[v] && !/SCRIPT|OPTION/.test(w.currentNode.parentNode.tagName)) w.currentNode.data = w.currentNode.data.replace(v, () => said[v]) }
+  for (const e of document.querySelectorAll('[title], [placeholder], [aria-label]')) for (const a of ['title', 'placeholder', 'aria-label']) { const v = e.getAttribute(a); if (said[v]) e.setAttribute(a, said[v]) }
+}
 let state = { items: [], settings: {} };
 // Running first, then what needs a decision, then history. No filters needed.
 const groups = [['', ['active', 'paused', 'waiting']], ['Needs you', ['failed']], ['Finished', ['done']]].map(([title, states]) => {
@@ -185,20 +198,20 @@ groups[1].h.append(el('span', { textContent: 'Needs you' }));
 
 function meta(i) {
   const m = [], add = (t, c) => t && m.push(el('span', { textContent: t, className: c || '' })), reused = i.reused_bytes || 0;
-  if (i.text != null) return add(i.to ? 'To ' + i.to : 'From ' + i.from), m;
-  if (i.link) return add(size(i.size)), add(i.away ? 'Offline. It works again when you are back online' : i.times ? `Downloaded ${i.times === 1 ? 'once' : i.times + ' times'}` : 'Works while this app is open'), m;
-  if (i.state !== 'failed') add(i.to ? 'To ' + i.to : i.from && 'From ' + i.from);
-  if (i.to && i.state === 'active' && !i.done) return add(i.pin ? `Waiting for a yes there. Both show ${i.pin}` : 'Waiting for a yes there'), m;
+  if (i.text != null) return add(i.to ? T('To {0}', i.to) : T('From {0}', i.from)), m;
+  if (i.link) return add(size(i.size)), add(i.away ? T('Offline. It works again when you are back online') : i.times ? T('Downloaded {0}×', i.times) : T('Works while this app is open')), m;
+  if (i.state !== 'failed') add(i.to ? T('To {0}', i.to) : i.from && T('From {0}', i.from));
+  if (i.to && i.state === 'active' && !i.done) return add(T('Waiting for a yes there')), add(i.pin && T('Both show {0}', i.pin)), m;
   if (i.state === 'active') {
-    if (!i.total && !i.done) add('Starting');
-    else { add(i.total ? `${size(i.done)} of ${size(i.total)}` : size(i.done)); add(i.bytes_per_second && size(i.bytes_per_second) + '/s'); add(i.seconds_left != null && i.bytes_per_second > 1000 && span(i.seconds_left) + ' left') }
-  } else if (i.state === 'waiting') add(state.asleep && !i.now ? 'Starts tonight, after 1 o’clock' : 'Waiting');
-  else if (i.state === 'paused') add('Paused' + (i.total ? ` at ${Math.floor((i.done || 0) / i.total * 100)}%` : ''));
-  else if (i.state === 'failed') add(i.error || 'Failed', 'bad');
+    if (!i.total && !i.done) add(T('Starting'));
+    else { add(i.total ? T('{0} of {1}', size(i.done), size(i.total)) : size(i.done)); add(i.bytes_per_second && size(i.bytes_per_second) + '/s'); add(i.seconds_left != null && i.bytes_per_second > 1000 && T('{0} left', span(i.seconds_left))) }
+  } else if (i.state === 'waiting') add(T(state.asleep && !i.now ? 'Starts tonight, after 1 o’clock' : 'Waiting'));
+  else if (i.state === 'paused') add(T('Paused') + (i.total ? ` · ${Math.floor((i.done || 0) / i.total * 100)}%` : ''));
+  else if (i.state === 'failed') add(i.error || T('Failed'), 'bad');
   else {
     add(size(i.size));
-    if (reused > i.size / 100) add(reused === i.size ? 'Already on this computer' : `Only ${size(i.network_bytes)} downloaded`, 'hi');
-    if (i.verified_against) add('Verified', 'good');
+    if (reused > i.size / 100) add(reused === i.size ? T('Already on this computer') : T('Only {0} downloaded', size(i.network_bytes)), 'hi');
+    if (i.verified_against) add(T('Verified'), 'good');
     if (i.note) add(i.note, 'bad');
   }
   return m;
@@ -207,24 +220,24 @@ const act = (i, action) => window.droid && ['open', 'folder'].includes(action) ?
 // A page that is not https, like the one a phone opens, has no clipboard of its own.
 async function copy(t) {
   try { await navigator.clipboard.writeText(t) } catch { const x = el('textarea', { value: t, style: 'position:fixed;opacity:0' }); (document.querySelector('dialog[open]') || document.body).append(x); x.select(); const ok = document.execCommand('copy'); x.remove(); if (!ok) return note('The browser did not allow copying') }
-  note('Copied');
+  note(T('Copied'));
 }
-const copier = i => { const x = el('button', { className: 'icon', title: 'Copy', onclick: () => copy(i.text) }, svg('copy')); x.setAttribute('aria-label', 'Copy: ' + i.name); return x };
+const copier = i => { const x = el('button', { className: 'icon', title: T('Copy'), onclick: () => copy(i.text) }, svg('copy')); x.setAttribute('aria-label', 'Copy: ' + i.name); return x };
 const rows = new Map();
 function row(i) {
   let r = rows.get(i.id);
   if (!r) { r = { li: el('li'), name: el('div', { className: 'name' }), meta: el('div', { className: 'meta' }), acts: el('div', { className: 'acts' }), bar: el('div', { className: 'bar' }, el('i')), files: el('ul', { className: 'files', hidden: true }) }; r.li.append(el('div', { style: 'min-width:0' }, r.name, r.meta), r.acts, r.bar, r.files); rows.set(i.id, r) }
   r.name.textContent = i.name; r.name.title = i.url;
   if (i.text != null) r.name.title = i.text;
-  else if (i.state === 'done' && !i.to) { r.name.role = 'button'; r.name.tabIndex = 0; r.name.style.cursor = 'pointer'; r.name.title = 'Open'; r.name.onclick = () => act(i, 'open'); r.name.onkeydown = e => e.key === 'Enter' && act(i, 'open') } r.meta.replaceChildren(...meta(i));
+  else if (i.state === 'done' && !i.to) { r.name.role = 'button'; r.name.tabIndex = 0; r.name.style.cursor = 'pointer'; r.name.title = T('Open'); r.name.onclick = () => act(i, 'open'); r.name.onkeydown = e => e.key === 'Enter' && act(i, 'open') } r.meta.replaceChildren(...meta(i));
   const many = i.files?.length > 1 && !state.phone && ['active', 'paused'].includes(i.state), key = i.state + many + (i.state === 'waiting' && state.asleep && !i.now);
   if (!many) r.files.hidden = true;
   if (r.state !== key) {
     const had = r.acts.contains(document.activeElement);
     r.li.dataset.state = i.state; r.state = key;
     const b = (a, label, icon = a, quiet = '') => { const x = el('button', { className: 'icon ' + quiet, title: label, onclick: () => act(i, a) }, svg(icon)); x.setAttribute('aria-label', `${label}: ${i.name}`); return x };
-    const pick = many && el('button', { className: 'icon', title: 'Choose files', onclick: () => choose(i.id, r) }, svg('list')); if (pick) pick.setAttribute('aria-label', 'Choose files: ' + i.name);
-    r.acts.replaceChildren(...(pick ? [pick] : []), ...{ active: [...(i.link ? [copier({ text: i.link, name: i.name })] : []), i.url ? b('pause', 'Pause') : b('pause', 'Stop', 'remove')], waiting: state.asleep && !i.now ? [b('resume', 'Start now')] : [b('pause', 'Pause')], paused: [b('resume', 'Resume')], failed: [b('resume', 'Try again', 'retry')], done: i.text != null ? [copier(i)] : i.to && !state.phone ? [] : state.phone ? [b('save', 'Save to this phone', 'active')] : [b('folder', 'Show in folder', 'folder', 'quiet')] }[i.state] || [], ...(state.phone || !i.url && i.state === 'active' ? [] : [b('remove', 'Remove from list', 'remove', 'quiet')]));
+    const pick = many && el('button', { className: 'icon', title: T('Choose files'), onclick: () => choose(i.id, r) }, svg('list')); if (pick) pick.setAttribute('aria-label', 'Choose files: ' + i.name);
+    r.acts.replaceChildren(...(pick ? [pick] : []), ...{ active: [...(i.link ? [copier({ text: i.link, name: i.name })] : []), i.url ? b('pause', T('Pause')) : b('pause', T('Stop'), 'remove')], waiting: state.asleep && !i.now ? [b('resume', T('Start now'))] : [b('pause', T('Pause'))], paused: [b('resume', T('Resume'))], failed: [b('resume', T('Try again'), 'retry')], done: i.text != null ? [copier(i)] : i.to && !state.phone ? [] : state.phone ? [b('save', T('Save to this phone'), 'active')] : [b('folder', T('Show in folder'), 'folder', 'quiet')] }[i.state] || [], ...(state.phone || !i.url && i.state === 'active' ? [] : [b('remove', T('Remove from list'), 'remove', 'quiet')]));
     if (had) r.acts.firstChild.focus();
   }
   r.bar.hidden = !['active', 'paused'].includes(i.state) || !i.total;
@@ -241,7 +254,7 @@ function choose(id, r) {
 }
 function draw() {
   document.body.classList.toggle('phone', !!state.phone); $('#phone').hidden = $('[data-pick=dir]').hidden = !!window.droid;
-  document.querySelectorAll('.scan').forEach(s => s.hidden = !state.door); [...$('#nearby .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.nearby?.on)); $('#myname').textContent = state.nearby ? `as “${state.nearby.name}”, for LocalSend and Quick Share too` : ''; around(); [...$('#phone .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.door));
+  document.querySelectorAll('.scan').forEach(s => s.hidden = !state.door); [...$('#nearby .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.nearby?.on)); $('#myname').textContent = state.nearby ? T('as “{0}”, for LocalSend and Quick Share too', state.nearby.name) : ''; around(); [...$('#phone .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.door));
   if (state.qr) for (const s of document.querySelectorAll('.scan svg')) { const n = state.qr.size + 6; if (s.dataset.for !== state.door) { s.dataset.for = state.door; s.setAttribute('viewBox', `-3 -3 ${n} ${n}`); s.innerHTML = `<path d="${state.qr.path}"/>` } }
   for (const g of groups) {
     const want = state.items.filter(i => g.states.includes(i.state)).sort((a, b) => g.title && b.id - a.id).map(row); // running ones never change places
@@ -251,9 +264,9 @@ function draw() {
   }
   const ids = new Set(state.items.map(i => i.id)); for (const id of rows.keys()) if (!ids.has(id)) rows.delete(id);
   const saved = state.items.reduce((t, i) => t + (i.state === 'done' && i.reused_bytes || 0), 0), n = state.items.filter(i => i.state === 'active').length;
-  groups[2].h.firstChild.textContent = 'Finished' + (saved ? ` · ${size(saved)} you didn’t download again` : '');
-  const bare = !state.items.length; document.body.classList.toggle('bare', bare); $('#dog').toggleAttribute('hidden', !bare || racing); $('#url').placeholder = bare ? 'Throw me a link' : 'Paste a link'; busy = n > 0 || racing && ['warm', 'race'].includes(race?.phase);
-  document.title = n ? `${n} downloading – Superfetcher` : 'Superfetcher';
+  groups[2].h.firstChild.textContent = T('Finished') + (saved ? ' · ' + T('{0} you didn’t download again', size(saved)) : '');
+  const bare = !state.items.length; document.body.classList.toggle('bare', bare); $('#dog').toggleAttribute('hidden', !bare || racing); $('#url').placeholder = T(bare ? 'Throw me a link' : 'Paste a link'); busy = n > 0 || racing && ['warm', 'race'].includes(race?.phase);
+  document.title = n ? T('{0} downloading', n) + ' – Superfetcher' : 'Superfetcher';
 }
 // The race. Everything shown is worked out from the raw times, the same way for every tool.
 let race = null, racing = false, rounds = 1, rnext;
@@ -325,15 +338,15 @@ $('#rcopy').onclick = () => {
 let lost = false, next, busy = false;
 async function poll() {
   clearTimeout(next);
-  try { state = await api('state'); if (lost) note('Connected again'); lost = false; draw() }
-  catch (e) { if (!lost) note(/address/.test(e.message) ? e.message : 'Superfetcher is not running. Start it again to continue.'); lost = true }
+  try { state = await api('state'); lost = false; draw() }
+  catch (e) { if (!lost) note(/address/.test(e.message) ? e.message : T('Superfetcher is not running. Start it again to continue.')); lost = true }
   if (!demo) next = setTimeout(poll, lost ? 2000 : document.hidden ? 3000 : $('#near').open ? 600 : state.items.some(i => ['active', 'waiting'].includes(i.state)) ? 500 : 1500);
 }
 async function addText(text) {
   const urls = (text.match(/\S+/g) || []).map(u => /^(https?:\/\/|s?ftps?:\/\/|magnet:)/i.test(u) ? u : /^[\w-]+(\.[\w-]+)+\/\S+/.test(u) ? 'https://' + u : null).filter(Boolean);
-  if (!urls.length && state.phone && text.trim()) return api('text', { text: text.trim() }).then(() => { note('Sent to the computer'); poll(); return true }, e => { note(e.message); return false });
-  if (!urls.length) return note('That does not look like a link'), false;
-  try { const audio = !$('#kind').hidden && $('#kind').lastChild.getAttribute('aria-pressed') === 'true', r = await api('add', { items: urls.map(url => ({ url, audio })) }); if (r.added > 1) note(r.added + ' links added'); poll(); return true } catch (e) { note(e.message); return false }
+  if (!urls.length && state.phone && text.trim()) return api('text', { text: text.trim() }).then(() => { note(T('Sent to the computer')); poll(); return true }, e => { note(e.message); return false });
+  if (!urls.length) return note(T('That does not look like a link')), false;
+  try { const audio = !$('#kind').hidden && $('#kind').lastChild.getAttribute('aria-pressed') === 'true', r = await api('add', { items: urls.map(url => ({ url, audio })) }); if (r.added > 1) note(T('Links added: {0}', r.added)); poll(); return true } catch (e) { note(e.message); return false }
 }
 $('#add').onsubmit = async e => { e.preventDefault(); if (await addText($('#url').value)) { $('#url').value = ''; $('#url').oninput() } };
 // Asked only when it matters: for links to the big video sites.
@@ -348,7 +361,7 @@ const put = (path, file) => demo ? 0 : fetch('/api/' + path, { method: 'POST', h
 function choice(list) {
   chosen = [...list].map(f => f.file ? f : { file: f, name: f.webkitRelativePath || f.name }).filter(f => f.file.size || f.file.type || f.name.includes('.'));
   if (!chosen.length) return;
-  if (state.phone) return (async () => { for (const c of chosen) try { await put(`put?name=${encodeURIComponent(c.file.name)}`, c.file); poll() } catch (e) { return note(e.message) } note('Sent') })();
+  if (state.phone) return (async () => { for (const c of chosen) try { await put(`put?name=${encodeURIComponent(c.file.name)}`, c.file); poll() } catch (e) { return note(e.message) } note(T('Sent')) })();
   openNear();
 }
 // Files or text that another app on this phone shared with us.
@@ -366,12 +379,12 @@ function openNear() {
 function around() {
   const near = state.nearby; if (!near) return;
   const all = near.peers || [], total = chosen.reduce((t, c) => t + c.file.size, 0);
-  $('#what').textContent = chosen.length ? (chosen.length === 1 ? chosen[0].name : chosen.length + ' files') + ', ' + size(total) : 'What do you want to send?';
+  $('#what').textContent = chosen.length ? (chosen.length === 1 ? chosen[0].name : T('Files: {0}', chosen.length)) + ', ' + size(total) : T('What do you want to send?');
   $('#alone').hidden = all.length > 0;
   const key = JSON.stringify([all]); if ($('#peers').dataset.key !== key) { $('#peers').dataset.key = key;
     $('#peers').replaceChildren(...all.map(p => { const b = el('button', { className: 'peer', onclick: () => give(p) }, svg(p.kind === 'mobile' ? 'mobile' : 'desktop'), el('span', {}, p.name, el('small', { textContent: p.app || p.address }))); return el('li', {}, b) })) }
   const a = near.ask; if (a && $('#ask').dataset.id != a.id) {
-    $('#ask').dataset.id = a.id; $('#who').textContent = `${a.from} wants to send you`; $('#offer').textContent = `${a.what}${a.count > 1 && !/^\d+ files$/.test(a.what) ? `, ${a.count} files` : ''}, ${size(a.size)}${a.pin ? `. The other device should show ${a.pin}.` : ''}`; $('#always').hidden = !a.sure; $('#always input').checked = false;
+    $('#ask').dataset.id = a.id; $('#who').textContent = T('{0} wants to send you', a.from); $('#offer').textContent = `${a.what}${a.count > 1 && !/^\d+ files$/.test(a.what) ? ', ' + T('Files: {0}', a.count) : ''}, ${size(a.size)}${a.pin ? '. ' + T('The other device should show {0}.', a.pin) : ''}`; $('#always').hidden = !a.sure; $('#always input').checked = false;
     if (!$('#ask').open) $('#ask').showModal();
   } else if (!a && $('#ask').open) $('#ask').close();
 }
@@ -379,7 +392,7 @@ async function give(p) {
   if (!chosen.length && !words()) return $('#words').hidden ? $('#files').click() : $('#words').focus();
   const list = chosen, key = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), stage = async () => { for (const [n, c] of list.entries()) c.uri ? droid.stage(key, n, c.uri) : await put(`stage?key=${key}&n=${n}`, c.file) };
   const body = { to: p ? p.id : 'web', text: words(), key, files: list.map(c => ({ name: c.name, size: c.file.size, modified: c.file.lastModified })) };
-  try { if (p) { const r = await api('send', body); if (r.link) copy(r.link); chosen = []; $('#near').close(); poll(); await stage() } else { await stage(); await api('send', body); chosen = []; note('Ready to save on the phone') } poll() } catch (e) { note(e.message) }
+  try { if (p) { const r = await api('send', body); if (r.link) copy(r.link); chosen = []; $('#near').close(); poll(); await stage() } else { await stage(); await api('send', body); chosen = []; note(T('Ready to save on the phone')) } poll() } catch (e) { note(e.message) }
 }
 $('#give').onclick = () => state.phone ? $('#files').click() : openNear();
 $('#near').onclick = e => { const k = e.target.dataset?.pick; if (k === 'text') { $('#words').hidden = !$('#words').hidden; $('#words').focus() } else if (k) $(k === 'dir' ? '#dirs' : '#files').click(); else if (e.target === $('#near') || e.target.closest('[data-close]')) $('#near').close() };
@@ -450,11 +463,12 @@ for (const [v, t] of [['', 'Stay on'], ['sleep', 'Sleep'], ['off', 'Shut down']]
 const once = () => { document.querySelectorAll('#after button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.after || ''))); [['#atonce', 'at_once'], ['#limit', 'limit'], ['#quality', 'quality'], ['#subs', 'subs'], ['#night', 'night'], ['#sort', 'sort'], ['#unpack', 'unpack']].forEach(([s, k]) => document.querySelectorAll(s + ' button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === +(state.settings[k] || 0)))) };
 $('#phone .seg').onclick = e => e.target.matches('button') && api('phone', { on: e.target === $('#phone .seg').lastChild }).then(poll, e => note(e.message));
 $('#gear').onclick = () => { $('#dir').value = state.settings.dir || ''; once(); $('#settings').showModal() };
-$('#dir').onchange = () => api('settings', { dir: $('#dir').value }).then(() => { note('Saved'); poll() }, e => { note(e.message); $('#dir').value = state.settings.dir });
+$('#dir').onchange = () => api('settings', { dir: $('#dir').value }).then(() => { note(T('Saved')); poll() }, e => { note(e.message); $('#dir').value = state.settings.dir });
 $('#settings').onclick = e => { if (e.target === $('#settings') || e.target.closest('[data-close]')) $('#settings').close() };
 (async () => {
   themes = window.THEMES || await (await fetch('themes.json')).json();
   for (const id in themes) { const b = el('button', { className: 'theme', onclick: () => { theme = id; keep.set('theme', id); paint() } }); b.title = themes[id].name; b.setAttribute('aria-label', themes[id].name); b.dataset.id = id; $('#themes').append(b) }
+  try { speak(window.WORDS || await (await fetch('words.json')).json()) } catch {}
   paint(); poll();
 })();
 </script>
