@@ -5,7 +5,7 @@ $name = 'superfetcher-x86_64-pc-windows-msvc.zip'
 Compress-Archive target\quick\superfetcher.exe "$d\$name" -Force
 "$((Get-FileHash "$d\$name").Hash.ToLower())  $name" | Set-Content "$d\SHA256SUMS"
 $b = New-Object byte[] 3000000; (New-Object Random).NextBytes($b); [IO.File]::WriteAllBytes("$d\linked.bin", $b)
-Start-Process python -ArgumentList '-m','http.server','8125','--bind','127.0.0.1' -WorkingDirectory $d -WindowStyle Hidden; Start-Sleep 3
+Start-Process python -ArgumentList '-m','http.server','8125','--bind','127.0.0.1' -WorkingDirectory $d -WindowStyle Hidden; foreach ($i in 1..30) { try { $null = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8125/SHA256SUMS; break } catch { Start-Sleep 1 } }
 $env:SUPERFETCHER_FROM = 'http://127.0.0.1:8125'
 Get-Content install.ps1 -Raw | Invoke-Expression
 if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\Superfetcher.lnk")) { throw 'Not in the Start menu' }
