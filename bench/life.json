@@ -1,0 +1,176 @@
+{
+ "situations": {
+  "plain": "Nothing goes wrong",
+  "killed": "The computer loses power halfway",
+  "outage": "Wi-Fi drops out for 6 seconds",
+  "drops": "The server hangs up every 1.5 MB",
+  "silent": "One connection goes quiet and stays quiet",
+  "busy": "The server refuses more than 3 connections",
+  "noresume": "The server cannot resume",
+  "swapped": "The file is replaced while downloading",
+  "again": "An older file with the same name is already there",
+  "damaged": "The file arrives damaged, and a checksum is published beside it"
+ },
+ "runs": [
+  {
+   "tool": "Superfetcher",
+   "situation": "plain",
+   "verdict": "right",
+   "seconds": 4.2,
+   "sent": 16000000,
+   "runs": 1
+  },
+  {
+   "tool": "MDM",
+   "situation": "plain",
+   "verdict": "right",
+   "seconds": 4.1,
+   "sent": 16081920,
+   "runs": 1
+  },
+  {
+   "tool": "Superfetcher",
+   "situation": "killed",
+   "verdict": "right",
+   "seconds": 4.7,
+   "sent": 17049336,
+   "runs": 2
+  },
+  {
+   "tool": "MDM",
+   "situation": "killed",
+   "verdict": "right",
+   "seconds": 5.5,
+   "sent": 20543040,
+   "runs": 2
+  },
+  {
+   "tool": "Superfetcher",
+   "situation": "outage",
+   "verdict": "right",
+   "seconds": 9.9,
+   "sent": 16000000,
+   "runs": 1
+  },
+  {
+   "tool": "MDM",
+   "situation": "outage",
+   "verdict": "right",
+   "seconds": 8.9,
+   "sent": 16081984,
+   "runs": 1
+  },
+  {
+   "tool": "Superfetcher",
+   "situation": "drops",
+   "verdict": "right",
+   "seconds": 4.2,
+   "sent": 16000000,
+   "runs": 1
+  },
+  {
+   "tool": "MDM",
+   "situation": "drops",
+   "verdict": "right",
+   "seconds": 4.1,
+   "sent": 16081920,
+   "runs": 1
+  },
+  {
+   "tool": "Superfetcher",
+   "situation": "silent",
+   "verdict": "right",
+   "seconds": 4.8,
+   "sent": 16000000,
+   "runs": 1
+  },
+  {
+   "tool": "MDM",
+   "situation": "silent",
+   "verdict": "right",
+   "seconds": 4.7,
+   "sent": 16901120,
+   "runs": 1
+  },
+  {
+   "tool": "Superfetcher",
+   "situation": "busy",
+   "verdict": "right",
+   "seconds": 4.2,
+   "sent": 16000000,
+   "runs": 1
+  },
+  {
+   "tool": "MDM",
+   "situation": "busy",
+   "verdict": "right",
+   "seconds": 4.4,
+   "sent": 16278528,
+   "runs": 1
+  },
+  {
+   "tool": "Superfetcher",
+   "situation": "noresume",
+   "verdict": "right",
+   "seconds": 4.3,
+   "sent": 16000000,
+   "runs": 1
+  },
+  {
+   "tool": "MDM",
+   "situation": "noresume",
+   "verdict": "right",
+   "seconds": 4.5,
+   "sent": 16491520,
+   "runs": 1
+  },
+  {
+   "tool": "MDM",
+   "situation": "swapped",
+   "verdict": "right",
+   "seconds": 4.1,
+   "sent": 16081920,
+   "runs": 1
+  },
+  {
+   "tool": "Superfetcher",
+   "situation": "swapped",
+   "verdict": "right",
+   "seconds": 8.9,
+   "sent": 22820912,
+   "runs": 2
+  },
+  {
+   "tool": "MDM",
+   "situation": "again",
+   "verdict": "right",
+   "seconds": -0.0,
+   "sent": 16081920,
+   "runs": 1
+  },
+  {
+   "tool": "Superfetcher",
+   "situation": "again",
+   "verdict": "right",
+   "seconds": 4.2,
+   "sent": 16000000,
+   "runs": 1
+  },
+  {
+   "tool": "Superfetcher",
+   "situation": "damaged",
+   "verdict": "right",
+   "seconds": 4.2,
+   "sent": 16000000,
+   "runs": 1
+  },
+  {
+   "tool": "MDM",
+   "situation": "damaged",
+   "verdict": "WRONG FILE",
+   "seconds": 4.1,
+   "sent": 16081920,
+   "runs": 1
+  }
+ ]
+}

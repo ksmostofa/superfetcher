@@ -137,7 +137,7 @@ def play(tool, mode):
     cmd = kit.TOOLS[tool](f'http://127.0.0.1:{srv.server_port}/file.zip', out, 'file.zip')
     if mode == 'again':
         pathlib.Path(out, 'file.zip').write_bytes(SMALL)
-    start, code, runs, opening = time.monotonic(), None, 0, 0
+    start, clock, code, runs, opening = time.monotonic(), time.time(), None, 0, 0
     # A person tries again, but not for ever.
     while runs < 5 and time.monotonic() - start < 75:
         if runs and code is not None:
@@ -172,6 +172,8 @@ def play(tool, mode):
         if hint:
             cmd = [cmd[0], *hint[1].split()]
     secs = time.monotonic() - start - opening
+    if tool == 'MDM' and code == 0 and mode != 'again':
+        secs = min(secs, os.stat(out + '/file.zip').st_ctime - clock)  # it says so up to half a second later
     # Saving beside an existing file, as file.zip.1 say, is as good as replacing it.
     found = [f.read_bytes() for f in pathlib.Path(out).iterdir() if f.is_file()]
     right = any(b in (OLD, NEW) if mode == 'swapped' else b == NEW for b in found)

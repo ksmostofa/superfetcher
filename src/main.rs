@@ -6,8 +6,10 @@ mod ftp;
 mod index;
 mod mcp;
 mod metalink;
+mod nearby;
 mod net;
 mod race;
+mod share;
 mod torrent;
 mod ui;
 mod util;
@@ -22,7 +24,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::exit,
-    sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::SeqCst}},
+    sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst}},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -37,6 +39,8 @@ Takes links to files, pages with a video (with yt-dlp installed), magnet links,
 
   superfetcher URL...              save into the current folder
   superfetcher URL -o FILE         save to an exact path, replacing it only on success
+  superfetcher send FILE...        send to a phone or computer nearby (LocalSend works too)
+  superfetcher receive             get files from one
   superfetcher app                 open the app (--no-open only prints its address)
   superfetcher setup               add it to your app menu and browser
   superfetcher race                race the downloaders on this computer (--quick, --trouble, --json)
@@ -253,6 +257,13 @@ fn main() {
         Some("mcp") => return mcp::run(),
         Some("race") => {
             if let Err(f) = race::cli(&args[1..]) {
+                eprintln!("{}", f.msg);
+                exit(f.code);
+            }
+            return;
+        }
+        Some(job @ ("send" | "receive" | "nearby")) => {
+            if let Err(f) = share::cli(job, &args[1..]) {
                 eprintln!("{}", f.msg);
                 exit(f.code);
             }
@@ -695,6 +706,17 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
             over.store(true, SeqCst);
             if let Err(f) = r {
                 let _ = save.join();
+                // What we have belongs to a file that is gone. Nobody can do more about it than start over.
+                static AGAIN: AtomicU32 = AtomicU32::new(0);
+                if f.msg == fetch::CHANGED && AGAIN.fetch_add(1, SeqCst) < 2 {
+                    let _ = fs::remove_file(&notes);
+                    // A new file, because connections that are still closing may write to this one.
+                    if file.unlock().is_ok() && fs::remove_file(&part).is_ok() {
+                        ui.say("The file changed on the server, so this starts over with the new one.");
+                        drop((job, file, ui));
+                        return get(net, url, o);
+                    }
+                }
                 let pct = job.done().total() * 100 / size;
                 ui.say(&format!("Paused at {pct}%. Run it again to continue."));
                 return Err(f);

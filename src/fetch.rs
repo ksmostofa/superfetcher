@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The server has another file now than when we began.
+pub const CHANGED: &str = "The file changed on the server during the download. Run it again to start over";
 const EXPIRED: &str = "This link no longer works. Paste a new one to continue where it stopped";
 
 const MAX_PIECE: u64 = 256 << 20;
@@ -170,7 +172,9 @@ impl Job {
                 });
             }
         }
-        let mut seen = (Instant::now(), 0);
+        let begun = Instant::now();
+        let mut look = self.s.lock().unwrap().active.contains_key(&0);
+        let mut seen = (begun, 0);
         let mut tuner = Tuner { since: Instant::now(), mark: None, last: 0., before: None, rest: Duration::ZERO, kept: false, refusals: 0 };
         loop {
             {
@@ -206,6 +210,15 @@ impl Job {
                     s.recent = (s.recent + now) / 2.;
                     s.peak = s.peak.max(s.recent);
                     seen = (Instant::now(), s.net);
+                }
+                // On a short line a free connection doubles its speed every round trip. One that
+                // has not after four is being held back by the server. The tuner would find out, but
+                // a small file is over by then.
+                if look && begun.elapsed().as_secs_f64() > (s.wait() * 4.).max(0.1) {
+                    look = false;
+                    if s.wait() < 0.05 && s.active.get(&0).is_some_and(|a| a.pos - a.from < 110_000) {
+                        s.spread();
+                    }
                 }
                 tuner.step(&mut s, self.size);
                 let left = self.size - s.done.total();
@@ -260,7 +273,7 @@ impl Job {
             206 if content_range(&o.res) == Some((a, self.size)) => self.copy(id, Box::new(o.res.into_body().into_reader())),
             206 | 200 | 416 => Err(Trouble::Fatal(Fail {
                 code: NETWORK,
-                msg: "The file changed on the server during the download. Run it again to start over".into(),
+                msg: CHANGED.into(),
             })),
             429 | 503 => {
                 let secs = header(&o.res, "retry-after").and_then(|v| v.parse().ok()).unwrap_or(1u64);
@@ -330,6 +343,8 @@ impl Job {
     /// Records how a piece ended. False means this thread must stop.
     /// A failure slows down only the connection that failed.
     fn settle(&self, id: u64, r: Result<(), Trouble>, failures: &mut u32) -> bool {
+        // Nobody gets anything: the line or the server is gone, not just this connection.
+        let mut gone = false;
         let pause = {
             let mut s = self.s.lock().unwrap();
             if !s.active.contains_key(&id) {
@@ -362,7 +377,9 @@ impl Job {
                     if s.moved.elapsed() > PATIENCE {
                         s.fatal = Some(Fail { code: NETWORK, msg });
                     }
-                    Duration::from_millis(50 << (*failures).min(6))
+                    gone = s.moved.elapsed() > Duration::from_millis(500);
+                    // Ask often then, so the download goes on the moment it is back.
+                    Duration::from_millis(if gone { 400 } else { 50 << (*failures).min(6) })
                 }
             }
         };
@@ -370,7 +387,7 @@ impl Job {
         while begun.elapsed() < pause && !STOP.load(SeqCst) {
             {
                 let s = self.s.lock().unwrap();
-                if s.done.total() >= self.size || s.fatal.is_some() || s.workers > s.target {
+                if s.done.total() >= self.size || s.fatal.is_some() || s.workers > s.target || gone && s.moved > begun {
                     break;
                 }
             }
@@ -473,6 +490,25 @@ impl State {
         self.next += 1;
         self.active.insert(id, Active { pos: a, end: b, start: now, from: a, moved: now, copied: false });
         id
+    }
+
+    /// Twice the connections, now: everyone hands over half of what they have left.
+    fn spread(&mut self) {
+        self.target = (self.target * 2).min(16).max(self.target).min(self.ceiling);
+        self.least = 64 << 10;
+        let trip = self.wait();
+        if !self.todo.is_empty() {
+            return; // there is enough for the new ones already
+        }
+        for a in self.active.values_mut().filter(|a| a.end - a.pos > 128 << 10) {
+            // The new one needs about three round trips to get going.
+            let mid = a.pos + (a.end - a.pos) / 2 + (a.speed() * trip * 1.5) as u64;
+            if mid + (32 << 10) < a.end {
+                self.todo.push((mid, a.end));
+                a.end = mid;
+            }
+        }
+        self.todo.sort_by(|x, y| y.cmp(x));
     }
 
     fn release(&mut self, id: u64) {

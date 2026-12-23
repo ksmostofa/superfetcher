@@ -25,6 +25,7 @@ USEFUL = 1448 / 1514  # what is left of a packet after the addresses
 DOC = 2_000_000
 HOST, URL = '10.77.0.1', 'http://10.77.0.1:8000/'
 WINDOWS = ('Chrome', 'FDM', 'IDM')  # apps that open first; only the download is timed
+LATE = ('MDM',)  # looks only twice a second whether it is done, so the moment its file got its name counts instead
 LIMIT = int(os.environ.get("LIM", 150))  # seconds, after which a person has given up
 
 
@@ -167,7 +168,7 @@ def run(tool, line, what, root, want):
     if tool in ('FDM', 'IDM'):  # they wait for ever if the computer has no way to the internet, so they are shown one that leads nowhere
         sh('ip -n sfb route replace default via 10.77.0.1')
     rx = lambda: int(subprocess.check_output(inside('sfb', 'cat', '/sys/class/net/sfb0/statistics/rx_bytes')))
-    before, begin, peak = rx(), time.monotonic(), 0
+    before, begin, clock, peak = rx(), time.monotonic(), time.time(), 0
     p = subprocess.Popen(inside('sfb', *tools.TOOLS[tool](URL + what, str(out), what)), env=env, cwd=root, start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=open(root / 'said', 'wb'), stderr=subprocess.STDOUT)
     use = None
@@ -190,6 +191,8 @@ def run(tool, line, what, root, want):
     said = (root / 'said').read_text(errors='replace')
     if tool in WINDOWS and (m := re.search(r'^seconds ([\d.]+)', said, re.M)):
         secs = float(m[1])
+    if tool in LATE and (out / what).exists():
+        secs = min(secs, (out / what).stat().st_ctime - clock)
     time.sleep(.3 + LINES[line][1] / 1000)
     sh('ip -n sfb route del default', check=False)
     used = (rx() - before) * USEFUL
@@ -198,7 +201,7 @@ def run(tool, line, what, root, want):
         print(f'  {tool}, {what}: failed after {secs:.0f} s, exit {p.returncode}: {said.strip()[-300:]}', flush=True)
     r = dict(line=line, what=what, tool=tool, ok=ok, seconds=round(secs, 3), ideal=round(ideal(line, what), 3), bytes=size(line, what), received=int(used),
              cpu_seconds=round(use.ru_utime + use.ru_stime, 2), memory_mb=round(peak, 1) if tool not in WINDOWS else None)
-    return r, end - secs, end
+    return r, begin if tool in LATE else end - secs, end
 
 
 def wipe(root):

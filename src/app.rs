@@ -48,7 +48,7 @@ pub fn home() -> PathBuf {
 }
 
 /// Only the owner may read these: they hold the token and download history.
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     let new = path.with_extension("new");
     let mut o = fs::OpenOptions::new();
     o.write(true).create(true).truncate(true);
@@ -314,7 +314,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
     g.save();
 }
 
-fn key() -> Res<String> {
+pub fn key() -> Res<String> {
     let mut seed = [0u8; 24];
     random(&mut seed)?;
     Ok(hex(&seed))
@@ -616,16 +616,7 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 fn random(buf: &mut [u8]) -> Res<()> {
-    #[cfg(unix)]
-    fs::File::open("/dev/urandom")?.read_exact(buf)?;
-    #[cfg(not(unix))]
-    for b in buf.chunks_mut(8) {
-        // Seeded by the operating system for every RandomState.
-        use std::hash::{BuildHasher, RandomState};
-        let v = RandomState::new().hash_one(now()).to_le_bytes();
-        b.copy_from_slice(&v[..b.len()]);
-    }
-    Ok(())
+    aws_lc_rs::rand::fill(buf).or_else(|_| fail(DISK, "This computer gives no random numbers"))
 }
 
 fn notify(title: &str, text: &str) {
