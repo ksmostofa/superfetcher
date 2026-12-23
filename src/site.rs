@@ -16,11 +16,46 @@ use std::{
 /// What the site has at this address, in yt-dlp's words. Err: why not. Ok(None): it does not know the site.
 pub fn look(url: &str, headers: &[(String, String)], any: bool) -> Res<Option<Value>> {
     let Some(mut c) = tools::ytdlp() else { return Ok(None) };
+    if let Some(b) = login() {
+        c.args(["--cookies-from-browser", &b]);
+    }
     c.args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--use-extractors", if any { "default" } else { "default,-generic" }]);
     for (k, v) in headers {
         c.args(["--add-headers", &format!("{k}:{v}")]);
     }
-    let mut child = c.args(["--", url]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (out, said) = answer(c.args(["--", url]))?;
+    match serde_json::from_slice::<Value>(&out) {
+        Ok(v) if v.is_object() => Ok(Some(v)),
+        _ if said.contains("No suitable extractor") || said.contains("Unsupported URL") => Ok(None),
+        _ => fail(NETWORK, why(&said)),
+    }
+}
+
+/// The browser whose logins may be used, if someone said so.
+fn login() -> Option<String> {
+    std::env::var("SUPERFETCHER_LOGIN").ok().filter(|b| BROWSERS.iter().any(|x| x.0 == b))
+}
+
+/// (what the tools call it, where it keeps its things: Linux, Mac, Windows)
+const BROWSERS: [(&str, &str, &str, &str); 7] = [
+    ("firefox", ".mozilla/firefox", "Library/Application Support/Firefox", "AppData/Roaming/Mozilla/Firefox"),
+    ("chrome", ".config/google-chrome", "Library/Application Support/Google/Chrome", "AppData/Local/Google/Chrome"),
+    ("brave", ".config/BraveSoftware", "Library/Application Support/BraveSoftware", "AppData/Local/BraveSoftware"),
+    ("edge", ".config/microsoft-edge", "Library/Application Support/Microsoft Edge", "AppData/Local/Microsoft/Edge"),
+    ("chromium", ".config/chromium", "Library/Application Support/Chromium", "AppData/Local/Chromium"),
+    ("vivaldi", ".config/vivaldi", "Library/Application Support/Vivaldi", "AppData/Local/Vivaldi"),
+    ("safari", "-", "Library/Safari", "-"),
+];
+
+/// Browsers on this computer.
+pub fn browsers() -> Vec<&'static str> {
+    if cfg!(target_os = "android") { return vec![] }
+    BROWSERS.iter().filter(|b| crate::app::home().join(if cfg!(windows) { b.3 } else if cfg!(target_os = "macos") { b.2 } else { b.1 }).is_dir()).map(|b| b.0).collect()
+}
+
+/// What a tool prints, and what it complains about.
+fn answer(c: &mut std::process::Command) -> Res<(Vec<u8>, String)> {
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let out = thread::spawn(move || { let mut b = vec![]; let _ = out.read_to_end(&mut b); b });
     let err = thread::spawn(move || { let mut b = vec![]; let _ = err.read_to_end(&mut b); String::from_utf8_lossy(&b).into_owned() });
@@ -33,12 +68,126 @@ pub fn look(url: &str, headers: &[(String, String)], any: bool) -> Res<Option<Va
         }
         thread::sleep(Duration::from_millis(20));
     }
-    let (out, said) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
-    match serde_json::from_slice::<Value>(&out) {
-        Ok(v) if v.is_object() => Ok(Some(v)),
-        _ if said.contains("No suitable extractor") || said.contains("Unsupported URL") => Ok(None),
-        _ => fail(NETWORK, why(&said)),
+    Ok((out.join().unwrap_or_default(), err.join().unwrap_or_default()))
+}
+
+/// The photos at this address, in full size. None: gallery-dl does not know such pages.
+fn photos(url: &str, login: Option<&str>) -> Res<Option<Vec<Value>>> {
+    let Some(mut c) = tools::gallery() else { return Ok(None) };
+    c.args(["--config-ignore", "-j", "--range", "1-200"]);
+    if let Some(b) = login {
+        c.args(["--cookies-from-browser", b]);
     }
+    let (out, said) = answer(c.args(["--", url]))?;
+    if said.contains("Unsupported URL") || said.contains("No suitable extractor") {
+        return Ok(None);
+    }
+    let all: Value = serde_json::from_slice(&out).unwrap_or_default();
+    let mut found = vec![];
+    for e in all.as_array().into_iter().flatten() {
+        if e[0] == -1 {
+            return fail(NETWORK, e[1]["message"].as_str().unwrap_or("").trim_matches('\'').to_string());
+        }
+        let (at, m) = (e[1].as_str().unwrap_or(""), &e[2]);
+        let ext = m["extension"].as_str().unwrap_or("").to_lowercase();
+        if e[0] != 3 || !at.starts_with("http") || !["jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "svg", "bmp", "tiff"].contains(&ext.as_str()) { continue }
+        let text = ["title", "content", "description", "caption"].iter().find_map(|k| m[k].as_str().filter(|t| !t.trim().is_empty()));
+        let by = [&m["author"]["name"], &m["user"]["name"], &m["username"], &m["uploader"], &m["pinner"]["username"]].into_iter().find_map(|v| v.as_str());
+        found.push(json!({"url": at, "ext": ext, "title": text, "by": by, "width": m["width"], "height": m["height"]}));
+    }
+    Ok(Some(found))
+}
+
+/// Pages that are often about photos.
+fn gallery(url: &str) -> bool {
+    let h = host(url).to_lowercase();
+    ["x.com", "twitter.com", "pinterest.", "pin.it", "instagram.com", "reddit.com", "redd.it", "tumblr.com", "flickr.com", "imgur.com", "bsky.app", "facebook.com", "threads.", "deviantart.com", "artstation.com", "unsplash.com", "pixiv.net", "vk.com", "weibo.", "behance.net", "linkedin.com"].iter().any(|k| h == *k || h.ends_with(&format!(".{k}")) || k.ends_with('.') && (h.starts_with(k) || h.contains(&format!(".{k}"))))
+}
+
+/// Everything there is to choose from at an address, for showing it: title, picture, sizes, photos.
+pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
+    let login = login.filter(|b| BROWSERS.iter().any(|x| x.0 == *b));
+    let film = || -> Res<Option<Value>> {
+        if let Some(i) = remembered(url).filter(|_| login.is_none()) { return Ok(Some(i)) }
+        tools::prepare(&Ui::new("", false, true)).or_else(|f| if tools::ytdlp().is_some() { Ok(()) } else { Err(f) })?;
+        let Some(mut c) = tools::ytdlp() else { return Ok(None) };
+        c.args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--use-extractors", "default,-generic"]);
+        if let Some(b) = login {
+            c.args(["--cookies-from-browser", b]);
+        }
+        let (out, said) = answer(c.args(["--", url]))?;
+        match serde_json::from_slice::<Value>(&out) {
+            Ok(v) if v.is_object() => { remember(url, &v); Ok(Some(v)) }
+            _ if said.contains("No suitable extractor") || said.contains("Unsupported URL") => Ok(None),
+            _ => fail(NETWORK, why(&said)),
+        }
+    };
+    let still = || tools::prepare_gallery().and_then(|_| photos(url, login));
+    let (info, stills) = if gallery(url) {
+        thread::scope(|s| {
+            let t = s.spawn(still);
+            (film(), t.join().unwrap_or(Ok(None)))
+        })
+    } else {
+        match film() {
+            Ok(None) if tools::gallery().is_some() => (Ok(None), still()),
+            i => (i, Ok(None)),
+        }
+    };
+    let pictures = stills.as_ref().ok().and_then(|s| s.clone()).unwrap_or_default();
+    let Some(info) = info.as_ref().ok().and_then(|i| i.clone()).filter(|i| i["_type"] == "playlist" || i["formats"].as_array().is_some_and(|f| !f.is_empty())).or_else(|| (!pictures.is_empty()).then(|| json!({}))) else {
+        return match (info, stills) {
+            (Ok(_), Ok(_)) => Ok(json!({"known": false})),
+            (Err(f), _) | (_, Err(f)) => {
+                if f.code == PAUSED { return Err(f) }
+                let low = f.msg.to_lowercase();
+                let wall = ["log in", "login", "logged", "sign in", "cookies", "401", "403", "unauthorized", "private", "not granting", "rate-limit", "unavailable", "empty media", "blocked", "your age", "age-restricted"].iter().any(|w| low.contains(w));
+                Ok(json!({"known": true, "error": f.msg, "logins": if wall && login.is_none() { browsers() } else { vec![] }}))
+            }
+        };
+    };
+    let list = info["_type"] == "playlist";
+    let ff = tools::ffmpeg();
+    let size = |w: &Way| {
+        let one = |f: &Value| f["filesize"].as_u64().or(f["filesize_approx"].as_u64()).unwrap_or(0);
+        match w { Way::Join(v) => v.iter().map(one).sum(), Way::File(f) | Way::Stream(f) => one(f), Way::Theirs => 0 }
+    };
+    let formats = || info["formats"].as_array().into_iter().flatten().filter(|f| f["has_drm"] != true);
+    let mut highs: Vec<u64> = formats().filter(|f| f["vcodec"] != "none").map(tall).collect();
+    highs.sort_unstable();
+    highs.dedup();
+    let picks: Vec<Value> = if list { vec![] } else {
+        highs.iter().rev().filter(|h| **h >= 240 || highs.len() < 3).map(|h| json!({"q": h, "size": size(&choose(&info, false, *h as u32, ff, true))})).collect()
+    };
+    let sound = !list && formats().any(|f| f["acodec"] != "none" && !f["acodec"].is_null() || f["vcodec"] == "none");
+    let name = info["title"].as_str().or(pictures.first().and_then(|p| p["title"].as_str())).unwrap_or("").to_string();
+    let short = clean_name(&name.replace(['/', '\\'], "-").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>());
+    let count = pictures.len();
+    let stills: Vec<Value> = pictures.iter().enumerate().map(|(n, p)| {
+        let stem = if short.is_empty() { "Photo" } else { short.trim_end_matches('.') };
+        json!({"url": p["url"], "name": format!("{stem}{}.{}", if count > 1 { format!(" {}", n + 1) } else { String::new() }, p["ext"].as_str().unwrap_or("jpg")), "width": p["width"], "height": p["height"]})
+    }).collect();
+    // Its own picture, best and small.
+    let covers: Vec<&Value> = info["thumbnails"].as_array().into_iter().flatten().filter(|t| t["url"].as_str().is_some_and(|u| u.starts_with("http"))).collect();
+    let jpg = |t: &&&Value| t["url"].as_str().is_some_and(|u| u.split('?').next().is_some_and(|u| u.ends_with(".jpg")));
+    let best = covers.iter().rev().find(jpg).or(covers.last()).and_then(|t| t["url"].as_str());
+    let small = covers.iter().filter(jpg).find(|t| t["width"].as_u64().is_some_and(|w| (300..900).contains(&w))).and_then(|t| t["url"].as_str()).or(best).or(info["thumbnail"].as_str()).or(pictures.first().and_then(|p| p["url"].as_str()));
+    let shown = small.and_then(picture).filter(|b| b.len() < 3 << 20).and_then(|b| Some(format!("data:{};base64,{}", look_of(&b)?, base64(&b))));
+    Ok(json!({"known": true, "title": name, "by": info["channel"].as_str().or(info["uploader"].as_str()).or(pictures.first().and_then(|p| p["by"].as_str())),
+        "seconds": info["duration"], "thumb": shown, "live": info["is_live"] == true, "picks": picks, "sound": sound.then(|| size(&choose(&info, true, 0, ff, true))),
+        "list": if list { info["entries"].as_array().map(|e| e.len()) } else { None }, "photos": stills,
+        "cover": best.filter(|_| pictures.is_empty() && !list).map(|u| json!({"url": u, "name": format!("{}.jpg", if short.is_empty() { "Cover" } else { short.trim_end_matches('.') })}))}))
+}
+
+/// The type of a picture, by how it begins.
+fn look_of(b: &[u8]) -> Option<&'static str> {
+    Some(match b {
+        [0xff, 0xd8, ..] => "image/jpeg",
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [b'G', b'I', b'F', ..] => "image/gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        _ => return None,
+    })
 }
 
 /// The reason in yt-dlp's complaint, without what only programmers want to read.
@@ -109,6 +258,7 @@ fn headers(f: &Value) -> Vec<(String, String)> {
 
 pub fn title(info: &Value) -> String {
     let t = info["title"].as_str().or(info["id"].as_str()).unwrap_or("Video");
+    let t = t.replace(['/', '\\'], "-");
     let t: String = t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(150).collect();
     let clean = clean_name(&t);
     clean.trim_end_matches('.').to_string()

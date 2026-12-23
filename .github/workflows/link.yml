@@ -3,7 +3,7 @@ name: link
 on:
   push:
     branches: [next, try-link]
-    paths: ['link/**', 'src/link.rs', 'tests/link*', '.github/workflows/link.yml']
+    paths: ['link/**', 'src/**', 'ui/**', 'tests/play.py', 'tests/extras.py', 'tests/link*', '.github/workflows/link.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,3 +48,9 @@ jobs:
       - run: pip install aria2p && python tests/aria2.py target/quick/superfetcher${{ runner.os == 'Windows' && '.exe' || '' }}
       - if: runner.os != 'Windows'
         run: python tests/extras.py target/quick/superfetcher
+      - if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+      - if: runner.os != 'Windows'
+        run: python tests/play.py target/quick/superfetcher

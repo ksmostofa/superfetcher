@@ -21,6 +21,10 @@ import org.json.*;
 /** The same page as on a computer, shown by the engine on this phone. */
 public class Main extends Activity {
     private WebView page;
+    private android.widget.FrameLayout frame;
+    /** A film that fills the screen, and what to call when it no longer does. */
+    private View film;
+    private WebChromeClient.CustomViewCallback filmOver;
     private ValueCallback<Uri[]> picking;
     /** What to tell the page once it is there. */
     private String later;
@@ -45,7 +49,17 @@ public class Main extends Activity {
                 later = null;
             }
         });
+        page.getSettings().setMediaPlaybackRequiresUserGesture(false);
         page.setWebChromeClient(new WebChromeClient() {
+            @Override public void onShowCustomView(View v, CustomViewCallback over) {
+                if (film != null) { over.onCustomViewHidden(); return; }
+                film = v; filmOver = over;
+                v.setBackgroundColor(0xFF000000);
+                ((ViewGroup) getWindow().getDecorView()).addView(v, new ViewGroup.LayoutParams(-1, -1));
+                if (Build.VERSION.SDK_INT >= 30) getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+            @Override public void onHideCustomView() { small(); }
             @Override public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> to, FileChooserParams p) {
                 if (picking != null) picking.onReceiveValue(null);
                 picking = to;
@@ -58,7 +72,10 @@ public class Main extends Activity {
                 return true;
             }
         });
-        page.setOnApplyWindowInsetsListener((v, all) -> {
+        // A web page ignores the padding of its own view, so a frame around it keeps the clock and the bars free.
+        frame = new android.widget.FrameLayout(this);
+        frame.addView(page);
+        frame.setOnApplyWindowInsetsListener((v, all) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets i = all.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
                 v.setPadding(i.left, i.top, i.right, i.bottom);
@@ -66,7 +83,7 @@ public class Main extends Activity {
             }
             return v.onApplyWindowInsets(all);
         });
-        setContentView(page);
+        setContentView(frame);
         bars(getResources().getConfiguration());
         if (Build.VERSION.SDK_INT <= 29) requestPermissions(new String[] { Manifest.permission.WRITE_EXTERNAL_STORAGE }, 1);
         else if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1);
@@ -76,6 +93,21 @@ public class Main extends Activity {
             else say(String.valueOf(e.getMessage()));
         }));
         if (old == null) take(getIntent());
+    }
+
+    private void small() {
+        if (film == null) return;
+        ((ViewGroup) getWindow().getDecorView()).removeView(film);
+        film = null;
+        if (Build.VERSION.SDK_INT >= 30) getWindow().getInsetsController().show(WindowInsets.Type.systemBars());
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        filmOver.onCustomViewHidden();
+    }
+
+    /** Back leaves a film first, then what lies over the page, then the app. */
+    @Override public void onBackPressed() {
+        if (film != null) { small(); return; }
+        page.evaluateJavascript("(d => d ? (d.close(), 1) : 0)([...document.querySelectorAll('dialog[open]')].pop())", r -> { if (!"1".equals(r)) super.onBackPressed(); });
     }
 
     @Override protected void onActivityResult(int code, int result, Intent i) {
@@ -133,6 +165,7 @@ public class Main extends Activity {
         boolean night = (now.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         int paper = night ? 0xFF131315 : 0xFFFBFBFC;
         page.setBackgroundColor(paper);
+        frame.setBackgroundColor(paper);
         getWindow().setStatusBarColor(paper);
         getWindow().setNavigationBarColor(paper);
         getWindow().getInsetsController().setSystemBarsAppearance(night ? 0 : both, both);
@@ -160,6 +193,11 @@ public class Main extends Activity {
             else say("There is no link in that");
             return;
         }
+        // One link: the page shows what it leads to, and what to choose from.
+        if (urls.length() == 1 && Intent.ACTION_SEND.equals(i.getAction())) {
+            tell("throwIn(" + JSONObject.quote(urls.optString(0)) + ")");
+            return;
+        }
         new Thread(() -> {
             try {
                 Engine.ask("add", new JSONObject().put("urls", urls).toString());
@@ -185,6 +223,11 @@ public class Main extends Activity {
                 } catch (Exception e) {
                     runOnUiThread(() -> say("A file could not be read"));
                 }
+            });
+        }
+        @JavascriptInterface public void play(String at, String kind) {
+            runOnUiThread(() -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(at), kind)); } catch (ActivityNotFoundException e) { say("No app on this phone plays this"); }
             });
         }
         @JavascriptInterface public void open(String path) {

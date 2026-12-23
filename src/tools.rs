@@ -12,6 +12,25 @@ const PYTHON: [(&str, &str); 2] = [
     ("x86_64", "01b813a6500a0408a5294883dec293ccd8aff1c8a906e4701aa097176c4b0cd0"),
 ];
 
+/// The same from github.com/astral-sh/python-build-standalone, for computers without one. Only photo pages need it there.
+const APART: &str = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-";
+const APARTS: [(&str, &str, &str, &str); 6] = [
+    ("macos", "aarch64", "aarch64-apple-darwin", "31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c"),
+    ("macos", "x86_64", "x86_64-apple-darwin", "9e108fdb39f20ebcd1e618c3ece8d34e9b98731429e5f81729c867e94604b191"),
+    ("windows", "aarch64", "aarch64-pc-windows-msvc", "4293429d2be4d04c44dfa43310d4e58a96a4c15e57209285837b92fdf5bc04a6"),
+    ("windows", "x86_64", "x86_64-pc-windows-msvc", "2f672c11688b2da2978d8cdad544ae6b8260e015a913f0890b57855da0d7a69d"),
+    ("linux", "aarch64", "aarch64-unknown-linux-gnu", "0d5e1d3b73331d78d11d2d8653f20fb6efb1ac2fac62845cd7fdd87dc2da2758"),
+    ("linux", "x86_64", "x86_64-unknown-linux-gnu", "af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19"),
+];
+/// What gallery-dl leans on.
+const WHEELS: [(&str, &str); 5] = [
+    ("a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl", "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"),
+    ("2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl", "12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435"),
+    ("30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl", "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"),
+    ("6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl", "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"),
+    ("d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl", "96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132"),
+];
+
 fn own() -> Option<PathBuf> {
     Some(crate::index::data_dir()?.join("bin"))
 }
@@ -21,13 +40,93 @@ pub fn ytdlp() -> Option<Command> {
     let own = own()?;
     let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
     if cfg!(target_os = "android") {
-        let base = own.join("python");
-        if !own.join(name).is_file() || !base.join("ready").is_file() { return None }
-        let mut c = Command::new(std::env::current_exe().ok()?);
-        c.arg("--python").arg(own.join(name)).env("PYTHONHOME", &base).env("LD_LIBRARY_PATH", base.join("lib")).env("SSL_CERT_FILE", base.join("certs.pem")).env("PYTHONDONTWRITEBYTECODE", "1");
+        if !own.join(name).is_file() { return None }
+        let mut c = snake(&own)?;
+        c.arg(own.join(name));
         return Some(c);
     }
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).chain([own]).map(|d| d.join(name)).find(|p| p.is_file()).map(Command::new)
+}
+
+/// Python, whichever there is.
+fn snake(own: &Path) -> Option<Command> {
+    let base = own.join("python");
+    if cfg!(target_os = "android") {
+        if !base.join("ready").is_file() { return None }
+        let mut c = Command::new(std::env::current_exe().ok()?);
+        c.arg("--python").env("PYTHONHOME", &base).env("LD_LIBRARY_PATH", base.join("lib")).env("SSL_CERT_FILE", base.join("certs.pem")).env("REQUESTS_CA_BUNDLE", base.join("certs.pem")).env("PYTHONDONTWRITEBYTECODE", "1");
+        return Some(c);
+    }
+    let mine = if cfg!(windows) { base.join("python.exe") } else { base.join("bin/python3") };
+    // Windows and Mac have things called python that only open a shop window.
+    let all: Vec<PathBuf> = if cfg!(windows) { vec![mine] } else if cfg!(target_os = "macos") { vec![mine, "/opt/homebrew/bin/python3".into(), "/usr/local/bin/python3".into()] } else { vec![mine, "/usr/bin/python3".into(), "/usr/local/bin/python3".into()] };
+    all.into_iter().filter(|p| p.is_file()).find(|p| {
+        Command::new(p).args(["-c", "import sys, ssl, sqlite3; sys.exit(sys.version_info < (3, 9))"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    }).map(Command::new)
+}
+
+/// gallery-dl, which knows the photo pages.
+pub fn gallery() -> Option<Command> {
+    let own = own()?;
+    if !cfg!(target_os = "android") {
+        let name = if cfg!(windows) { "gallery-dl.exe" } else { "gallery-dl" };
+        if let Some(p) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|d| d.join(name)).find(|p| p.is_file()) {
+            return Some(Command::new(p));
+        }
+    }
+    let wheels = own.join("wheels");
+    if !wheels.join("gallery_dl.whl").is_file() { return None }
+    let mut c = snake(&own)?;
+    let all = WHEELS.iter().map(|w| wheels.join(w.0.rsplit('/').next().unwrap_or(""))).chain([wheels.join("gallery_dl.whl")]);
+    c.env("PYTHONPATH", std::env::join_paths(all).ok()?).args(["-m", "gallery_dl"]);
+    Some(c)
+}
+
+/// The same as `prepare`, for photo pages.
+pub fn prepare_gallery() -> Res<()> {
+    let Some(own) = own() else { return fail(DISK, "No home folder") };
+    let main = own.join("wheels/gallery_dl.whl");
+    let old = fs::metadata(&main).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > Duration::from_secs(7 * 86400)));
+    if gallery().is_some() && !old {
+        return Ok(());
+    }
+    fs::create_dir_all(own.join("wheels"))?;
+    let lock = fs::File::create(own.join(".lock"))?;
+    let _ = lock.lock();
+    if snake(&own).is_none() {
+        if cfg!(target_os = "android") {
+            let Some((cpu, sum)) = PYTHON.iter().find(|p| p.0 == std::env::consts::ARCH) else { return fail(USAGE, "This needs a phone with a 64-bit processor") };
+            python(&own, &own.join("python"), cpu, sum)?;
+        } else {
+            let Some(p) = APARTS.iter().find(|p| p.0 == std::env::consts::OS && p.1 == std::env::consts::ARCH) else { return fail(USAGE, "Photo pages need gallery-dl. Install it first") };
+            let (pack, work) = (own.join("python.tar.gz"), own.join("python.new"));
+            fetch(&format!("{APART}{}-install_only_stripped.tar.gz", p.2), &pack, Some(p.3))?;
+            let _ = fs::remove_dir_all(&work);
+            fs::create_dir_all(&work)?;
+            let ok = Command::new("tar").arg("-xzf").arg(&pack).arg("-C").arg(&work).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+            let _ = fs::remove_file(&pack);
+            if !ok { return fail(DISK, "There is not enough room to get ready for photos") }
+            let _ = fs::remove_dir_all(own.join("python"));
+            crate::deliver::rename(&work.join("python"), &own.join("python"))?;
+            let _ = fs::remove_dir_all(&work);
+        }
+    }
+    for (at, sum) in WHEELS {
+        let to = own.join("wheels").join(at.rsplit('/').next().unwrap_or(""));
+        if !to.is_file() { fetch(&format!("https://files.pythonhosted.org/packages/{at}"), &to, Some(sum))? }
+    }
+    if !main.is_file() || old {
+        let newest = || -> Res<()> {
+            let b = crate::site::picture("https://pypi.org/pypi/gallery-dl/json").unwrap_or_default();
+            let v: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
+            let Some(w) = v["urls"].as_array().into_iter().flatten().find(|u| u["filename"].as_str().is_some_and(|n| n.ends_with("py3-none-any.whl"))) else { return fail(NETWORK, "gallery-dl could not be found") };
+            let new = own.join("wheels/new.whl");
+            fetch(w["url"].as_str().unwrap_or(""), &new, w["digests"]["sha256"].as_str())?;
+            Ok(crate::deliver::rename(&new, &main)?)
+        };
+        newest().or_else(|f| if main.is_file() { Ok(()) } else { Err(f) })?;
+    }
+    Ok(())
 }
 
 pub fn ffmpeg() -> bool {

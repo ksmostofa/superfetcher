@@ -271,6 +271,7 @@ fn schedule(q: &Shared) {
             if i["audio"] == true {
                 c.arg("--audio");
             }
+            let quality = i["quality"].as_u64().unwrap_or(quality);
             if quality > 0 {
                 c.args(["--quality", &quality.to_string()]);
             }
@@ -295,6 +296,9 @@ fn schedule(q: &Shared) {
             // Logins go through the environment: arguments are visible to every user.
             if i["headers"].is_object() {
                 c.env("SUPERFETCHER_HEADERS", i["headers"].to_string());
+            }
+            if let Some(b) = i["login"].as_str() {
+                c.env("SUPERFETCHER_LOGIN", b);
             }
             c.args(["--", i["url"].as_str().unwrap_or("")])
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
@@ -349,7 +353,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
         let Some(i) = g.item(id) else { continue };
         let kind = v["event"].as_str().unwrap_or("").to_string();
         for k in ["name", "done", "total", "bytes_per_second", "seconds_left", "connections", "network_bytes", "reused_bytes",
-            "seconds", "path", "size", "sha256", "verified_against", "note", "files", "folder", "page"] {
+            "seconds", "path", "size", "sha256", "verified_against", "note", "files", "folder", "page", "stage"] {
             if !v[k].is_null() {
                 i[k] = v[k].clone();
             }
@@ -549,6 +553,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         let action = body["action"].as_str().unwrap_or("");
         let fine = match path.as_str() {
             "/api/state" | "/api/add" | "/api/save" | "/api/text" => true,
+            "/api/look" => body["login"].is_null(),
             "/api/play" => body["outside"] != true,
             "/api/race" => method == "GET", // a phone may watch
             "/api/act" => ["pause", "resume"].contains(&action),
@@ -609,6 +614,9 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                 if let Some(x) = g.items.iter_mut().rfind(|x| x["url"] == u) {
                     x["headers"] = i["headers"].clone();
                     x["audio"] = i["audio"].clone();
+                    x["quality"] = i["quality"].as_u64().filter(|q| *q < 10_000).into();
+                    x["out"] = i["out"].as_str().map(crate::net::clean_name).into();
+                    x["login"] = i["login"].as_str().filter(|_| !phone).into();
                     if let Some(n) = i["name"].as_str().filter(|n| !n.is_empty()) {
                         x["name"] = crate::net::clean_name(n).into();
                     }
@@ -631,6 +639,10 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             g.tickets.push((k.clone(), path));
             send("200 OK", "application/json", &json!({"at": format!("/file/{k}")}).to_string())
         }
+        ("POST", "/api/look") => match crate::site::offer(body["url"].as_str().unwrap_or(""), body["login"].as_str()) {
+            Ok(v) => send("200 OK", "application/json", &v.to_string()),
+            Err(f) => send("400 Bad Request", "text/plain", &f.msg),
+        },
         ("POST", "/api/play") => match crate::play::start(q, body["id"].as_u64().unwrap_or(0), body["file"].as_u64()) {
             Ok(mut v) => {
                 v["address"] = format!("http://{host}{}", v["at"].as_str().unwrap_or("")).into();
