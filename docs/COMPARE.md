@@ -17,8 +17,11 @@ Speed is on [another page](../README.md#speed), measured.
 | Finds a published checksum and checks the file by itself | yes | no, tested | no, tested | no, engine tested | no, tested | ? |
 | Fetches only what changed in an update | yes, ZIP-based files | ? | ? | ? | ? | ? |
 | Torrents and magnet links | yes | no | yes | yes | yes | no |
-| Videos from sites | yes, with yt-dlp | yes | with add-ons | ? | yes, with yt-dlp | yes |
+| Videos from sites | yes, gets yt-dlp by itself | yes | with add-ons | ? | yes, with yt-dlp | yes |
 | Streams (HLS), and recording live ones | yes, built in | ? | ? | yes | yes | ? |
+| Paste a link, choose size, sound or photos | yes, on Android too | sizes, from the browser | sizes, with add-ons | ? | ? | yes |
+| Photos of posts (X, Instagram, Pinterest...) | yes, gets gallery-dl by itself | ? | ? | ? | ? | yes |
+| Plays while it downloads | yes, in the app or any player | ? | ? | ? | yes | no |
 | Every file of a page | yes | yes | ? | ? | yes | yes |
 | Follows feeds | podcasts, torrents, channels, any page | ? | ? | ? | torrents | ? |
 | A folder for each kind of file | yes | yes | ? | yes | yes | yes |
@@ -51,6 +54,6 @@ Speed is on [another page](../README.md#speed), measured.
 - An iPhone app: LocalSend and Feem. With us an iPhone scans a code and uses its browser.
 - ED2K links: Rayburst.
 - Paid "debrid" accounts and solving captchas on file hosts: JDownloader and MDM, in part. We are not planning it.
-- Playing a video while it downloads, any schedule, statistics, themes that look like Windows 7, screen reader tests: MDM.
+- Any schedule, statistics, themes that look like Windows 7, screen reader tests: MDM.
 - Being in the app stores and the browser stores. We are not there yet.
-- Our window is a page in your own browser, which is why the program is so small. Videos from sites need yt-dlp, which is a download of its own.
+- Our window is a page in your own browser, which is why the program is so small. The first video or photo page fetches yt-dlp or gallery-dl, free programs that know the sites.

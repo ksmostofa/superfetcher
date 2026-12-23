@@ -5,6 +5,12 @@ me, d = str(pathlib.Path(sys.argv[1]).resolve()), pathlib.Path(tempfile.mkdtemp(
 web, out, bin = d / 'web', d / 'out', d / 'bin'
 for x in (web, out, bin): x.mkdir()
 SLOW = 400_000  # bytes per second for each connection
+LINE, gate, free = 1e9, threading.Lock(), [0.]  # and for all of them together
+
+
+def pace(n):
+    with gate: now = time.time(); free[0] = max(free[0], now) + n / LINE; late = free[0] - now
+    time.sleep(max(n / SLOW, late))
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -17,7 +23,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(206 if r else 200); self.send_header('Content-Length', str(z - a)); self.send_header('ETag', f'"{p.name}"')
         if r: self.send_header('Content-Range', f'bytes {a}-{z - 1}/{len(b)}')
         self.end_headers()
-        while a < z: n = min(z - a, 20_000); self.wfile.write(b[a:a + n]); a += n; time.sleep(n / SLOW)
+        while a < z: n = min(z - a, 8_000); self.wfile.write(b[a:a + n]); a += n; pace(n)
     def log_message(self, *a): pass
 
 
@@ -93,5 +99,28 @@ ask = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'lo
 r = subprocess.run([me, 'mcp'], input=json.dumps(ask) + '\n', capture_output=True, text=True); ok('and for agents', json.loads(r.stdout)['result']['structuredContent']['picks'][0]['q'] == 720, r)
 r = subprocess.run([me, 'play', '--address', at + '/film.mp4'], capture_output=True, text=True); ok('from the command line', r.stdout.startswith('http://127.0.0.1') and get(r.stdout.strip(), 5, 5) == big[5:10], r)
 (bin / 'player').write_text(f'#!/bin/sh\necho "$@" > {d}/played\n'); (bin / 'player').chmod(0o755)
+
+# In a real browser, over a line of 1 MB/s.
+try: from selenium import webdriver
+except ImportError: webdriver = print('skip  a browser: no selenium')
+if webdriver:
+    SLOW, LINE = 1e9, 1_000_000
+    ff('-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=25:d=200', '-f', 'lavfi', '-i', 'sine=440:d=200', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '1300k', '-g', '128', '-c:a', 'aac', 'long.mp4')
+    ff('-i', 'long.mp4', '-map', '0:v', '-c', 'copy', '-movflags', apart, 'web/v2.mp4')
+    ff('-i', 'long.mp4', '-map', '0:a', '-c', 'copy', '-movflags', apart.replace('frag_keyframe+', ''), '-frag_duration', '10000000', 'web/a2.m4a')
+    info |= {'id': 'y', 'title': 'Long', 'duration': 200, 'formats': [f('a2', 'm4a', 'none', 'mp4a.40.2'), f('v2', 'mp4', 'avc1', 'none', height=720, width=1280)]}; (d / 'info.json').write_text(json.dumps(info))
+    o = webdriver.ChromeOptions(); [o.add_argument(a) for a in ('--headless=new', '--no-sandbox', '--autoplay-policy=no-user-gesture-required')]
+    b = webdriver.Chrome(options=o); js = b.execute_script; b.get(f'{door}/#{token}'); film = "document.querySelector('#player video')"
+    id = api('add', {'items': [{'url': 'https://youtu.be/y', 'quality': 720}]})['id']; t = time.time()
+    while not js("const b = document.querySelector('[title=Play]'); if (b && state.items.some(i => i.state == 'active')) return b.click(), true"): time.sleep(.1)
+    def plays(what, at, most):
+        t = time.time()
+        while time.time() - t < 40 and not js(f'return {film}.currentTime > {at} && !{film}.seeking'): time.sleep(.1)
+        ok(f'in Chrome: {what} ({time.time() - t:.1f} s)', time.time() - t < most, js(f'const v = {film}; return [v.currentTime, v.readyState, v.error?.message, [...Array(v.buffered.length).keys()].map(i => [v.buffered.start(i), v.buffered.end(i)])]'), item(id))
+    plays('begins while it downloads', .3, 9)
+    for what, at in (('jumps far ahead', 150), ('and back to the middle', 80), ('and to the start', 5)): js(f'{film}.currentTime = {at}'); plays(what, at + .3, 8)
+    ok('and it was still downloading', item(id)['state'] == 'active', item(id)); wait(id)
+    for at in (120, 40): js(f'{film}.currentTime = {at}'); plays(f'jumps to {at} s after the end of the download', at + .3, 5)
+    b.quit()
 app.kill()
 print('all fine')

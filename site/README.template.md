@@ -18,7 +18,9 @@ For Android, take [the app](https://github.com/ksmostofa/superfetcher/releases/l
 
 ```sh
 superfetcher https://example.com/big.zip     # download, or resume, one file
+superfetcher look https://youtu.be/...       # which sizes, sound and photos a page has
 superfetcher --audio https://youtu.be/...    # only the sound of a video
+superfetcher play https://youtu.be/...       # watch it while it downloads
 superfetcher "magnet:?xt=..."                # a torrent
 superfetcher race                            # race every downloader you have, on your network
 superfetcher send photos/ --to "Pixel 10"    # to a phone or computer nearby
@@ -37,7 +39,9 @@ superfetcher mcp                             # give an AI agent all of this
 
 ## What it does
 
-- **Takes any link.** Files, magnet links, `.torrent` and Metalink files need nothing else; FTP uses the curl your system has. Videos, music and playlists from the many sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) knows work once yt-dlp is installed. If part of a playlist is unavailable, it tells you which.
+- **Takes any link.** Files, magnet links, `.torrent` and Metalink files need nothing else; FTP uses the curl your system has.
+- **Videos and photos from almost any site.** Paste a link from YouTube, X, Instagram, TikTok, Facebook, Pinterest, LinkedIn or thousands of others, and choose: the size, only the sound, the photos. No ads, no website in between: your own computer or phone asks the site. It finds them with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [gallery-dl](https://github.com/mikf/gallery-dl), which it fetches the first time and keeps fresh, and does the downloading itself. Some posts are only for people who are logged in; it can use your own login from your browser if you say so.
+- **Watch while it comes.** Press play on a video, a song or a torrent that is still downloading, and jump anywhere in it. In the app, or in mpv, VLC and others.
 - **Every browser.** [A button](#the-browser-button) sends any link, or takes over downloads over 10 MB, including from sites you are logged in to. The browser's own download is cancelled only after Superfetcher has accepted it. In Safari and others, [a bookmark](https://superfetcher.pages.dev/#get) sends the page you are on.
 - **Only what you want.** Pick files from a torrent, even while it runs. Choose a video's quality, its subtitles, or just the sound.
 - **Out of your way.** A queue, a speed limit you can change at any time, downloads at night, and proxies.
@@ -112,7 +116,8 @@ That result is treated as a guess. It is accepted only if the whole file matches
 
 - Files packed as one block (`.tar.gz`, `.tar.zst`, most Linux packages) are downloaded in full.
 - ZIPs over 4 GB are downloaded in full.
-- A link works only while the computer that shares it is on. No iPhone app yet, and no videos in the Android app.
+- A link works only while the computer that shares it is on. No iPhone app yet.
+- Sites change often, and some posts need a login. What yt-dlp and gallery-dl cannot find, we cannot either. Films with copy protection (Netflix and such) do not work.
 - Torrents are shared while they download and stop when done; it does not keep seeding.
 - The browser button is not in the browser stores yet, so it is loaded by hand once.
 - Young software: version @VERSION@.

@@ -56,4 +56,4 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
       - if: runner.os != 'Windows'
-        run: python tests/play.py target/quick/superfetcher
+        run: pip install selenium && python tests/play.py target/quick/superfetcher

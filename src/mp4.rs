@@ -182,36 +182,47 @@ pub fn plan(tracks: Vec<Track>) -> Option<Plan> {
     head.extend(wrap(b"moov", &[&moov]));
     // The sound goes behind the picture it begins with.
     let lead = &tracks[0];
-    let (mut chunks, mut list, mut time, mut next) = (vec![], vec![], lead.first as f64, vec![0; tracks.len()]);
+    let (mut chunks, mut time, mut next) = (vec![], lead.first as f64, vec![0; tracks.len()]);
+    // For every track the same stretches of the file, each with its own times. A player that
+    // finds an index for the picture only looks for the sound by reading everything in between.
+    let mut lists = vec![vec![]; tracks.len()];
     let mut at = 0;
     for (n, p) in lead.parts.iter().enumerate() {
         let begun = at;
         chunks.push(Chunk { at, track: 0, from: p.0, len: p.1 as u64 });
         at += p.1 as u64;
         time += p.2 as f64;
+        let mut long = vec![p.2; tracks.len()];
         for (k, t) in tracks.iter().enumerate().skip(1) {
             let mut when = t.first as f64 + t.parts[..next[k]].iter().map(|p| p.2 as f64).sum::<f64>();
+            long[k] = 0;
             while let Some(p) = t.parts.get(next[k]).filter(|_| n + 1 == lead.parts.len() || when / (t.scale as f64) < time / lead.scale as f64) {
                 chunks.push(Chunk { at, track: k, from: p.0, len: p.1 as u64 });
                 at += p.1 as u64;
                 when += p.2 as f64;
+                long[k] += p.2;
                 next[k] += 1;
             }
         }
         if at - begun >= 1 << 31 {
             return None;
         }
-        list.extend(((at - begun) as u32).to_be_bytes());
-        list.extend(p.2.to_be_bytes());
-        list.extend(0x9000_0000u32.to_be_bytes());
+        for (l, long) in lists.iter_mut().zip(long) {
+            l.extend([(at - begun) as u32, long, 0x9000_0000].map(u32::to_be_bytes).concat());
+        }
     }
-    let mut x = vec![1, 0, 0, 0, 0, 0, 0, 1];
-    x.extend(lead.scale.to_be_bytes());
-    x.extend(lead.first.to_be_bytes());
-    x.extend([0; 10]);
-    x.extend((lead.parts.len() as u16).to_be_bytes());
-    x.extend(list);
-    head.extend(wrap(b"sidx", &[&x]));
+    let each = 40 + lists[0].len();
+    for (k, (t, list)) in tracks.iter().zip(&lists).enumerate() {
+        let mut x = vec![1, 0, 0, 0];
+        x.extend((k as u32 + 1).to_be_bytes());
+        x.extend(t.scale.to_be_bytes());
+        x.extend(t.first.to_be_bytes());
+        x.extend((((tracks.len() - 1 - k) * each) as u64).to_be_bytes()); // the other indexes lie in between
+        x.extend([0; 2]);
+        x.extend((lead.parts.len() as u16).to_be_bytes());
+        x.extend(list);
+        head.extend(wrap(b"sidx", &[&x]));
+    }
     chunks.iter_mut().for_each(|c| c.at += head.len() as u64);
     Some(Plan { size: head.len() as u64 + at, head, chunks, tracks })
 }
