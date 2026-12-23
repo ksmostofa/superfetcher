@@ -120,6 +120,8 @@ struct Seen {
     /// Everything there will ever be is here.
     over: bool,
     gone: bool,
+    /// The download failed. It may be tried again.
+    stuck: bool,
     /// Where the download was last told to go.
     want: Option<u64>,
     /// The newest request that is waiting for something. Older ones do not pull the download back.
@@ -166,7 +168,7 @@ impl Show {
     pub fn again(&self) {
         let mut s = self.s.lock().unwrap();
         if !s.over && s.away.is_none() {
-            (s.known, s.open, s.want, s.have) = (false, None, None, Ranges::default());
+            (s.known, s.open, s.want, s.have, s.stuck) = (false, None, None, Ranges::default(), false);
         }
     }
     pub fn done(&self, item: &Value) {
@@ -179,6 +181,10 @@ impl Show {
             s.set(&p);
         }
         s.finish();
+        self.news.notify_all();
+    }
+    pub fn fail(&self) {
+        self.s.lock().unwrap().stuck = true;
         self.news.notify_all();
     }
     pub fn end(&self) {
@@ -201,7 +207,7 @@ impl Show {
         loop {
             let ask = {
                 let mut s = self.s.lock().unwrap();
-                if s.gone || begun.elapsed() > Duration::from_secs(900) {
+                if s.gone || s.stuck && !s.over || begun.elapsed() > Duration::from_secs(900) {
                     return None;
                 }
                 if s.known {
@@ -333,7 +339,10 @@ pub fn start(q: &Shared, id: u64, file: Option<u64>) -> Res<Value> {
     let (url, audio, headers) = (i["url"].as_str().unwrap_or("").to_string(), i["audio"] == true, i["headers"].clone());
     let old = g.shows.iter().find(|s| s.id == id && s.file == file && { let s = s.s.lock().unwrap(); !s.gone && s.away.is_some() == page }).cloned();
     let show = match old {
-        Some(s) => s,
+        Some(s) => {
+            s.s.lock().unwrap().stuck = false;
+            s
+        }
         None => {
             let s = Arc::new(Show { key: crate::app::key()?, id, file, s: Mutex::default(), news: Condvar::new() });
             if let Some(p) = found.filter(|_| done) {

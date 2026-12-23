@@ -90,7 +90,8 @@ fn index(b: &[u8], end: u64, size: u64, moov: Vec<u8>) -> Option<Track> {
         at += 12;
     }
     let one = boxes(&moov).iter().filter(|x| &x.0 == b"trak").count() == 1;
-    (pos == size && one && !parts.is_empty()).then_some(Track { moov, scale, first, parts })
+    // Some have a little more behind the last fragment. Nobody needs it.
+    (pos <= size && size - pos < 1 << 20 && one && !parts.is_empty()).then_some(Track { moov, scale, first, parts })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

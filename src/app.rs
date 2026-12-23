@@ -377,6 +377,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
         } else if kind == "error" && v["code"] != PAUSED {
             i["state"] = "failed".into();
             i["error"] = v["message"].clone();
+            g.shows.iter().filter(|s| s.id == id).for_each(|s| s.fail());
         }
     }
     let child = q.lock().unwrap().running.remove(&id);
