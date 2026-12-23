@@ -429,23 +429,31 @@ fn join(url: &str, o: &Opts, dir: &Path, info: &Value, formats: &[Value]) -> Res
         let runs: Vec<_> = jobs.iter().zip(&counts).map(|(j, c)| s.spawn(move || {
             j.run(None, |have, net, lanes| { c[0].store(have, SeqCst); c[1].store(net, SeqCst); c[2].store(lanes as u64, SeqCst) })
         })).collect();
-        let (mut saved, mut eye) = (Instant::now(), None);
+        // For each file: where somebody waits for it.
+        let (mut saved, mut eyes) = (Instant::now(), vec![None::<u64>; jobs.len()]);
         while !runs.iter().all(|r| r.is_finished()) {
-            if let Some(at) = play::wanted() {
-                if eye != Some(at) {
-                    if eye.is_none() {
-                        play::pieces(plan.pieces(&formats.iter().map(|f| f["vcodec"].as_str().filter(|c| *c != "none").or(f["acodec"].as_str()).unwrap_or("")).collect::<Vec<_>>()));
-                    }
-                    eye = Some(at);
-                    let first = plan.chunk(at);
-                    for (k, j) in jobs.iter().enumerate() {
-                        let next = plan.chunks[first.min(plan.chunks.len())..].iter().find(|c| c.track == k);
-                        j.look_at(next.map_or(j.size, |c| c.from + if c.at < at && k == 0 { at - c.at } else { 0 }));
-                    }
+            for at in play::wishes() {
+                if eyes.iter().all(|e| e.is_none()) {
+                    play::pieces(plan.pieces(&formats.iter().map(|f| f["vcodec"].as_str().filter(|c| *c != "none").or(f["acodec"].as_str()).unwrap_or("")).collect::<Vec<_>>()));
                 }
-                let (to, slow) = reach(at)?;
-                play::tell(at, to);
-                jobs.iter().enumerate().for_each(|(k, j)| j.calm(slow.is_some_and(|s| s != k)));
+                let first = plan.chunk(at).min(plan.chunks.len() - 1);
+                let own = plan.chunks[first].track;
+                for (k, j) in jobs.iter().enumerate() {
+                    // The other one stays where it is if somebody waits for it close to here.
+                    if k != own && eyes[k].is_some_and(|e| plan.chunk(e).abs_diff(first) < 8) { continue }
+                    eyes[k] = (k == own).then_some(at);
+                    let next = plan.chunks[first..].iter().find(|c| c.track == k);
+                    j.look_at(next.map_or(j.size, |c| c.from + if c.at < at && k == 0 { at - c.at } else { 0 }));
+                }
+            }
+            let mut slow = vec![];
+            for at in eyes.iter().flatten() {
+                let (to, who) = reach(*at)?;
+                play::tell(*at, to);
+                slow.extend(who);
+            }
+            if eyes.iter().any(|e| e.is_some()) {
+                jobs.iter().enumerate().for_each(|(k, j)| j.calm(!slow.is_empty() && !slow.contains(&k)));
             }
             if saved.elapsed() > Duration::from_secs(1) {
                 save();

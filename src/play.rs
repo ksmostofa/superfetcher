@@ -19,6 +19,7 @@ use std::{
 const NOBODY: u64 = u64::MAX;
 static WANT: AtomicU64 = AtomicU64::new(NOBODY);
 static FRESH: AtomicBool = AtomicBool::new(false);
+static WISHES: Mutex<Vec<u64>> = Mutex::new(vec![]);
 /// Which file of a torrent, counted from 1. 0: the biggest one that plays.
 pub static WHICH: AtomicU64 = AtomicU64::new(0);
 
@@ -26,7 +27,8 @@ struct Part {
     path: PathBuf,
     name: String,
     size: Option<u64>,
-    said: Option<(Instant, u64, u64)>,
+    /// The last two places we spoke of.
+    said: [Option<(Instant, u64, u64)>; 2],
 }
 static PART: Mutex<Option<Part>> = Mutex::new(None);
 
@@ -36,6 +38,7 @@ pub fn wish(line: &str) {
     if let Some(Some(at)) = n.next() {
         WHICH.store(n.next().flatten().unwrap_or(0), SeqCst);
         WANT.store(at, SeqCst);
+        WISHES.lock().unwrap().push(at);
         FRESH.store(true, SeqCst);
     }
 }
@@ -45,6 +48,11 @@ pub fn wanted() -> Option<u64> {
     Some(WANT.load(SeqCst)).filter(|w| *w != NOBODY)
 }
 
+/// Everything that was asked for since the last time. Our own page asks for picture and sound at once.
+pub fn wishes() -> Vec<u64> {
+    std::mem::take(&mut WISHES.lock().unwrap())
+}
+
 /// Whether that changed since this was last asked.
 pub fn fresh() -> bool {
     FRESH.swap(false, SeqCst)
@@ -52,7 +60,7 @@ pub fn fresh() -> bool {
 
 /// The file that is growing now.
 pub fn part(path: &Path, name: &str, size: Option<u64>) {
-    *PART.lock().unwrap() = Some(Part { path: std::path::absolute(path).unwrap_or(path.into()), name: name.into(), size, said: None });
+    *PART.lock().unwrap() = Some(Part { path: std::path::absolute(path).unwrap_or(path.into()), name: name.into(), size, said: [None; 2] });
 }
 
 /// Where in the growing file the pieces of picture and sound will be.
@@ -65,10 +73,11 @@ pub fn tell(at: u64, to: u64) {
     let mut g = PART.lock().unwrap();
     let Some(p) = g.as_mut() else { return };
     let whole = p.size == Some(to);
-    if p.said.is_some_and(|(when, a, t)| a == at && (t == to || !whole && t > at && when.elapsed() < Duration::from_millis(200))) {
+    if p.said.iter().flatten().any(|(when, a, t)| *a == at && (*t == to || !whole && *t > at && when.elapsed() < Duration::from_millis(200))) {
         return;
     }
-    p.said = Some((Instant::now(), at, to));
+    let old = p.said.iter().position(|s| s.is_some_and(|s| s.1 == at)).unwrap_or_else(|| if p.said[0].map(|s| s.0) > p.said[1].map(|s| s.0) { 1 } else { 0 });
+    p.said[old] = Some((Instant::now(), at, to));
     println!("{}", json!({"event": "have", "part": p.path, "name": p.name, "size": p.size, "at": at, "to": to.max(at)}));
 }
 
@@ -213,15 +222,15 @@ impl Show {
 
     /// Waits for the byte at `at`. How far it goes from there; `at` itself if the file ends
     /// before it; None if it will never come, or nobody is listening any more.
-    fn ready(&self, q: &Shared, at: u64, turn: u64, c: &TcpStream) -> Option<u64> {
-        let r = self.wait(q, at, turn, c);
+    fn ready(&self, q: &Shared, at: u64, turn: u64, piece: bool, c: &TcpStream) -> Option<u64> {
+        let r = self.wait(q, at, turn, piece, c);
         let mut s = self.s.lock().unwrap();
         if s.turn == turn {
             s.turn = 0;
         }
         r
     }
-    fn wait(&self, q: &Shared, at: u64, turn: u64, c: &TcpStream) -> Option<u64> {
+    fn wait(&self, q: &Shared, at: u64, turn: u64, piece: bool, c: &TcpStream) -> Option<u64> {
         let (begun, mut asked) = (Instant::now(), None::<Instant>);
         loop {
             let ask = {
@@ -238,7 +247,7 @@ impl Show {
                 s.turn = s.turn.max(turn);
                 // It may be on its way here already, from somewhere before.
                 let coming = s.want.is_some_and(|w| w <= at && (w == at || s.have.reach(w) >= at));
-                s.turn == turn && !coming && asked.is_none_or(|a| a.elapsed() > Duration::from_secs(1))
+                (piece || s.turn == turn) && !coming && asked.is_none_or(|a| a.elapsed() > Duration::from_secs(1))
             };
             if ask {
                 let sent = q.lock().unwrap().tell(self.id, &format!("want {at} {}", self.file.unwrap_or(0)));
@@ -267,18 +276,20 @@ impl Show {
         let mut w = c;
         self.s.lock().unwrap().used = Some(Instant::now());
         if pieces {
-            if self.s.lock().unwrap().away.is_none() { self.ready(q, 0, turn, c)?; }
+            if self.s.lock().unwrap().away.is_none() { self.ready(q, 0, turn, false, c)?; }
             let all = self.s.lock().unwrap().pieces.clone().unwrap_or(Value::Null).to_string();
             return write!(w, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{all}", all.len()).ok();
         }
         // bytes=A-B, bytes=A- or, for the end, bytes=-N.
         let (a, b) = range.and_then(|r| r.trim().strip_prefix("bytes=")?.split(',').next()?.split_once('-')).map_or((None, None), |(a, b)| (a.parse::<u64>().ok(), b.parse::<u64>().ok()));
+        // Our own page: one piece of picture or sound. Two of them may wait at the same time.
+        let piece = a.is_some() && b.is_some();
         let away = self.s.lock().unwrap().away.clone();
         let (size, name) = if let Some((net, url)) = &away {
             let o = net.open(url, Some((0, 1)), None).ok()?;
             (Some(crate::net::content_range(&o.res)?.1), "video.mp4".to_string())
         } else {
-            self.ready(q, if a.is_none() && b.is_some() { 0 } else { a.unwrap_or(0) }, turn, c)?;
+            self.ready(q, if a.is_none() && b.is_some() { 0 } else { a.unwrap_or(0) }, turn, piece, c)?;
             let s = self.s.lock().unwrap();
             (s.size, s.name.clone())
         };
@@ -313,7 +324,7 @@ impl Show {
                 at += n;
                 continue;
             }
-            let to = self.ready(q, at, turn, c)?.min(end);
+            let to = self.ready(q, at, turn, piece, c)?.min(end);
             if to <= at {
                 break;
             }
