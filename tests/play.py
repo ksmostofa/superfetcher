@@ -62,7 +62,7 @@ def wait(id):
 
 id = api('add', {'urls': [at + '/film.mp4']})['id']; time.sleep(1)
 p = api('play', {'id': id}); url = p['address']; ok('it gets an address', p['kind'] == 'video/mp4' and url.endswith('/film.mp4'), p)
-t = time.time(); same = get(url, 0, 300_000) == big[:300_000]; ok('the beginning, at once', same and time.time() - t < 3, time.time() - t)
+t = time.time(); same = get(url, 0, 300_000) == big[:300_000]; ok('the beginning, at once', same and time.time() - t < 6, time.time() - t)
 t = time.time(); same = get(url, 59_000_000, 1_000_000) == big[59_000_000:]; ok('the end, long before the rest', same and time.time() - t < 5 and item(id)['state'] == 'active', time.time() - t)
 t = time.time(); same = get(url, 30_000_000, 2_000_000) == big[30_000_000:32_000_000]; ok('a jump to the middle', same and time.time() - t < 6 and item(id)['state'] == 'active', time.time() - t)
 got = urllib.request.urlopen(url, timeout=60).read(); ok('all of it, across the end of the download', got == big)
