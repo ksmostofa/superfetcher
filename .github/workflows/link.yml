@@ -45,6 +45,9 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.13' }
       - run: rustup update stable --no-self-update && rustup default stable && cargo build --profile quick --locked
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with: { name: program-linux, path: target/quick/superfetcher }
       - run: pip install aria2p && python tests/aria2.py target/quick/superfetcher${{ runner.os == 'Windows' && '.exe' || '' }}
       - if: runner.os != 'Windows'
         run: python tests/extras.py target/quick/superfetcher
