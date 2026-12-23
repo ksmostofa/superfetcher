@@ -50,7 +50,19 @@ const BROWSERS: [(&str, &str, &str, &str); 7] = [
 /// Browsers on this computer.
 pub fn browsers() -> Vec<&'static str> {
     if cfg!(target_os = "android") { return vec![] }
-    BROWSERS.iter().filter(|b| crate::app::home().join(if cfg!(windows) { b.3 } else if cfg!(target_os = "macos") { b.2 } else { b.1 }).is_dir()).map(|b| b.0).collect()
+    // The one used last first. Many a folder is only a leftover.
+    fn used(dir: &Path, deep: u32) -> Option<std::time::SystemTime> {
+        fs::read_dir(dir).ok()?.flatten().filter_map(|e| {
+            let name = e.file_name();
+            if deep > 0 && e.file_type().ok()?.is_dir() { return used(&e.path(), deep - 1) }
+            ["Cookies", "cookies.sqlite", "Cookies.binarycookies"].iter().any(|c| name == *c).then(|| e.metadata().ok()?.modified().ok()).flatten()
+        }).max()
+    }
+    let mut all: Vec<_> = BROWSERS.iter().filter_map(|b| {
+        Some((used(&crate::app::home().join(if cfg!(windows) { b.3 } else if cfg!(target_os = "macos") { b.2 } else { b.1 }), 4)?, b.0))
+    }).filter(|b| b.0.elapsed().is_ok_and(|e| e < Duration::from_secs(60 * 86400))).collect();
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    all.into_iter().map(|b| b.1).take(3).collect()
 }
 
 /// What a tool prints, and what it complains about.
@@ -141,7 +153,7 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
             (Err(f), _) | (_, Err(f)) => {
                 if f.code == PAUSED { return Err(f) }
                 let low = f.msg.to_lowercase();
-                let wall = ["log in", "login", "logged", "sign in", "cookies", "401", "403", "unauthorized", "private", "not granting", "rate-limit", "unavailable", "empty media", "blocked", "your age", "age-restricted"].iter().any(|w| low.contains(w));
+                let wall = ["log in", "login", "logged", "sign in", "cookies", "401", "403", "unauthorized", "private", "not granting", "rate-limit", "unavailable", "empty media", "blocked", "your age", "age-restricted", "authentic"].iter().any(|w| low.contains(w));
                 Ok(json!({"known": true, "error": f.msg, "logins": if wall && login.is_none() { browsers() } else { vec![] }}))
             }
         };
@@ -160,7 +172,7 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
         highs.iter().rev().filter(|h| **h >= 240 || highs.len() < 3).map(|h| json!({"q": h, "size": size(&choose(&info, false, *h as u32, ff, true))})).collect()
     };
     let sound = !list && formats().any(|f| f["acodec"] != "none" && !f["acodec"].is_null() || f["vcodec"] == "none");
-    let name = info["title"].as_str().or(pictures.first().and_then(|p| p["title"].as_str())).unwrap_or("").to_string();
+    let name = info["title"].as_str().filter(|t| !t.is_empty()).or(pictures.first().and_then(|p| p["title"].as_str())).unwrap_or("").to_string();
     let short = clean_name(&name.replace(['/', '\\'], "-").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>());
     let count = pictures.len();
     let stills: Vec<Value> = pictures.iter().enumerate().map(|(n, p)| {
