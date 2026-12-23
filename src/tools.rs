@@ -237,7 +237,9 @@ pub fn python_main(args: &[String]) -> ! {
             fn dlsym(lib: *mut c_void, name: *const c_char) -> *mut c_void;
         }
         let lib = std::env::var("PYTHONHOME").unwrap_or_default() + "/lib/libpython3.14.so";
-        let all: Vec<CString> = std::iter::once("python3").chain(args.iter().map(String::as_str)).filter_map(|a| CString::new(a).ok()).collect();
+        // Without a path to itself it takes us for an app, and then what it prints goes to the system's log.
+        let me = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
+        let all: Vec<CString> = std::iter::once(me.as_str()).chain(args.iter().map(String::as_str)).filter_map(|a| CString::new(a).ok()).collect();
         let mut list: Vec<*mut c_char> = all.iter().map(|a| a.as_ptr() as *mut c_char).chain([std::ptr::null_mut()]).collect();
         // SAFETY: the library is the one we checked and unpacked; Py_BytesMain(int, char**) is part
         // of Python's stable interface, and the arguments outlive it.
