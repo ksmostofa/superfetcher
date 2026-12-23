@@ -299,7 +299,9 @@ impl Show {
                 write!(w, "Content-Range: bytes {from}-{}/{z}\r\n", end.max(1) - 1).ok()?;
             }
         }
-        write!(w, "\r\n").ok()?;
+        // Without a length, players only believe that this is the end if it comes in marked pieces.
+        let marked = size.is_none();
+        write!(w, "{}\r\n", if marked { "Transfer-Encoding: chunked\r\n" } else { "" }).ok()?;
         let (mut at, mut buf) = (from, vec![0; 256 << 10]);
         while at < end && !head {
             if let Some((net, url)) = &away {
@@ -321,9 +323,12 @@ impl Show {
                 s.used = Some(Instant::now());
                 s.read(&mut buf[..n], at).ok()?;
             }
+            if marked { write!(w, "{n:x}\r\n").ok()? }
             w.write_all(&buf[..n]).ok()?;
+            if marked { write!(w, "\r\n").ok()? }
             at += n as u64;
         }
+        if marked && !head { write!(w, "0\r\n\r\n").ok()? }
         Some(())
     }
 }

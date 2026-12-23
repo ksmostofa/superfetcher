@@ -107,11 +107,11 @@ while True:
     except urllib.error.HTTPError as e:
         if time.time() - t > 15: ok('a stream gets an address', False, e.read())
         time.sleep(.2)
-r = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', url, '-map', '0:v:0', '-f', 'framemd5', '-'], stdout=subprocess.PIPE, text=True); n = 0
+r = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', url, '-map', '0:v:0', '-f', 'framemd5', '-'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True); n = 0
 for l in r.stdout:
     n += l[:1] == '0'
     if n == 25: early = item(id)['state'] == 'active'
-ok('a stream plays while it downloads, to its end', early and n == 1500, early, n, item(id))
+said = r.stderr.read(); ok('a stream plays while it downloads, to its end', early and n == 1500 and not said, early, n, said, item(id))
 
 # In a real browser, over a line of 1 MB/s.
 try: from selenium import webdriver
