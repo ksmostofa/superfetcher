@@ -40,6 +40,8 @@ pub struct Queue {
     pub moving: HashMap<u64, Arc<Transfer>>,
     pub outs: HashMap<u64, swap::Out>,
     pub staged: HashMap<String, Arc<AtomicU64>>,
+    /// Whether we answer programs made for aria2 (aria.rs).
+    pub aria: bool,
 }
 
 pub type Shared = Arc<Mutex<Queue>>;
@@ -76,7 +78,7 @@ impl Queue {
         self.settings["night"] == true && !(1..6).contains(&hour)
     }
     /// Splits the total speed limit between the downloads that are running.
-    fn share_limit(&mut self) {
+    pub fn share_limit(&mut self) {
         let total = self.settings["limit"].as_u64().unwrap_or(0);
         let each = if total == 0 { 0 } else { (total / self.running.len().max(1) as u64).max(1) };
         for c in self.running.values_mut() {
@@ -85,7 +87,7 @@ impl Queue {
             }
         }
     }
-    fn add(&mut self, url: &str) {
+    pub fn add(&mut self, url: &str) -> u64 {
         // A new link for a file that stopped partway carries on with it.
         let name = crate::net::url_name(url);
         let stuck = self.items.iter_mut().find(|i| {
@@ -95,12 +97,13 @@ impl Queue {
             i["replaces"] = i["url"].clone();
             i["url"] = url.into();
             i["state"] = "waiting".into();
-            return;
+            return i["id"].as_u64().unwrap_or(0);
         }
         let id = self.next;
         self.next += 1;
         self.items.push(json!({"id": id, "url": url, "name": if crate::torrent::is_magnet(url) { crate::torrent::magnet_name(url) } else { crate::net::url_name(url) }, "state": "waiting",
             "dir": self.settings["dir"], "added": now()}));
+        id
     }
 }
 
@@ -149,15 +152,15 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     items.retain(|i| i["to"] != "your phone");
     let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null});
-    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "sort", "unpack", "zone"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null});
+    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "sort", "unpack", "zone", "aria2"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
     }
     let q: Shared = Arc::new(Mutex::new(Queue {
         items, running: HashMap::new(), settings, next: saved["next"].as_u64().unwrap_or(1), file, phone: None, tickets: vec![],
-        near: None, moving: HashMap::new(), outs: HashMap::new(), staged: HashMap::new(),
+        near: None, moving: HashMap::new(), outs: HashMap::new(), staged: HashMap::new(), aria: false,
     }));
     if let Some(b) = swap::outbox() {
         let _ = fs::remove_dir_all(b); // left from last time
@@ -165,6 +168,10 @@ pub fn run(args: &[String]) -> Res<()> {
     if q.lock().unwrap().settings["nearby"] == true {
         let q = q.clone();
         thread::spawn(move || swap::turn(&q, true));
+    }
+
+    if q.lock().unwrap().settings["aria2"].is_string() {
+        let _ = crate::aria::turn(&q, true);
     }
 
     let q2 = q.clone();
@@ -201,7 +208,7 @@ pub fn run(args: &[String]) -> Res<()> {
 }
 
 /// Kinds of link the app takes. Local files are left out on purpose.
-fn fits(u: &str) -> bool {
+pub fn fits(u: &str) -> bool {
     u.starts_with("https://") || u.starts_with("http://") || crate::torrent::is_magnet(u) || crate::ftp::is_ftp(u)
 }
 
@@ -261,6 +268,12 @@ fn schedule(q: &Shared) {
             }
             if let Some(old) = i["replaces"].as_str() {
                 c.args(["--replaces", old]);
+            }
+            if let Some(n) = i["out"].as_str().filter(|_| i["url"].as_str().is_some_and(|u| u.starts_with("http"))) {
+                // Chosen once, so that a resumed download keeps its place.
+                let p = i["at"].as_str().map_or_else(|| crate::deliver::free_name(Path::new(i["dir"].as_str().unwrap_or(".")), n), PathBuf::from);
+                c.arg("-o").arg(&p);
+                i["at"] = p.to_string_lossy().into();
             }
             // Logins go through the environment: arguments are visible to every user.
             if i["headers"].is_object() {
@@ -519,7 +532,11 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                 i
             }).collect();
             let door = g.phone.as_ref().filter(|_| !phone).map(|p| format!("http://{}/#{}", p.0, p.1));
-            let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": g.settings, "asleep": g.asleep(), "nearby": near, "version": env!("CARGO_PKG_VERSION")});
+            let mut settings = g.settings.clone();
+            if phone {
+                settings.as_object_mut().map(|o| (o.remove("aria2"), o.remove("known")));
+            }
+            let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": settings, "asleep": g.asleep(), "nearby": near, "version": env!("CARGO_PKG_VERSION")});
             drop(g);
             send("200 OK", "application/json", &v.to_string())
         }
@@ -547,7 +564,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                 let Some(u) = i["url"].as_str().filter(|u| fits(u)) else { continue };
                 let many = crate::batch(u);
                 if many.len() > 1 {
-                    many.iter().for_each(|u| g.add(u));
+                    many.iter().for_each(|u| { g.add(u); });
                     n += many.len();
                     continue;
                 }
@@ -590,6 +607,10 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             send("200 OK", "application/json", "{}")
         }
         ("POST", "/api/nearby") => match swap::turn(q, body["on"] == true) {
+            Ok(()) => send("200 OK", "application/json", "{}"),
+            Err(f) => send("400 Bad Request", "text/plain", &f.msg),
+        },
+        ("POST", "/api/aria2") => match crate::aria::turn(q, body["on"] == true) {
             Ok(()) => send("200 OK", "application/json", "{}"),
             Err(f) => send("400 Bad Request", "text/plain", &f.msg),
         },
@@ -680,7 +701,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
     }
 }
 
-fn act(g: &mut Queue, id: Option<u64>, action: &str) {
+pub fn act(g: &mut Queue, id: Option<u64>, action: &str) {
     if action == "clear" {
         g.items.retain(|i| i["state"] != "done"); // the list only; files stay
         return g.save();
@@ -724,7 +745,7 @@ fn act(g: &mut Queue, id: Option<u64>, action: &str) {
     g.save();
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |x, (a, b)| x | (a ^ b)) == 0
 }
 

@@ -17,7 +17,8 @@ These work on the list in the app. It starts in the background if it is not open
   superfetcher clear               take finished downloads off the list; files stay
   superfetcher set                 show the settings
   superfetcher set KEY VALUE       change one: dir, at-once, limit, quality, subs,
-                                   night, sort, unpack, after, nearby, phone, name
+                                   night, sort, unpack, after, nearby, phone, name,
+                                   aria2 (lets AriaNg and buttons made for aria2 in)
   superfetcher answer yes|no       to someone nearby (--always: also from now on)
 
       --json                       one JSON object on stdout";
@@ -136,7 +137,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                 let Some(v) = what.get(1) else { return fail(USAGE, format!("Say what {k} should be")) };
                 let number = |v: &str| v.parse::<u64>().map_err(|_| Fail { code: USAGE, msg: format!("{k} needs a number") });
                 match *k {
-                    "nearby" | "phone" => call("POST", &format!("/api/{k}"), json!({"on": on(v)?}))?,
+                    "nearby" | "phone" | "aria2" => call("POST", &format!("/api/{k}"), json!({"on": on(v)?}))?,
                     "subs" | "night" | "sort" | "unpack" => call("POST", "/api/settings", json!({*k: on(v)?}))?,
                     "after" => call("POST", "/api/settings", json!({"after": match *v { "nothing" | "stay" => "", "sleep" | "off" => v, _ => return fail(USAGE, "after is nothing, sleep or off") }}))?,
                     "at-once" => call("POST", "/api/settings", json!({"at_once": Some(number(v)?).filter(|n| (1..=10).contains(n)).ok_or(Fail { code: USAGE, msg: "at-once goes from 1 to 10".into() })?}))?,
@@ -144,12 +145,12 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                     "limit" => call("POST", "/api/settings", json!({"limit": if *v == "off" { 0 } else { crate::speed(v).ok_or(Fail { code: USAGE, msg: "limit is a speed like 500K or 2M, or off".into() })? }}))?,
                     "dir" => call("POST", "/api/settings", json!({"dir": if v.starts_with('~') { v.to_string() } else { std::path::absolute(v)?.to_string_lossy().into_owned() }}))?,
                     "name" => call("POST", "/api/settings", json!({"name": v}))?,
-                    _ => return fail(USAGE, format!("There is no setting {k}. There is: dir, at-once, limit, quality, subs, night, sort, unpack, after, nearby, phone, name")),
+                    _ => return fail(USAGE, format!("There is no setting {k}. There is: dir, at-once, limit, quality, subs, night, sort, unpack, after, nearby, phone, aria2, name")),
                 };
             }
             let v = call("GET", "/api/state", Value::Null)?;
             let s = &v["settings"];
-            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": s["night"], "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "name": v["nearby"]["name"]});
+            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": s["night"], "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "name": v["nearby"]["name"]});
             let show = |k: &str| match (k, &all[k]) {
                 ("limit", v) if v == 0 => "off".into(),
                 ("limit", v) => format!("{}/s", size(v.as_u64().unwrap_or(0))),
@@ -159,7 +160,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                 (_, Value::String(s)) => s.clone(),
                 (_, v) => v.to_string(),
             };
-            let keys = ["dir", "at-once", "limit", "quality", "subs", "night", "sort", "unpack", "after", "nearby", "phone", "name"];
+            let keys = ["dir", "at-once", "limit", "quality", "subs", "night", "sort", "unpack", "after", "nearby", "phone", "aria2", "name"];
             say(all.clone(), keys.iter().filter(|k| what.first().is_none_or(|w| w == *k)).map(|k| format!("{k:<8} {}", show(k))).collect::<Vec<_>>().join("\n"));
         }
     }

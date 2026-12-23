@@ -1,5 +1,6 @@
 mod ahead;
 mod app;
+mod aria;
 mod browser;
 mod deliver;
 mod fetch;
