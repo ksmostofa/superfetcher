@@ -216,7 +216,7 @@ impl Job {
                 // a small file is over by then.
                 if look && begun.elapsed().as_secs_f64() > (s.wait() * 4.).max(0.1) {
                     look = false;
-                    if s.wait() < 0.05 && s.active.get(&0).is_some_and(|a| a.pos - a.from < 110_000) {
+                    if s.wait() < 0.05 && s.active.get(&0).is_some_and(|a| a.pos - a.from < 160_000) {
                         s.spread();
                     }
                 }

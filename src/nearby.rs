@@ -5,14 +5,15 @@
 //! Between two Superfetchers a broken transfer goes on where it stopped.
 //! Everything is encrypted, and nothing arrives without a yes.
 use crate::{app, index::data_dir, util::*};
-use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, ServerConfig, ServerConnection, SignatureScheme, StreamOwned,
+use rustls::{ClientConfig, DistinguishedName, ClientConnection, DigitallySignedStruct, ServerConfig, ServerConnection, SignatureScheme, StreamOwned,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     crypto::{CryptoProvider, aws_lc_rs, verify_tls12_signature, verify_tls13_signature},
+    server::danger::{ClientCertVerified, ClientCertVerifier},
     pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime}};
 use serde_json::{Map, Value, json};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
@@ -27,6 +28,11 @@ const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
 const API: &str = "/api/localsend/v2/";
 /// How long a broken transfer may take to come back.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// Between two of us big files go in pieces, several at once, so a lost packet holds up only one.
+const PIECE: u64 = 8 << 20;
+const LANES: usize = 6;
+/// How many small files go out before the first answer has to be back.
+const AHEAD: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peer {
@@ -37,6 +43,8 @@ pub struct Peer {
     pub print: String,
     pub at: SocketAddr,
     pub https: bool,
+    /// It proved to own that certificate, so the name can be trusted if we know it.
+    pub sure: bool,
 }
 
 /// Somebody wants to give us files.
@@ -59,8 +67,28 @@ struct Coming {
     size: u64,
     token: String,
     part: PathBuf,
+    have: Ranges,
+    noted: Instant,
     done: bool,
-    busy: bool,
+}
+
+impl Coming {
+    fn notes(&self) -> PathBuf {
+        self.part.with_extension("part.json")
+    }
+    /// Remembers which pieces are here, for after a crash. Small files are not worth it.
+    fn note(&mut self) {
+        if self.size > PIECE {
+            let _ = fs::write(self.notes(), json!(self.have.0).to_string());
+            self.noted = Instant::now();
+        }
+    }
+    fn forget(&self) {
+        let _ = fs::remove_file(&self.part);
+        if self.size > PIECE {
+            let _ = fs::remove_file(self.notes());
+        }
+    }
 }
 
 struct Session {
@@ -155,31 +183,30 @@ impl Me {
         let (cert, key) = identity()?;
         let print = print_of(&cert);
         let tls = ServerConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().map_err(oops)?
-            .with_no_client_auth().with_single_cert(vec![cert], key.into()).map_err(oops)?;
+            .with_client_cert_verifier(Arc::new(Homemade(provider()))).with_single_cert(vec![cert], key.into()).map_err(oops)?;
         // LocalSend itself may be running here. Then we take another port, and say so.
         let l = TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)).or_else(|_| TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)))?;
         let me = Arc::new(Me {
             name: name.into(), port: l.local_addr()?.port(), print, tls: Arc::new(tls), peers: Mutex::default(), session: Mutex::default(),
             asking: AtomicBool::new(false), open: AtomicBool::new(true), ask, tell,
         });
-        l.set_nonblocking(true)?;
         let m = me.clone();
         thread::spawn(move || {
             static LIVE: AtomicUsize = AtomicUsize::new(0);
-            while m.open.load(SeqCst) {
-                match l.accept() {
-                    Ok((c, _)) if LIVE.load(SeqCst) < 64 => {
-                        let _ = c.set_nonblocking(false);
-                        let m = m.clone();
-                        LIVE.fetch_add(1, SeqCst);
-                        thread::spawn(move || {
-                            m.serve(c);
-                            LIVE.fetch_sub(1, SeqCst);
-                        });
-                    }
-                    Ok(_) => {}
-                    Err(_) => thread::sleep(Duration::from_millis(20)),
+            for c in l.incoming() {
+                if !m.open.load(SeqCst) {
+                    return;
                 }
+                let Ok(c) = c else { thread::sleep(Duration::from_millis(20)); continue };
+                if LIVE.fetch_add(1, SeqCst) >= 64 {
+                    LIVE.fetch_sub(1, SeqCst);
+                    continue;
+                }
+                let m = m.clone();
+                thread::spawn(move || {
+                    m.serve(c);
+                    LIVE.fetch_sub(1, SeqCst);
+                });
             }
         });
         me.listen();
@@ -189,11 +216,12 @@ impl Me {
 
     pub fn close(&self) {
         self.open.store(false, SeqCst);
+        let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)); // wakes it, so it sees that
     }
 
     fn card(&self) -> Value {
         json!({"alias": self.name, "version": "2.0", "deviceModel": "Superfetcher", "deviceType": "desktop",
-            "fingerprint": self.print, "port": self.port, "protocol": "https", "download": false})
+            "fingerprint": self.print.to_uppercase(), "port": self.port, "protocol": "https", "download": false})
     }
 
     /// Everyone seen lately, newest first.
@@ -303,7 +331,7 @@ impl Me {
     pub fn find(&self, at: SocketAddr) -> Res<Peer> {
         let mut last = Fail { code: NETWORK, msg: format!("Nobody answers at {}", at.ip()) };
         for https in [true, false] {
-            let p = Peer { name: String::new(), model: String::new(), kind: String::new(), print: String::new(), at, https };
+            let p = Peer { name: String::new(), model: String::new(), kind: String::new(), print: String::new(), at, https, sure: false };
             match talk(&p, "register", &self.card(), Duration::from_millis(700)) {
                 Ok((200, mut v, print)) => {
                     v["port"] = at.port().into();
@@ -329,7 +357,17 @@ impl Me {
         let _ = c.set_write_timeout(Some(Duration::from_secs(20)));
         let _ = c.set_nodelay(true);
         let mut r = BufReader::with_capacity(256 << 10, StreamOwned::new(ServerConnection::new(self.tls.clone()).ok()?, c));
-        let (line, head) = head(&mut r)?;
+        while self.open.load(SeqCst) {
+            self.one(&mut r, ip)?;
+        }
+        None
+    }
+
+    /// Answers one request. None means that the connection is of no more use.
+    fn one(&self, r: &mut BufReader<StreamOwned<ServerConnection, TcpStream>>, ip: IpAddr) -> Option<()> {
+        let (line, head) = head(r)?;
+        let print = r.get_ref().conn.peer_certificates().and_then(|c| c.first()).map(|c| print_of(c));
+        let last = head.get("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
         let mut w = line.split(' ');
         let (method, target) = (w.next()?, w.next()?);
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -337,16 +375,22 @@ impl Me {
         let long = head.get("content-length").and_then(|l| l.parse::<u64>().ok());
         let what = path.strip_prefix(API).unwrap_or("");
         if method == "POST" && what == "upload" {
-            let mut body: Box<dyn Read> = if head.get("transfer-encoding").is_some_and(|t| t.contains("chunked")) { Box::new(Chunks { r: &mut r, left: 0, over: false }) } else { Box::new((&mut r).take(long?)) };
+            let mut body: Box<dyn Read> = if head.get("transfer-encoding").is_some_and(|t| t.contains("chunked")) { Box::new(Chunks { r: &mut *r, left: 0, over: false }) } else { Box::new((&mut *r).take(long?)) };
             let code = self.take(&q, ip, &mut body);
             drop(body);
-            return reply(r.get_mut(), code, None);
+            reply(r.get_mut(), code, None)?;
+            // After trouble part of the file is still on its way, and would be taken for a question.
+            return (code == 200 && !last).then_some(());
         }
         let mut body = vec![];
         if head.get("transfer-encoding").is_some_and(|t| t.contains("chunked")) {
-            Chunks { r: &mut r, left: 0, over: false }.take(4 << 20).read_to_end(&mut body).ok()?;
+            Chunks { r: &mut *r, left: 0, over: false }.take(32 << 20).read_to_end(&mut body).ok()?;
         } else {
-            (&mut r).take(long.unwrap_or(0).min(4 << 20)).read_to_end(&mut body).ok()?;
+            let long = long.unwrap_or(0);
+            if long > 32 << 20 {
+                return reply(r.get_mut(), 413, None).and(None);
+            }
+            r.take(long).read_to_end(&mut body).ok()?;
         }
         let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         let (code, answer) = match (method, what) {
@@ -355,12 +399,16 @@ impl Me {
                 self.met(&body, ip);
                 (200, Some(self.card()))
             }
-            ("POST", "prepare-upload") => self.offered(&body, ip),
+            ("POST", "prepare-upload") => match peer(&body["info"], ip) {
+                // What the connection proves counts, not what the letter says.
+                Some(p) => self.offered(&body, Peer { sure: print.is_some(), print: print.unwrap_or(p.print), ..p }),
+                None => (400, None),
+            },
             ("POST", "cancel") => {
                 let s = self.session.lock().unwrap().take_if(|s| s.from.at.ip() == ip && q.get("sessionId").is_none_or(|i| *i == s.id));
                 if let Some(s) = s {
                     s.what.stop.store(true, SeqCst);
-                    s.files.values().for_each(|f| drop(fs::remove_file(&f.part)));
+                    s.files.values().for_each(Coming::forget);
                     (self.tell)(News::Ends(&s.from, Err(format!("{} cancelled", s.from.name))));
                 }
                 (200, None)
@@ -369,17 +417,17 @@ impl Me {
             ("GET", "have") => {
                 let mut g = self.session.lock().unwrap();
                 match g.as_mut().filter(|s| s.from.at.ip() == ip && q.get("sessionId") == Some(&s.id)).and_then(|s| { s.moved = Instant::now(); s.files.get(q.get("fileId")?) }).filter(|f| q.get("token") == Some(&f.token)) {
-                    Some(f) => (200, Some(json!({"bytes": if f.done { f.size } else { fs::metadata(&f.part).map_or(0, |m| m.len()) }}))),
+                    Some(f) => (200, Some(json!({"have": f.have.0}))),
                     None => (403, None),
                 }
             }
             _ => (404, None),
         };
-        reply(r.get_mut(), code, answer)
+        reply(r.get_mut(), code, answer)?;
+        (!last).then_some(())
     }
 
-    fn offered(&self, body: &Value, ip: IpAddr) -> (u16, Option<Value>) {
-        let Some(from) = peer(&body["info"], ip) else { return (400, None) };
+    fn offered(&self, body: &Value, from: Peer) -> (u16, Option<Value>) {
         let Some(files) = body["files"].as_object().filter(|f| !f.is_empty()) else { return (400, None) };
         let mut list = vec![];
         for (id, f) in files {
@@ -417,14 +465,18 @@ impl Me {
             let Ok(token) = app::key() else { return (500, None) };
             let name = path.file_name().unwrap_or_default().to_string_lossy().chars().take(60).collect::<String>();
             let part = dir.join(format!(".{name}.{}.part", &mark[..10]));
-            if ours && let Ok(m) = fs::metadata(&part) && m.len() <= size {
-                have.insert(fid.clone(), m.len().into());
-                what.done.fetch_add(m.len(), SeqCst);
-            } else {
-                let _ = fs::remove_file(&part);
-            }
             tokens.insert(fid.clone(), token.clone().into());
-            files.insert(fid, Coming { path, size, token, part, done: false, busy: false });
+            let mut f = Coming { path, size, token, part, have: Ranges::default(), noted: Instant::now(), done: false };
+            if ours && size > PIECE && f.part.is_file()
+                && let Some(v) = fs::read(f.notes()).ok().and_then(|b| serde_json::from_slice::<Vec<(u64, u64)>>(&b).ok())
+            {
+                v.iter().for_each(|r| f.have.add(r.0.min(size), r.1.min(size)));
+                what.done.fetch_add(f.have.total(), SeqCst);
+                have.insert(fid.clone(), json!(f.have.0));
+            } else {
+                f.forget();
+            }
+            files.insert(fid, f);
         }
         (self.tell)(News::Begins(&offer, what.clone()));
         *self.session.lock().unwrap() = Some(Session { id: id.clone(), from, dir, files, moved: Instant::now(), what });
@@ -435,68 +487,66 @@ impl Me {
         (200, Some(v))
     }
 
-    /// One file comes in.
+    /// One file comes in, or a piece of one.
     fn take(&self, q: &HashMap<&str, String>, ip: IpAddr, body: &mut dyn Read) -> u16 {
         let get = |k: &str| q.get(k).cloned().unwrap_or_default();
         let (sid, fid, from) = (get("sessionId"), get("fileId"), get("from").parse::<u64>().unwrap_or(0));
-        let (part, size, what) = {
+        let (part, end, what) = {
             let mut g = self.session.lock().unwrap();
             let Some(s) = g.as_mut().filter(|s| s.id == sid && s.from.at.ip() == ip) else { return 403 };
-            let what = s.what.clone();
-            let Some(f) = s.files.get_mut(&fid).filter(|f| f.token == get("token")) else { return 403 };
-            if f.done || f.busy {
+            let Some(f) = s.files.get(&fid).filter(|f| f.token == get("token")) else { return 403 };
+            if f.done {
                 return 409;
             }
-            f.busy = true;
-            (f.part.clone(), f.size, what)
+            (f.part.clone(), get("to").parse().unwrap_or(f.size).min(f.size), s.what.clone())
         };
         let r = (|| -> Result<(), String> {
             let _ = part.parent().map(fs::create_dir_all);
-            let mut f = fs::OpenOptions::new().write(true).create(true).truncate(false).open(&part).map_err(|e| e.to_string())?;
-            let had = f.metadata().map_err(|e| e.to_string())?.len();
-            if from > had {
-                return Err("It would leave a gap".into());
-            }
-            f.set_len(from).and_then(|_| f.seek(SeekFrom::Start(from))).map_err(|e| e.to_string())?;
-            what.done.fetch_sub((had - from).min(what.done.load(SeqCst)), SeqCst);
-            let (mut buf, mut at, mut told) = (vec![0; 256 << 10], from, Instant::now());
+            let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&part).map_err(|e| e.to_string())?;
+            let (mut buf, mut at) = (vec![0; (256 << 10).min(end.saturating_sub(from) as usize + 1)], from);
             loop {
                 let n = body.read(&mut buf).map_err(|e| e.to_string())?;
                 if n == 0 {
-                    break;
+                    return if at < end { Err("The connection closed early".into()) } else { Ok(()) };
                 }
                 if what.stop.load(SeqCst) {
                     return Err("Stopped".into());
                 }
-                at += n as u64;
-                if at > size {
+                if at + n as u64 > end {
                     return Err("More arrived than was promised".into());
                 }
-                f.write_all(&buf[..n]).map_err(|e| if e.kind() == std::io::ErrorKind::StorageFull { "The disk is full".into() } else { e.to_string() })?;
-                what.done.fetch_add(n as u64, SeqCst);
-                if told.elapsed() > Duration::from_millis(500) {
-                    told = Instant::now();
-                    self.session.lock().unwrap().as_mut().map(|s| s.moved = told);
+                write_at(&f, &buf[..n], at).map_err(|e| if e.kind() == std::io::ErrorKind::StorageFull { "The disk is full".into() } else { e.to_string() })?;
+                let mut g = self.session.lock().unwrap();
+                let Some(s) = g.as_mut().filter(|s| s.id == sid) else { return Err("Stopped".into()) };
+                s.moved = Instant::now();
+                let Some(c) = s.files.get_mut(&fid) else { return Err("Stopped".into()) };
+                let before = c.have.total();
+                c.have.add(at, at + n as u64);
+                what.done.fetch_add(c.have.total() - before, SeqCst);
+                at += n as u64;
+                if c.noted.elapsed() > Duration::from_secs(1) {
+                    c.note();
                 }
             }
-            if at < size { Err("The connection closed early".into()) } else { Ok(()) }
         })();
         let mut g = self.session.lock().unwrap();
         let Some(s) = g.as_mut().filter(|s| s.id == sid) else { return 403 };
-        s.moved = Instant::now();
         let (ours, dir) = (s.from.model == "Superfetcher", s.dir.clone());
         let Some(f) = s.files.get_mut(&fid) else { return 403 };
-        f.busy = false;
         if let Err(why) = r {
+            f.note();
             if ours && !what.stop.load(SeqCst) && why != "The disk is full" {
                 return 500; // the rest may still come
             }
             let from = s.from.clone();
-            s.files.values().filter(|_| !ours).for_each(|f| drop(fs::remove_file(&f.part)));
+            s.files.values().filter(|f| !ours && !f.done).for_each(Coming::forget);
             *g = None;
             drop(g);
             (self.tell)(News::Ends(&from, Err(why)));
             return 500;
+        }
+        if f.done || f.have.total() < f.size {
+            return 200; // other pieces are still coming
         }
         let folder = dir.join(f.path.parent().unwrap_or(Path::new("")));
         let to = crate::deliver::free_name(&folder, &f.path.file_name().unwrap_or_default().to_string_lossy());
@@ -504,6 +554,7 @@ impl Me {
             return 500;
         }
         f.done = true;
+        f.forget();
         let over = s.files.values().all(|f| f.done).then(|| s.from.clone());
         if over.is_some() {
             *g = None;
@@ -538,41 +589,30 @@ impl Me {
         }
         let sid = v["sessionId"].as_str().unwrap_or("").to_string();
         let ours = v["have"].is_object();
-        let next = AtomicUsize::new(0);
+        let mut todo = VecDeque::new();
+        for (i, f) in files.iter().enumerate() {
+            if v["files"][format!("f{i}")].is_null() {
+                continue; // they chose only some of the files
+            }
+            let have = ranges(&v["have"][format!("f{i}")]);
+            t.done.fetch_add(have.total(), SeqCst);
+            // Others know no pieces: the whole file or nothing.
+            let step = if ours { PIECE } else { u64::MAX };
+            if f.size == 0 {
+                todo.push_back((i, 0, 0));
+            }
+            for (a, b) in have.gaps(f.size) {
+                (0..(b - a).div_ceil(step)).for_each(|n| todo.push_back((i, a + n * step, b.min((a + n * step).saturating_add(step)))));
+            }
+        }
+        let lanes = if ours { LANES } else { 4 }.min(todo.len());
+        let job = Job { to, files: &files, sid: percent(&sid), tokens: &v["files"], ours, t, todo: Mutex::new(todo), moved: Mutex::new(Instant::now()) };
         let trouble: Mutex<Option<Fail>> = Mutex::default();
-        // Small files spend their time on greetings, so a few go at once.
         thread::scope(|s| {
-            for _ in 0..files.len().min(4) {
+            for _ in 0..lanes {
                 s.spawn(|| {
-                    while let Some((i, f)) = { let i = next.fetch_add(1, SeqCst); files.get(i).map(|f| (i, f)) }
-                        && trouble.lock().unwrap().is_none()
-                    {
-                        let id = format!("f{i}");
-                        // They may have chosen only some of the files.
-                        let Some(token) = v["files"][&id].as_str() else { continue };
-                        let key = format!("sessionId={}&fileId={id}&token={}", percent(&sid), percent(token));
-                        let mut from = v["have"][&id].as_u64().unwrap_or(0);
-                        t.done.fetch_add(from, SeqCst);
-                        let mut last = Instant::now();
-                        loop {
-                            let before = t.done.load(SeqCst);
-                            let Err(e) = upload(to, &key, f, from, t) else { break };
-                            if t.done.load(SeqCst) > before + (1 << 20) {
-                                last = Instant::now();
-                            }
-                            if !ours || t.stop.load(SeqCst) || e.code != NETWORK || last.elapsed() > PATIENCE {
-                                trouble.lock().unwrap().get_or_insert(e);
-                                return;
-                            }
-                            thread::sleep(Duration::from_millis(400));
-                            if let Ok((200, v, _)) = get(to, &format!("have?{key}")) {
-                                let have = v["bytes"].as_u64().unwrap_or(0);
-                                if have >= f.size && f.size > 0 {
-                                    break; // only its thanks got lost
-                                }
-                                from = have;
-                            }
-                        }
+                    if let Err(e) = job.lane(&trouble) {
+                        trouble.lock().unwrap().get_or_insert(e);
                     }
                 });
             }
@@ -582,6 +622,143 @@ impl Me {
             return Err(e);
         }
         Ok(v["files"].as_object().map_or(0, |f| f.len()))
+    }
+}
+
+fn ranges(v: &Value) -> Ranges {
+    let mut r = Ranges::default();
+    for x in v.as_array().into_iter().flatten() {
+        r.add(x[0].as_u64().unwrap_or(0), x[1].as_u64().unwrap_or(0));
+    }
+    r
+}
+
+/// (which file, from, to)
+type Piece = (usize, u64, u64);
+
+struct Job<'a> {
+    to: &'a Peer,
+    files: &'a [Going],
+    sid: String,
+    tokens: &'a Value,
+    ours: bool,
+    t: &'a Transfer,
+    todo: Mutex<VecDeque<Piece>>,
+    /// When the other side last confirmed something.
+    moved: Mutex<Instant>,
+}
+
+impl Job<'_> {
+    fn key(&self, i: usize) -> String {
+        format!("sessionId={}&fileId=f{i}&token={}", self.sid, percent(self.tokens[format!("f{i}")].as_str().unwrap_or("")))
+    }
+
+    /// One connection, carrying pieces until there are none left.
+    fn lane(&self, trouble: &Mutex<Option<Fail>>) -> Res<()> {
+        let mut line: Option<BufReader<Box<dyn Line>>> = None;
+        // Sent, but not yet confirmed. Small files spend their time waiting for
+        // answers, so between two of us the next ones leave before those are back.
+        let mut open: VecDeque<Piece> = VecDeque::new();
+        loop {
+            if trouble.lock().unwrap().is_some() {
+                return Ok(());
+            }
+            let next = self.todo.lock().unwrap().pop_front();
+            if next.is_none() && open.is_empty() {
+                return Ok(());
+            }
+            let mut sent = 0;
+            let r = (|| -> Res<()> {
+                if line.is_none() {
+                    let (l, _) = connect(self.to, Duration::from_secs(30)).map_err(|e| Fail { code: if e.code == NOT_FOUND { NETWORK } else { e.code }, ..e })?;
+                    line = Some(BufReader::new(l));
+                }
+                let l = line.as_mut().unwrap();
+                if let Some(p) = next {
+                    open.push_back(p);
+                    self.put(l.get_mut(), p, &mut sent)?;
+                }
+                while !open.is_empty() && (next.is_none() || open.len() >= if self.ours { AHEAD } else { 1 }) {
+                    let name = &self.to.name;
+                    match answer(l)?.0 {
+                        200 | 204 => {}
+                        403 => return fail(PAUSED, format!("{name} stopped it")),
+                        500 if self.ours => return fail(NETWORK, format!("The connection to {name} was lost")),
+                        500 => return fail(DISK, format!("{name} could not save {}", self.files[open[0].0].name)),
+                        c => return fail(CORRUPT, format!("{name} answered {c} to {}", self.files[open[0].0].name)),
+                    }
+                    open.pop_front();
+                    *self.moved.lock().unwrap() = Instant::now();
+                }
+                Ok(())
+            })();
+            let Err(e) = r else { continue };
+            line = None;
+            let stop = || self.t.stop.load(SeqCst) || crate::fetch::STOP.load(SeqCst);
+            if !self.ours || e.code != NETWORK || stop() {
+                return Err(e);
+            }
+            // Ask what did arrive, as soon as the network is back, and send the rest.
+            let mut waiting: Vec<Piece> = open.drain(..).collect();
+            let last = waiting.len();
+            waiting.sort();
+            let mut known: Option<(usize, Ranges)> = None;
+            for (n, (i, a, b)) in waiting.into_iter().enumerate() {
+                while known.as_ref().is_none_or(|k| k.0 != i) {
+                    if stop() {
+                        return fail(PAUSED, "Stopped");
+                    }
+                    match get(self.to, &format!("have?{}", self.key(i))) {
+                        Ok((200, v, _)) => known = Some((i, ranges(&v["have"]))),
+                        Ok((403, ..)) => return fail(PAUSED, format!("{} stopped it", self.to.name)),
+                        _ if self.moved.lock().unwrap().elapsed() > PATIENCE => return Err(e),
+                        _ => thread::sleep(Duration::from_millis(300)),
+                    }
+                }
+                let have = &known.as_ref().unwrap().1;
+                let left = have.gaps_in(a, b);
+                let went = if n + 1 == last && sent > 0 { sent.min(b - a) } else { b - a };
+                let missing: u64 = left.iter().map(|g| g.1 - g.0).sum();
+                self.t.done.fetch_sub(went.saturating_sub(b - a - missing).min(self.t.done.load(SeqCst)), SeqCst);
+                let mut todo = self.todo.lock().unwrap();
+                if a == b {
+                    todo.push_front((i, a, b));
+                }
+                left.into_iter().for_each(|g| todo.push_front((i, g.0, g.1)));
+            }
+            if self.moved.lock().unwrap().elapsed() > PATIENCE {
+                return Err(e);
+            }
+        }
+    }
+
+    fn put(&self, s: &mut Box<dyn Line>, (i, a, b): Piece, sent: &mut u64) -> Res<()> {
+        let f = &self.files[i];
+        let lost = |_| Fail { code: NETWORK, msg: format!("The connection to {} was lost", self.to.name) };
+        let mut src = fs::File::open(&f.path)?;
+        src.seek(SeekFrom::Start(a))?;
+        let which = if (a, b) == (0, f.size) { String::new() } else { format!("&from={a}&to={b}") };
+        // The greeting and the first bytes leave together.
+        let head = format!("POST {API}upload?{}{which} HTTP/1.1\r\nHost: {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n", self.key(i), self.to.at, kind(&f.name), b - a);
+        let mut buf = vec![0; (256 << 10).min(b - a) as usize + head.len()];
+        buf[..head.len()].copy_from_slice(head.as_bytes());
+        let (mut had, mut left) = (head.len(), b - a);
+        loop {
+            if self.t.stop.load(SeqCst) || crate::fetch::STOP.load(SeqCst) {
+                return fail(PAUSED, "Stopped");
+            }
+            let room = (buf.len() - had).min(left as usize);
+            src.read_exact(&mut buf[had..had + room]).map_err(|_| Fail { code: DISK, msg: format!("{} changed while it was sent", f.name) })?;
+            s.write_all(&buf[..had + room]).map_err(lost)?;
+            *sent += room as u64;
+            left -= room as u64;
+            self.t.done.fetch_add(room as u64, SeqCst);
+            crate::fetch::throttle(room);
+            had = 0;
+            if left == 0 {
+                return s.flush().map_err(lost);
+            }
+        }
     }
 }
 
@@ -669,7 +846,7 @@ fn peer(v: &Value, ip: IpAddr) -> Option<Peer> {
     let name = Some(text("alias")).filter(|n| !n.is_empty())?;
     Some(Peer {
         name, model: text("deviceModel"), kind: text("deviceType"), print: v["fingerprint"].as_str()?.chars().take(128).collect::<String>().to_lowercase(),
-        at: (ip, v["port"].as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(PORT)).into(), https: v["protocol"] != "http",
+        at: (ip, v["port"].as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(PORT)).into(), https: v["protocol"] != "http", sure: false,
     })
 }
 
@@ -702,7 +879,7 @@ fn head(r: &mut impl BufRead) -> Option<(String, HashMap<String, String>)> {
 fn reply(w: &mut impl Write, code: u16, v: Option<Value>) -> Option<()> {
     let body = v.map_or(String::new(), |v| v.to_string());
     let kind = if body.is_empty() { "" } else { "Content-Type: application/json; charset=utf-8\r\n" };
-    write!(w, "HTTP/1.1 {code} {}\r\n{kind}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", if code < 300 { "OK" } else { "No" }, body.len()).ok()?;
+    write!(w, "HTTP/1.1 {code} {}\r\n{kind}Content-Length: {}\r\n\r\n{body}", if code < 300 { "OK" } else { "No" }, body.len()).ok()?;
     w.flush().ok()
 }
 
@@ -728,6 +905,13 @@ impl<R: BufRead> Read for Chunks<R> {
             }
             self.left = u64::from_str_radix(l.split(';').next().unwrap_or(""), 16).map_err(|_| bad())?;
             self.over = self.left == 0;
+            // After the last piece come notes that nobody uses, and an empty line.
+            while self.over {
+                line.clear();
+                if (&mut self.r).take(1024).read_line(&mut line)? == 0 || line.trim().is_empty() {
+                    break;
+                }
+            }
         }
         if self.over {
             return Ok(0);
@@ -758,6 +942,27 @@ impl ServerCertVerifier for Homemade {
     }
 }
 
+impl ClientCertVerifier for Homemade {
+    fn client_auth_mandatory(&self) -> bool {
+        false // older LocalSends show none
+    }
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+    fn verify_client_cert(&self, _: &CertificateDer, _: &[CertificateDer], _: UnixTime) -> Result<ClientCertVerified, rustls::Error> {
+        Ok(ClientCertVerified::assertion())
+    }
+    fn verify_tls12_signature(&self, m: &[u8], c: &CertificateDer, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+        ServerCertVerifier::verify_tls12_signature(self, m, c, d)
+    }
+    fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+        ServerCertVerifier::verify_tls13_signature(self, m, c, d)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        ServerCertVerifier::supported_verify_schemes(self)
+    }
+}
+
 trait Line: Read + Write + Send {}
 impl<T: Read + Write + Send> Line for T {}
 
@@ -770,12 +975,18 @@ fn connect(p: &Peer, patience: Duration) -> Res<(Box<dyn Line>, String)> {
     if !p.https {
         return Ok((Box::new(c), String::new()));
     }
-    static TLS: std::sync::OnceLock<Arc<ClientConfig>> = std::sync::OnceLock::new();
-    let tls = TLS.get_or_init(|| {
-        let v = provider();
-        Arc::new(ClientConfig::builder_with_provider(v.clone()).with_safe_default_protocol_versions().unwrap()
-            .dangerous().with_custom_certificate_verifier(Arc::new(Homemade(v))).with_no_client_auth())
-    });
+    static TLS: Mutex<Option<Arc<ClientConfig>>> = Mutex::new(None);
+    let tls = {
+        let mut g = TLS.lock().unwrap();
+        match &*g {
+            Some(t) => t.clone(),
+            None => {
+                let (v, (cert, key)) = (provider(), identity()?);
+                g.insert(Arc::new(ClientConfig::builder_with_provider(v.clone()).with_safe_default_protocol_versions().map_err(oops)?
+                    .dangerous().with_custom_certificate_verifier(Arc::new(Homemade(v))).with_client_auth_cert(vec![cert], key.into()).map_err(oops)?)).clone()
+            }
+        }
+    };
     let mut s = StreamOwned::new(ClientConnection::new(tls.clone(), ServerName::IpAddress(p.at.ip().into())).map_err(oops)?, c);
     while s.conn.is_handshaking() {
         s.conn.complete_io(&mut s.sock).map_err(oops)?;
@@ -787,15 +998,14 @@ fn connect(p: &Peer, patience: Duration) -> Res<(Box<dyn Line>, String)> {
     Ok((Box::new(s), print))
 }
 
-fn answer(s: Box<dyn Line>) -> Res<(u16, Value)> {
-    let mut r = BufReader::new(s);
-    let (line, h) = head(&mut r).ok_or(Fail { code: NETWORK, msg: "The connection was lost".into() })?;
+fn answer(r: &mut impl BufRead) -> Res<(u16, Value)> {
+    let (line, h) = head(r).ok_or(Fail { code: NETWORK, msg: "The connection was lost".into() })?;
     let code = line.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
     let mut body = vec![];
     let _ = if h.get("transfer-encoding").is_some_and(|t| t.contains("chunked")) {
-        Chunks { r: &mut r, left: 0, over: false }.take(4 << 20).read_to_end(&mut body)
+        Chunks { r, left: 0, over: false }.take(32 << 20).read_to_end(&mut body)
     } else {
-        r.take(h.get("content-length").and_then(|l| l.parse().ok()).unwrap_or(0).min(4 << 20)).read_to_end(&mut body)
+        r.take(h.get("content-length").and_then(|l| l.parse().ok()).unwrap_or(0).min(32 << 20)).read_to_end(&mut body)
     };
     Ok((code, serde_json::from_slice(&body).unwrap_or(Value::Null)))
 }
@@ -805,47 +1015,13 @@ fn talk(p: &Peer, what: &str, body: &Value, patience: Duration) -> Res<(u16, Val
     let (mut s, print) = connect(p, patience)?;
     let body = if body.is_null() { String::new() } else { body.to_string() };
     write!(s, "POST {API}{what} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", p.at, body.len()).and_then(|_| s.flush())?;
-    answer(s).map(|(c, v)| (c, v, print))
+    answer(&mut BufReader::new(s)).map(|(c, v)| (c, v, print))
 }
 
 fn get(p: &Peer, what: &str) -> Res<(u16, Value, String)> {
     let (mut s, print) = connect(p, Duration::from_secs(5))?;
     write!(s, "GET {API}{what} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", p.at).and_then(|_| s.flush())?;
-    answer(s).map(|(c, v)| (c, v, print))
-}
-
-fn upload(p: &Peer, key: &str, f: &Going, from: u64, t: &Transfer) -> Res<()> {
-    let lost = |_| Fail { code: NETWORK, msg: format!("The connection to {} was lost", p.name) };
-    let mut src = fs::File::open(&f.path)?;
-    src.seek(SeekFrom::Start(from))?;
-    let (mut s, _) = connect(p, Duration::from_secs(30)).map_err(|e| Fail { code: if e.code == NOT_FOUND { NETWORK } else { e.code }, ..e })?;
-    let tail = if from > 0 { format!("&from={from}") } else { String::new() };
-    write!(s, "POST {API}upload?{key}{tail} HTTP/1.1\r\nHost: {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", p.at, kind(&f.name), f.size - from).map_err(lost)?;
-    let (mut buf, mut left) = (vec![0; 256 << 10], f.size - from);
-    while left > 0 {
-        if t.stop.load(SeqCst) || crate::fetch::STOP.load(SeqCst) {
-            return fail(PAUSED, "Stopped");
-        }
-        let n = src.read(&mut buf[..(256 << 10).min(left) as usize])?;
-        if n == 0 {
-            return fail(DISK, format!("{} got shorter while it was sent", f.name));
-        }
-        if s.write_all(&buf[..n]).is_err() {
-            // They may have said why before they hung up.
-            return fail(NETWORK, format!("The connection to {} was lost", p.name));
-        }
-        left -= n as u64;
-        t.done.fetch_add(n as u64, SeqCst);
-        crate::fetch::throttle(n);
-    }
-    s.flush().map_err(lost)?;
-    match answer(s)?.0 {
-        200 | 204 => Ok(()),
-        403 => fail(PAUSED, format!("{} stopped it", p.name)),
-        409 => fail(NETWORK, "Busy"), // it has not noticed yet that the old connection is gone
-        500 => fail(NETWORK, format!("{} could not save {}", p.name, f.name)),
-        c => fail(CORRUPT, format!("{} answered {c} to {}", p.name, f.name)),
-    }
+    answer(&mut BufReader::new(s)).map(|(c, v)| (c, v, print))
 }
 
 #[cfg(test)]
@@ -872,5 +1048,9 @@ mod tests {
         let mut s = String::new();
         Chunks { r: &b"4\r\nWiki\r\n5;x=1\r\npedia\r\n0\r\n\r\n"[..], left: 0, over: false }.read_to_string(&mut s).unwrap();
         assert_eq!(s, "Wikipedia");
+        // Nothing may be left over for the next question on this connection.
+        let mut two = &b"1\r\na\r\n0\r\n\r\nGET / HTTP/1.1\r\nA: b\r\n\r\n"[..];
+        Chunks { r: &mut two, left: 0, over: false }.read_to_string(&mut s).unwrap();
+        assert_eq!(head(&mut two).unwrap().0, "GET / HTTP/1.1");
     }
 }
