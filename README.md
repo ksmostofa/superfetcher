@@ -18,7 +18,9 @@ For Android, take [the app](https://github.com/ksmostofa/superfetcher/releases/l
 
 ```sh
 superfetcher https://example.com/big.zip     # download, or resume, one file
+superfetcher look https://youtu.be/...       # which sizes, sound and photos a page has
 superfetcher --audio https://youtu.be/...    # only the sound of a video
+superfetcher play https://youtu.be/...       # watch it while it downloads
 superfetcher "magnet:?xt=..."                # a torrent
 superfetcher race                            # race every downloader you have, on your network
 superfetcher send photos/ --to "Pixel 10"    # to a phone or computer nearby
@@ -37,7 +39,9 @@ superfetcher mcp                             # give an AI agent all of this
 
 ## What it does
 
-- **Takes any link.** Files, magnet links, `.torrent` and Metalink files need nothing else; FTP uses the curl your system has. Videos, music and playlists from the many sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) knows work once yt-dlp is installed. If part of a playlist is unavailable, it tells you which.
+- **Takes any link.** Files, magnet links, `.torrent` and Metalink files need nothing else; FTP uses the curl your system has.
+- **Videos and photos from almost any site.** Paste a link from YouTube, X, Instagram, TikTok, Facebook, Pinterest, LinkedIn or thousands of others, and choose: the size, only the sound, the photos. No ads, no website in between: your own computer or phone asks the site. It finds them with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [gallery-dl](https://github.com/mikf/gallery-dl), which it fetches the first time and keeps fresh, and does the downloading itself. Some posts are only for people who are logged in; it can use your own login from your browser if you say so.
+- **Watch while it comes.** Press play on a video, a song or a torrent that is still downloading, and jump anywhere in it. In the app, or in mpv, VLC and others.
 - **Every browser.** [A button](#the-browser-button) sends any link, or takes over downloads over 10 MB, including from sites you are logged in to. The browser's own download is cancelled only after Superfetcher has accepted it. In Safari and others, [a bookmark](https://superfetcher.pages.dev/#get) sends the page you are on.
 - **Only what you want.** Pick files from a torrent, even while it runs. Choose a video's quality, its subtitles, or just the sound.
 - **Out of your way.** A queue, a speed limit you can change at any time, downloads at night, and proxies.
@@ -60,68 +64,68 @@ superfetcher mcp                             # give an AI agent all of this
 
 ## Speed
 
-Ten lines, ten everyday troubles, 14 downloaders. Superfetcher scores 94 of 100, the next best, MDM, 88. On a clean line everyone is close, because the line is the limit. The difference is the bad days.
+Ten lines, ten everyday troubles, 14 downloaders. Superfetcher scores 95 of 100, the next best, IDM, 87. On a clean line everyone is close, because the line is the limit. The difference is the bad days.
 
 | | Tool | Overall | Speed | Reliability | Data | Manners |
 |---:|---|---:|---:|---:|---:|---:|
-| 1 | Superfetcher | **94** | 81 | 100 | 99 | 97 |
-| 2 | MDM | **88** | 70 | 88 | 98 | 94 |
+| 1 | Superfetcher | **95** | 82 | 100 | 99 | 97 |
+| 2 | IDM | **87** | 66 | 90 | 96 | 97 |
 | 3 | Hydra | **87** | 59 | 90 | 99 | 99 |
-| 4 | IDM | **87** | 66 | 88 | 96 | 96 |
-| 5 | axel | **87** | 74 | 80 | 98 | 94 |
-| 6 | FluxDown | **86** | 60 | 90 | 97 | 98 |
-| 7 | Aria2 Next | **85** | 71 | 80 | 98 | 94 |
+| 4 | FluxDown | **87** | 61 | 90 | 97 | 98 |
+| 5 | MDM | **86** | 71 | 82 | 98 | 94 |
+| 6 | axel | **86** | 74 | 80 | 98 | 93 |
+| 7 | Aria2 Next | **86** | 72 | 80 | 98 | 93 |
 | 8 | Gopeed | **85** | 57 | 90 | 98 | 95 |
-| 9 | Surge | **84** | 48 | 90 | 99 | 97 |
-| 10 | FDM | **83** | 63 | 80 | 95 | 95 |
-| 11 | aria2 | **83** | 60 | 80 | 99 | 95 |
+| 9 | Surge | **84** | 49 | 90 | 99 | 97 |
+| 10 | aria2 | **84** | 62 | 80 | 99 | 94 |
+| 11 | FDM | **84** | 63 | 80 | 96 | 96 |
 | 12 | wget | **82** | 47 | 80 | 100 | 100 |
-| 13 | Chrome | **80** | 43 | 80 | 99 | 100 |
-| 14 | curl | **79** | 47 | 70 | 99 | 100 |
+| 13 | Chrome | **81** | 45 | 80 | 99 | 100 |
+| 14 | curl | **79** | 48 | 70 | 99 | 100 |
 
 **Seconds for an app (ten seconds of the line)**
 
-| Line | Limit | Superfetcher | MDM | Hydra | IDM | axel | FluxDown | Aria2 Next | Gopeed | Surge | FDM | aria2 | wget | Chrome | curl |
+| Line | Limit | Superfetcher | IDM | Hydra | FluxDown | MDM | axel | Aria2 Next | Gopeed | Surge | aria2 | FDM | wget | Chrome | curl |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Phone, 4G | 10.64 | **11.06** | **11.09** | 16.70 | 11.60 | **11.07** | **11.24** | **11.03** | 12.03 | 16.22 | 11.60 | 11.98 | 70.58 | 69.87 | 66.63 |
-| Cable | 10.53 | **10.71** | **10.81** | **10.73** | 11.15 | **10.69** | 10.95 | **10.72** | 11.04 | 11.60 | 11.27 | 11.51 | **10.61** | 11.17 | **10.61** |
-| Fibre | 10.49 | 11.58 | 11.21 | **10.75** | 11.86 | **10.67** | 10.91 | **10.63** | **10.83** | 13.31 | 11.17 | 13.57 | **10.53** | 13.61 | **10.54** |
-| Slow DSL | 10.56 | **10.71** | **10.80** | **10.77** | **10.80** | **10.67** | **10.72** | 11.18 | 10.94 | 10.89 | **10.80** | **10.71** | **10.55** | **10.58** | **10.55** |
-| Host with 4 connections at most | 10.53 | **10.80** | 11.06 | **10.84** | 11.25 | 11.09 | 16.51 | **10.75** | 14.36 | 11.84 | 11.19 | 11.49 | **10.61** | 11.45 | **10.61** |
-| Busy cafe Wi-Fi | 10.61 | 11.76 | **11.03** | 18.93 | 11.66 | **11.26** | 11.62 | **11.29** | 12.33 | 29.50 | 11.74 | 12.06 | 70.83 | 71.26 | 75.60 |
-| Another continent | 11.12 | **14.00** | 16.12 | 50.36 | 17.54 | 18.28 | 15.40 | 16.54 | 21.36 | 27.47 | 19.79 | 17.91 | failed | failed | failed |
-| Satellite, high orbit | 12.26 | **18.51** | 24.91 | 22.66 | 24.25 | 24.18 | 26.93 | 22.72 | 23.02 | 29.61 | 29.65 | 22.47 | 23.06 | 23.41 | 23.06 |
-| Satellite, low orbit | 10.59 | **12.22** | 17.44 | 64.34 | 17.99 | 17.39 | 18.95 | 17.05 | 19.19 | 28.96 | 18.16 | 18.80 | failed | failed | failed |
-| Host with 1 MB/s per connection | 10.53 | **10.76** | **10.74** | 31.40 | 12.63 | **10.67** | 12.80 | **10.66** | 11.05 | 12.35 | 11.26 | 11.59 | 125.06 | 125.24 | 125.08 |
+| Phone, 4G | 10.64 | **11.24** | 11.47 | 17.49 | 11.36 | **11.07** | **10.94** | **11.17** | 12.03 | 18.46 | 12.33 | 11.71 | 66.25 | 66.22 | 73.17 |
+| Cable | 10.53 | **10.60** | 11.12 | **10.68** | **10.83** | **10.77** | **10.68** | **10.72** | 11.06 | 11.09 | **10.79** | 10.97 | **10.60** | **10.71** | **10.61** |
+| Fibre | 10.49 | **10.52** | 11.65 | **10.63** | **10.74** | **10.71** | **10.67** | **10.60** | 10.89 | 12.05 | 11.82 | **10.78** | **10.53** | 11.96 | **10.54** |
+| Slow DSL | 10.56 | **10.68** | **10.79** | 10.88 | **10.80** | 10.89 | **10.71** | 11.39 | 11.00 | 10.88 | **10.75** | **10.85** | **10.55** | **10.60** | **10.56** |
+| Host with 4 connections at most | 10.53 | **10.59** | 10.99 | **10.71** | 16.52 | **10.84** | 11.09 | **10.70** | 16.51 | 11.34 | **10.79** | 11.03 | **10.60** | **10.68** | **10.61** |
+| Busy cafe Wi-Fi | 10.61 | **11.03** | 11.79 | 18.82 | 11.72 | **11.02** | **11.04** | **11.21** | 11.87 | 26.50 | 12.30 | 11.90 | 68.49 | 74.75 | 72.35 |
+| Another continent | 11.12 | **13.56** | 17.67 | 50.08 | 15.73 | 16.19 | 16.88 | 16.58 | 20.52 | 28.48 | 17.95 | 21.28 | failed | failed | failed |
+| Satellite, high orbit | 12.26 | **19.26** | 23.87 | 24.24 | 26.18 | 22.06 | 24.62 | 22.26 | 23.29 | 30.61 | 25.12 | 31.24 | 23.06 | 23.10 | 23.06 |
+| Satellite, low orbit | 10.59 | **11.93** | 19.68 | 65.13 | 17.63 | 17.71 | 17.34 | 17.53 | 19.03 | 29.46 | 19.88 | 17.82 | failed | failed | failed |
+| Host with 1 MB/s per connection | 10.53 | **10.66** | 12.85 | 31.39 | 12.80 | **10.80** | **10.68** | **10.69** | 11.11 | 12.35 | 11.63 | 11.27 | 125.07 | 125.22 | 125.06 |
 
 **Seconds for a document (2 MB)**
 
-| Line | Limit | Superfetcher | MDM | Hydra | IDM | axel | FluxDown | Aria2 Next | Gopeed | Surge | FDM | aria2 | wget | Chrome | curl |
+| Line | Limit | Superfetcher | IDM | Hydra | FluxDown | MDM | axel | Aria2 Next | Gopeed | Surge | aria2 | FDM | wget | Chrome | curl |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Phone, 4G | 0.85 | 1.38 | 1.33 | **1.24** | 1.34 | **1.26** | 3.48 | 1.54 | 2.03 | 4.19 | 1.50 | 2.88 | 3.89 | 4.71 | 3.07 |
-| Cable | 0.24 | **0.26** | 0.40 | 0.36 | 0.43 | 0.28 | 0.37 | 0.33 | 0.66 | 0.59 | 0.51 | 0.48 | 0.32 | 0.38 | 0.32 |
-| Fibre | 0.06 | **0.09** | 0.29 | 0.14 | 0.16 | 0.15 | 0.17 | 0.22 | 0.35 | 0.30 | 0.32 | 0.21 | 0.11 | 0.19 | 0.11 |
-| Slow DSL | 2.89 | 2.98 | 3.20 | 3.03 | 3.04 | 3.06 | **2.92** | 3.19 | 3.16 | 3.12 | 3.07 | **2.95** | **2.88** | **2.91** | **2.89** |
-| Host with 4 connections at most | 0.24 | 0.34 | 0.58 | 0.36 | 0.42 | 0.77 | 0.38 | 0.33 | 0.66 | 0.59 | 0.53 | 0.52 | **0.32** | 0.47 | **0.32** |
-| Busy cafe Wi-Fi | 1.82 | **2.27** | 2.34 | 3.00 | 2.38 | **2.24** | 10.21 | 2.51 | 4.58 | 11.94 | 2.93 | 5.15 | 8.61 | 10.38 | 12.25 |
-| Another continent | 0.83 | **1.40** | 1.94 | 2.27 | 3.17 | 1.80 | 3.17 | 1.91 | 3.77 | 3.18 | 3.19 | 2.70 | 2.24 | 2.10 | 2.88 |
-| Satellite, high orbit | 2.22 | **3.79** | 4.52 | 6.07 | 8.53 | 4.40 | 5.51 | 4.71 | 9.89 | 8.08 | 8.45 | 7.47 | 5.45 | 5.49 | 5.45 |
-| Satellite, low orbit | 0.30 | 0.74 | 0.68 | 0.90 | 0.93 | **0.61** | 2.60 | 0.96 | 1.71 | 3.41 | 1.02 | 1.46 | 2.33 | 1.19 | 2.27 |
-| Host with 1 MB/s per connection | 0.24 | 0.30 | 0.39 | 0.66 | 0.78 | **0.28** | 2.14 | 0.73 | 1.34 | 2.35 | 0.66 | 1.10 | 2.07 | 2.14 | 2.08 |
+| Phone, 4G | 0.85 | 1.34 | 1.29 | **1.21** | 2.46 | 1.34 | **1.23** | 1.42 | 1.97 | 4.18 | 1.66 | 1.47 | 3.23 | 2.27 | 1.86 |
+| Cable | 0.24 | **0.27** | 0.43 | 0.36 | 0.38 | 0.42 | 0.29 | 0.33 | 0.70 | 0.59 | 0.48 | 0.48 | 0.32 | 0.37 | 0.32 |
+| Fibre | 0.06 | **0.09** | 0.19 | 0.14 | 0.17 | 0.22 | 0.15 | 0.11 | 0.39 | 0.30 | 0.14 | 0.20 | 0.11 | 0.18 | 0.11 |
+| Slow DSL | 2.89 | 3.05 | 3.08 | 3.02 | **2.94** | 3.27 | 3.07 | 3.24 | 3.22 | 3.12 | **2.95** | 3.07 | **2.89** | **2.95** | **2.89** |
+| Host with 4 connections at most | 0.24 | 0.34 | 0.45 | 0.35 | 0.35 | 0.52 | 0.79 | **0.32** | 0.65 | 0.59 | 0.48 | 0.50 | **0.32** | 0.35 | **0.32** |
+| Busy cafe Wi-Fi | 1.82 | **2.15** | 2.51 | 2.75 | 11.47 | 2.29 | 2.38 | 2.85 | 4.97 | 11.73 | 5.51 | 3.34 | 10.79 | 10.88 | 9.64 |
+| Another continent | 0.83 | **1.57** | 3.16 | 2.27 | 2.09 | 1.80 | 1.63 | 1.70 | 3.70 | 3.18 | 2.98 | 3.40 | 2.00 | 2.11 | 2.90 |
+| Satellite, high orbit | 2.22 | **3.79** | 7.29 | 7.94 | 5.48 | 4.48 | 4.40 | 4.71 | 9.84 | 8.07 | 7.45 | 8.45 | 5.45 | 5.47 | 5.45 |
+| Satellite, low orbit | 0.30 | **0.53** | 0.85 | 0.74 | 2.45 | 0.81 | 0.77 | 0.98 | 1.22 | 3.66 | 1.48 | 1.21 | 3.07 | 1.86 | 3.34 |
+| Host with 1 MB/s per connection | 0.24 | 0.30 | 0.78 | 0.66 | 2.15 | 0.40 | **0.28** | 0.74 | 1.34 | 2.34 | 1.12 | 0.66 | 2.08 | 2.16 | 2.08 |
 
 **Trouble: seconds until the right file**
 
-| What happens | Superfetcher | MDM | Hydra | IDM | axel | FluxDown | Aria2 Next | Gopeed | Surge | FDM | aria2 | wget | Chrome | curl |
+| What happens | Superfetcher | IDM | Hydra | FluxDown | MDM | axel | Aria2 Next | Gopeed | Surge | aria2 | FDM | wget | Chrome | curl |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Nothing goes wrong | 4.2 | 4.2 | 4.1 | 4.2 | 4.1 | 4.2 | 4.2 | 4.3 | 4.3 | 4.4 | 4.1 | 4.1 | 4.2 | 4.1 |
-| The computer loses power halfway | 4.7 | 5.8 | 6.4 | WRONG FILE | 6.5 | 6.6 | 6.5 | 6.8 | 6.7 | 3.9 | 6.4 | 4.4 | 6.6 | 4.4 |
-| Wi-Fi drops out for 6 seconds | 9.9 | 9.0 | 8.5 | 8.3 | 7.9 | 9.4 | 8.2 | 8.0 | 10.5 | 9.4 | 10.2 | 10.1 | 15.1 | 11.8 |
-| The server hangs up every 1.5 MB | 4.2 | 4.2 | 4.4 | 4.3 | 4.1 | 4.8 | 4.2 | 4.3 | 5.5 | 4.4 | 4.1 | 14.2 | gave up | gave up |
-| One connection goes quiet and stays quiet | 4.9 | 4.8 | 5.4 | 5.0 | 44.6 | 7.3 | 4.6 | 16.9 | 4.3 | gave up | 10.5 | 4.1 | 4.2 | 4.1 |
-| The server refuses more than 3 connections | 4.1 | 4.5 | 4.1 | 4.2 | 4.4 | 8.2 | 4.1 | 5.6 | 4.5 | 4.2 | 5.1 | 4.1 | 4.2 | 4.1 |
-| The server cannot resume | 4.1 | 4.5 | 4.2 | 4.2 | 4.1 | 4.2 | 4.1 | 4.3 | 4.3 | 4.2 | 4.4 | 4.1 | 4.2 | 4.1 |
-| The file is replaced while downloading | 6.7 | gave up | 4.1 | 8.3 | 4.1 | 6.3 | 4.2 | 4.3 | 4.3 | 4.6 | 4.1 | 4.1 | 4.2 | 4.1 |
-| An older file with the same name is already there | 4.2 | 4.6 | 4.1 | 4.2 | gave up | 4.2 | WRONG FILE | 4.3 | 4.3 | 4.4 | WRONG FILE | WRONG FILE | 4.2 | WRONG FILE |
+| Nothing goes wrong | 4.2 | 4.3 | 4.1 | 4.3 | 4.3 | 4.1 | 4.2 | 4.4 | 4.3 | 4.1 | 4.5 | 4.2 | 4.3 | 4.2 |
+| The computer loses power halfway | 4.7 | 6.7 | 6.5 | 6.7 | 6.0 | 6.5 | 6.5 | 7.1 | 6.7 | 6.4 | 4.1 | 4.5 | 6.9 | 4.5 |
+| Wi-Fi drops out for 6 seconds | 9.9 | 8.3 | 8.6 | 9.5 | 9.0 | 7.9 | 8.2 | 8.1 | 10.6 | 10.3 | 9.4 | 10.2 | 15.4 | 11.8 |
+| The server hangs up every 1.5 MB | 4.2 | 4.4 | 4.4 | 4.8 | 4.3 | 4.1 | 4.2 | 4.4 | 5.6 | 4.1 | 4.5 | 14.3 | gave up | gave up |
+| One connection goes quiet and stays quiet | 4.8 | 5.2 | 5.4 | 7.3 | 4.8 | 45.4 | 4.6 | 16.9 | 4.3 | 10.6 | gave up | 4.2 | 4.4 | 4.2 |
+| The server refuses more than 3 connections | 4.1 | 4.3 | 4.2 | 8.3 | 4.8 | 4.6 | 4.1 | 6.0 | 4.5 | 5.1 | 4.2 | 4.2 | 4.3 | 4.1 |
+| The server cannot resume | 4.2 | 4.2 | 4.2 | 4.3 | 4.6 | 4.2 | 4.2 | 4.4 | 4.3 | 4.4 | 4.2 | 4.1 | 4.4 | 4.1 |
+| The file is replaced while downloading | 6.7 | 8.4 | 4.1 | 6.4 | gave up | 4.1 | 4.2 | 4.4 | 4.3 | 4.1 | 4.7 | 4.2 | 4.3 | 4.1 |
+| An older file with the same name is already there | 4.2 | 4.3 | 4.1 | 4.2 | 4.7 | gave up | WRONG FILE | 4.4 | 4.3 | WRONG FILE | 4.4 | WRONG FILE | 4.3 | WRONG FILE |
 | The file arrives damaged, and a checksum is published beside it | 4.2 | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE | WRONG FILE |
 
 Middle result of 5 rounds; bold is the best, or within 3% of it. These are simulated lines on a GitHub server. [The rules](docs/BENCHMARK.md) were written before the first run, and [every single result](bench/v1.json) is public.
@@ -178,7 +182,8 @@ That result is treated as a guess. It is accepted only if the whole file matches
 
 - Files packed as one block (`.tar.gz`, `.tar.zst`, most Linux packages) are downloaded in full.
 - ZIPs over 4 GB are downloaded in full.
-- A link works only while the computer that shares it is on. No iPhone app yet, and no videos in the Android app.
+- A link works only while the computer that shares it is on. No iPhone app yet.
+- Sites change often, and some posts need a login. What yt-dlp and gallery-dl cannot find, we cannot either. Films with copy protection (Netflix and such) do not work.
 - Torrents are shared while they download and stop when done; it does not keep seeding.
 - The browser button is not in the browser stores yet, so it is loaded by hand once.
 - Young software: version 0.3.0.
