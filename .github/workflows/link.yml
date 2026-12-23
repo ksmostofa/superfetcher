@@ -49,6 +49,8 @@ jobs:
         if: runner.os == 'Linux'
         with: { name: program-linux, path: target/quick/superfetcher }
       - run: pip install aria2p && python tests/aria2.py target/quick/superfetcher${{ runner.os == 'Windows' && '.exe' || '' }}
+      - if: runner.os == 'Linux'
+        run: python3 -c "import re; print(max(re.findall(r'<script[^>]*>(.*?)</script>', open('ui/index.html').read(), re.S), key=len))" > page.mjs && node --check page.mjs
       - if: runner.os != 'Windows'
         run: python tests/extras.py target/quick/superfetcher
       - if: runner.os == 'macOS'

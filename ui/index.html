@@ -217,7 +217,7 @@ function meta(i) {
   if (i.state === 'active') {
     if (!i.total && !i.done) add(i.stage ? T(i.stage) : T('Starting'));
     else { add(i.total ? T('{0} of {1}', size(i.done), size(i.total)) : size(i.done)); add(i.bytes_per_second && size(i.bytes_per_second) + '/s'); add(i.seconds_left != null && i.bytes_per_second > 1000 && T('{0} left', span(i.seconds_left))) }
-  } else if (i.state === 'waiting') add(state.asleep && !i.now ? T('Starts at {0}', clock(state.settings.hours.split('-')[0])) : T('Waiting'));
+  } else if (i.state === 'waiting') add(state.asleep && !i.now ? T('Starts at {0}', hourly(state.settings.hours.split('-')[0])) : T('Waiting'));
   else if (i.state === 'paused') add(T('Paused') + (i.total ? ` · ${Math.floor((i.done || 0) / i.total * 100)}%` : ''));
   else if (i.state === 'failed') add(i.error || T('Failed'), 'bad');
   else {
@@ -590,7 +590,7 @@ for (const n of [1, 2, 3, 5, 10]) { const b = el('button', { textContent: n, onc
 for (const [n, t] of [[0, 'Off'], [5e5, '0.5'], [1e6, '1'], [2e6, '2'], [5e6, '5'], [1e7, '10']]) { const b = el('button', { textContent: t, onclick: () => api('settings', { limit: n }).then(poll).then(once) }); b.dataset.v = n; $('#limit').append(b) }
 for (const [k, list] of [['quality', [[0, 'Best'], [2160, '4K'], [1080, '1080p'], [720, '720p'], [480, '480p']]], ['subs', [[0, 'Off'], [1, 'On']]], ['night', [[0, 'Right away'], [1, 'At night']]], ['sort', [[0, 'Off'], [1, 'On']]], ['unpack', [[0, 'Off'], [1, 'On']]]]) for (const [n, t] of list) { const b = el('button', { textContent: t, onclick: () => api('settings', { [k]: k === 'quality' ? n : !!n, zone: new Date().getTimezoneOffset() }).then(poll).then(once) }); b.dataset.v = n; $('#' + k).append(b) }
 for (const [v, t] of [['', 'Stay on'], ['sleep', 'Sleep'], ['off', 'Shut down']]) { const b = el('button', { textContent: t, onclick: () => api('settings', { after: v }).then(poll).then(once) }); b.dataset.v = v; $('#after').append(b) } $('#rest').hidden = !!window.droid;
-const clock = t => new Date('2026-01-01T' + t.trim().padStart(5, '0')).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const hourly = t => new Date('2026-01-01T' + t.trim().padStart(5, '0')).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 $('#hours').onchange = () => { const h = [...document.querySelectorAll('#hours input')].map(i => i.value); if (h[0] && h[1] && h[0] !== h[1]) api('settings', { hours: h.join('-'), zone: new Date().getTimezoneOffset() }).then(poll) };
 const once = () => { $('#hours').hidden = !state.settings.night; if (!$('#hours').contains(document.activeElement)) (state.settings.hours || '01:00-06:00').split('-').forEach((t, n) => document.querySelectorAll('#hours input')[n].value = t);  document.querySelectorAll('#after button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.after || ''))); [['#atonce', 'at_once'], ['#limit', 'limit'], ['#quality', 'quality'], ['#subs', 'subs'], ['#night', 'night'], ['#sort', 'sort'], ['#unpack', 'unpack']].forEach(([s, k]) => document.querySelectorAll(s + ' button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === +(state.settings[k] || 0)))) };
 $('#phone .seg').onclick = e => e.target.matches('button') && api('phone', { on: e.target === $('#phone .seg').lastChild }).then(poll, e => note(e.message));
