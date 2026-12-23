@@ -47,6 +47,8 @@ superfetcher mcp                             # give an AI agent all of this
 - **Never half a file.** A file appears under its name only when it is complete.
 - **Asks for nothing.** No account, no tracking. The app runs on your computer and listens only there, unless you turn on phone access.
 
+[Who does what](docs/COMPARE.md): a list next to IDM, FDM, Rayburst, MDM, JDownloader, LocalSend and Feem, also of what they have and we don't.
+
 ## Speed
 
 @VERDICT@
