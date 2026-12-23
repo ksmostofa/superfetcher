@@ -12,6 +12,9 @@ class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 
 
+http.server.ThreadingHTTPServer.handle_error = lambda *a: None  # clients that hang up are part of this
+
+
 (d / 'web/a.bin').write_bytes(body)
 s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory=d / 'web'))
 threading.Thread(target=s.serve_forever, daemon=True).start()
@@ -41,7 +44,7 @@ ok('the list', len(a.get_downloads()) == 2 and a.get_stats().num_stopped == 2)
 a.set_global_options({'max-overall-download-limit': '2M'}); ok('the speed limit', int(a.get_global_options().max_overall_download_limit) > 1_900_000)
 a.remove([y]); ok('removes; the file stays', len(a.get_downloads()) == 1 and (d / 'out/a.bin').exists())
 subprocess.run([me, 'set', 'aria2', 'off'], stdout=subprocess.DEVNULL); time.sleep(.3)
-try: urllib.request.urlopen('http://127.0.0.1:16800/jsonrpc', timeout=2); shut = False
-except OSError as e: shut = 'refused' in str(e)
-ok('closes', shut)
+try: urllib.request.urlopen('http://127.0.0.1:16800/jsonrpc', timeout=15); shut = False; why = 'answered'
+except OSError as e: shut, why = 'refused' in str(e), e  # Windows takes two seconds to say so
+ok('closes', shut, why)
 app.kill(); subprocess.run(['rm', '-r', d])
