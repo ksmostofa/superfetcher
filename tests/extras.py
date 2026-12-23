@@ -58,6 +58,16 @@ r = subprocess.run([me, '--json', '-d', out, at + '/film/high.m3u8'], capture_ou
 import json; done = json.loads(r.stdout.splitlines()[-1])
 ok('goes on after a pause', (out / 'high.ts').read_bytes() == b''.join(parts) and done['network_bytes'] < sum(map(len, parts)) * .9, done)
 
+clear(); env = dict(os.environ, SUPERFETCHER_DOWNLOADS=str(out), SUPERFETCHER_FOLLOW_SECONDS='1', SUPERFETCHER_SILENT='1')
+app = subprocess.Popen([me, 'app', '--no-open'], env=env, stdout=subprocess.DEVNULL); time.sleep(1)
+item = lambda n: f'<item><title>Show {n}</title><enclosure url="/files/{n}"/></item>'
+(web / 'feed.xml').write_text('<rss><channel>' + item('a.pdf') + '</channel></rss>')
+r = subprocess.run([me, 'follow', at + '/feed.xml', '--only', '*.pdf'], env=env, capture_output=True, text=True); time.sleep(2.5)
+before = names(); (web / 'feed.xml').write_text('<rss><channel>' + item('b.pdf') + item('song.mp3') + item('a.pdf') + '</channel></rss>'); time.sleep(4)
+ok('only what is new in a feed', before == [] and names() == ['b.pdf'], before, names(), r)
+r = subprocess.run([me, 'follow', '--stop', at + '/feed.xml'], env=env, capture_output=True, text=True); r = subprocess.run([me, 'follow'], env=env, capture_output=True, text=True)
+ok('stops following', 'Nothing' in r.stdout, r); app.terminate(); app.wait()
+
 clear(); started = time.monotonic(); r = run(at + '/live/index.m3u8'); b = (out / 'live.ts').read_bytes()
 got = [int(b[i:i + 6]) for i in range(0, len(b), 6000)]
 ok('a live one until it ends', got == list(range(got[0], got[0] + len(got))) and len(got) >= 9, got, r)

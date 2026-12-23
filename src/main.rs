@@ -5,6 +5,7 @@ mod browser;
 mod deliver;
 mod fetch;
 mod extras;
+mod follow;
 mod ftp;
 mod hls;
 mod index;
@@ -49,7 +50,7 @@ links, .torrent files and Metalink files. photo[01-20].jpg means twenty links.
   superfetcher send FILE...        send to a phone or computer nearby (LocalSend works too)
   superfetcher receive             get files from one
   superfetcher add URL...          put links in the app's list; see also list, pause,
-                                   resume, remove, set (superfetcher list --help)
+                                   resume, remove, set, follow (superfetcher list --help)
   superfetcher app                 open the app (--no-open only prints its address)
   superfetcher setup               add it to your app menu and browser
   superfetcher race                race the downloaders on this computer (--quick, --trouble, --json)

@@ -32,6 +32,8 @@ fn tools() -> Value {
                 "proxy": text("http://, socks4:// or socks5:// address to go through")}), (false, true)),
         tool("add", "Add to the list", "Put links in the Superfetcher app's list and return at once. They download in the background, a few at a time, and the person can see them.",
             &["urls"], json!({"urls": {"type": "array", "items": {"type": "string"}}, "audio": yes("Only the sound of videos."), "grab": yes("The urls are pages: add every file they link to."), "only": text("With grab: just names that fit, like *.pdf or *.zip,*.7z")}), (false, false)),
+        tool("follow", "Follow a feed or page", "Watch an RSS or Atom feed (podcasts, torrents, video channels) or a web page, and download whatever appears on it from now on, while the app is open. Without url, shows what is followed.",
+            &[], json!({"url": text("The feed or page"), "only": text("Just names that fit, like *1080p* or *.pdf"), "audio": yes("Only the sound of videos."), "stop": yes("Stop following it.")}), (false, false)),
         tool("list", "Show the list", "Everything in the app's list with its id, state, progress and path, messages that came in, and whoever nearby is asking to send something.", &[], json!({}), (true, false)),
         tool("control", "Pause, resume or remove", "Change downloads in the list. Removing takes them off the list; finished files stay on disk. Clear removes all finished ones.",
             &["action"], json!({"action": {"type": "string", "enum": ["pause", "resume", "remove", "open", "folder", "clear"]}, "ids": {"type": "array", "items": {"type": "integer"}, "description": "Ids from list. Leave out for all of them."}}), (false, true)),
@@ -64,6 +66,7 @@ fn command(tool: &str, a: &Value) -> Result<Vec<String>, String> {
             return Ok(c);
         }
         "add" => { flags(&mut c, &[("audio", "--audio"), ("grab", "--grab"), ("only", "--only")]); c.push("--".into()); c.extend(list("urls")) }
+        "follow" => { flags(&mut c, &[("only", "--only"), ("audio", "--audio"), ("stop", "--stop")]); c.push("--".into()); c.extend(s("url")) }
         "list" | "nearby" => {}
         "race" => c.push("--quick".into()),
         "control" => {

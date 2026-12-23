@@ -39,16 +39,46 @@ pub fn kind(name: &str) -> Option<&'static str> {
 
 /// Every link on a page whose file name fits. With no pattern: everything that is a known kind of file.
 pub fn grab(net: &Net, page: &str, only: Option<&str>) -> Res<Vec<String>> {
+    let fits: Vec<String> = offered(net, page, only)?.into_iter().map(|x| x.1).collect();
+    if fits.is_empty() { fail(NOT_FOUND, "No files like that are linked on this page") } else { Ok(fits) }
+}
+
+/// What a page or a feed offers now, as (name, link).
+pub fn offered(net: &Net, page: &str, only: Option<&str>) -> Res<Vec<(String, String)>> {
     let o = net.open(page, None, None).or_else(|e| fail(NETWORK, e))?;
     if !o.res.status().is_success() {
         return fail(NOT_FOUND, format!("The server answered {}", o.res.status().as_u16()));
     }
     let (base, mut b) = (o.url.clone(), vec![]);
     o.res.into_body().into_reader().take(16 << 20).read_to_end(&mut b)?;
-    let all = links(&String::from_utf8_lossy(&b), &base);
+    let text = String::from_utf8_lossy(&b);
+    if let Some(all) = feed(&text, &base) {
+        return Ok(all.into_iter().filter(|(n, u)| only.is_none_or(|p| like(n, p) || like(&crate::net::url_name(u), p))).collect());
+    }
+    let all = links(&text, &base);
     let name = |u: &str| percent_decode(u.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or(""));
-    let fits: Vec<String> = all.into_iter().filter(|u| only.map_or_else(|| kind(&name(u)).is_some(), |p| like(&name(u), p))).collect();
-    if fits.is_empty() { fail(NOT_FOUND, "No files like that are linked on this page") } else { Ok(fits) }
+    Ok(all.into_iter().map(|u| (name(&u), u)).filter(|(n, _)| only.map_or_else(|| kind(n).is_some(), |p| like(n, p))).collect())
+}
+
+/// The entries of an RSS or Atom feed (podcasts, torrents, video channels), or none if this is no feed.
+fn feed(xml: &str, base: &str) -> Option<Vec<(String, String)>> {
+    let head: String = xml.chars().take(2000).collect::<String>().to_ascii_lowercase();
+    if !["<rss", "<feed", "<rdf:rdf"].iter().any(|t| head.contains(t)) { return None }
+    let plain = |s: &str| s.trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>").trim().replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&");
+    // The text of <tag ...>text</tag>, and the value of a word inside <tag word="...">.
+    let inside = |e: &str, tag: &str| { let i = e.find(&format!("<{tag}"))?; let r = &e[i..]; let a = r.find('>')?; Some(plain(&r[a + 1..a + 1 + r[a + 1..].find("</")?])) };
+    let word = |tag: &str, w: &str| { let i = tag.find(&format!(" {w}="))? + w.len() + 2; let q = tag[i..].chars().next().filter(|q| "\"'".contains(*q))?; Some(plain(tag[i + 1..].split(q).next()?)) };
+    let start = if xml.contains("<item") { "<item" } else { "<entry" };
+    Some(xml.split(start).skip(1).filter_map(|e| {
+        let tags = |t: &str| e.match_indices(&format!("<{t}")).filter_map(|(i, _)| e[i..].find('>').map(|n| &e[i..i + n])).collect::<Vec<_>>();
+        let (links, files) = (tags("link"), tags("enclosure"));
+        let url = files.iter().find_map(|t| word(t, "url"))
+            .or_else(|| links.iter().find(|t| word(t, "rel").as_deref() == Some("enclosure")).and_then(|t| word(t, "href")))
+            .or_else(|| inside(e, "link").filter(|l| !l.is_empty() && !l.contains('<')))
+            .or_else(|| links.iter().find_map(|t| word(t, "href")))?;
+        let url = if crate::torrent::is_magnet(&url) { url } else { crate::net::join(base, &url) };
+        Some((inside(e, "title").unwrap_or_default(), url))
+    }).collect())
 }
 
 fn links(html: &str, base: &str) -> Vec<String> {
@@ -131,6 +161,16 @@ pub fn rest(how: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_feeds() {
+        let rss = r#"<?xml version="1.0"?><rss><channel><title>Show</title><link>https://s.org</link><item><title><![CDATA[One & all]]></title><link>https://s.org/1</link><enclosure url="https://s.org/1.mp3?a=1&amp;b=2" length="1"/></item>
+            <item><title>Two</title><link>magnet:?xt=urn:btih:abc&amp;dn=x</link></item></channel></rss>"#;
+        assert_eq!(feed(rss, "https://s.org/feed").unwrap(), [("One & all".into(), "https://s.org/1.mp3?a=1&b=2".into()), ("Two".to_string(), "magnet:?xt=urn:btih:abc&dn=x".to_string())]);
+        let atom = r#"<feed><entry><title>Film</title><link rel="alternate" href="/watch?v=1"/></entry></feed>"#;
+        assert_eq!(feed(atom, "https://y.org/f").unwrap(), [("Film".to_string(), "https://y.org/watch?v=1".to_string())]);
+        assert!(feed("<html><a href=x.pdf>", "https://y.org").is_none() && feed("<rss><item><title>é", "https://y.org").unwrap().is_empty());
+    }
 
     #[test]
     fn finds_links() {

@@ -152,8 +152,8 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     items.retain(|i| i["to"] != "your phone");
     let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null});
-    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "sort", "unpack", "zone", "aria2"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "follow": []});
+    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "sort", "unpack", "zone", "aria2", "follow"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
@@ -174,6 +174,8 @@ pub fn run(args: &[String]) -> Res<()> {
         let _ = crate::aria::turn(&q, true);
     }
 
+    let q2 = q.clone();
+    thread::spawn(move || crate::follow::run(q2));
     let q2 = q.clone();
     thread::spawn(move || {
         loop {
@@ -533,6 +535,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             }).collect();
             let door = g.phone.as_ref().filter(|_| !phone).map(|p| format!("http://{}/#{}", p.0, p.1));
             let mut settings = g.settings.clone();
+            settings["follow"] = if phone { Value::Null } else { crate::follow::shown(&g.settings) };
             if phone {
                 settings.as_object_mut().map(|o| (o.remove("aria2"), o.remove("known")));
             }
@@ -610,6 +613,16 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             Ok(()) => send("200 OK", "application/json", "{}"),
             Err(f) => send("400 Bad Request", "text/plain", &f.msg),
         },
+        ("POST", "/api/follow") => {
+            let url = body["url"].as_str().unwrap_or("");
+            if body["on"] == false {
+                return if crate::follow::stop(q, url) { send("200 OK", "application/json", "{}") } else { send("400 Bad Request", "text/plain", "That is not followed") };
+            }
+            match crate::follow::start(q, url, body["only"].as_str(), body["audio"] == true) {
+                Ok(n) => send("200 OK", "application/json", &json!({"there": n}).to_string()),
+                Err(f) => send("400 Bad Request", "text/plain", &f.msg),
+            }
+        }
         ("POST", "/api/aria2") => match crate::aria::turn(q, body["on"] == true) {
             Ok(()) => send("200 OK", "application/json", "{}"),
             Err(f) => send("400 Bad Request", "text/plain", &f.msg),

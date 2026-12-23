@@ -3,7 +3,7 @@
 use crate::{app, ui::{size, span}, util::*};
 use serde_json::{Value, json};
 
-pub const JOBS: [&str; 12] = ["add", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
+pub const JOBS: [&str; 13] = ["add", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
 const HELP: &str = "\
 These work on the list in the app. It starts in the background if it is not open.
 
@@ -14,6 +14,9 @@ These work on the list in the app. It starts in the background if it is not open
   superfetcher files ID [1,3]      the files of a torrent, or get only some
   superfetcher link FILE...        a link to files that opens in any browser, anywhere,
                                    while the app is open (--text TEXT: a message)
+  superfetcher follow URL          a feed (podcast, torrents, channel) or a page: get what
+                                   is new on it from now on (--only '*1080p*', --audio,
+                                   --stop). Without URL: what is followed
   superfetcher clear               take finished downloads off the list; files stay
   superfetcher set                 show the settings
   superfetcher set KEY VALUE       change one: dir, at-once, limit, quality, subs,
@@ -50,7 +53,7 @@ fn line(i: &Value) -> String {
 }
 
 pub fn cli(job: &str, args: &[String]) -> Res<()> {
-    let (mut what, mut json, mut audio, mut always, mut plain, mut text, mut grab, mut only) = (vec![], false, false, false, false, None, false, None::<&String>);
+    let (mut stop, mut what, mut json, mut audio, mut always, mut plain, mut text, mut grab, mut only) = (false, vec![], false, false, false, false, None, false, None::<&String>);
     let mut args = args.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -59,6 +62,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             "--json" => json = true,
             "--audio" => audio = true,
             "--grab" => grab = true,
+            "--stop" => stop = true,
             "--only" => only = Some(args.next().ok_or(Fail { code: USAGE, msg: "--only needs a value".into() })?),
             "--text" => text = Some(args.next().ok_or(Fail { code: USAGE, msg: "--text needs a value".into() })?),
             "--always" => always = true,
@@ -81,6 +85,17 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             let v = call("POST", "/api/add", json!({"items": items}))?;
             if v["added"] == 0 { return fail(USAGE, "That is not a link the app can take") }
             say(v.clone(), format!("Added {}", v["added"]));
+        }
+        "follow" => {
+            for u in &what {
+                let u = if u.contains("://") { u.to_string() } else { format!("https://{u}") };
+                let v = call("POST", "/api/follow", json!({"url": u, "only": only, "audio": audio, "on": !stop}))?;
+                if !stop && !json { println!("Following. {} there now; new ones will be downloaded while the app is open", v["there"]) }
+            }
+            let v = call("GET", "/api/state", Value::Null)?;
+            let all = v["settings"]["follow"].as_array().cloned().unwrap_or_default();
+            let text: Vec<String> = all.iter().map(|f| format!("{}{}{}", f["url"].as_str().unwrap_or(""), f["only"].as_str().map_or(String::new(), |o| format!("  ({o})")), f["error"].as_str().map_or(String::new(), |e| format!("  {e}")))).collect();
+            say(json!({"follow": all}), if !what.is_empty() { String::new() } else if text.is_empty() { "Nothing is followed".into() } else { text.join("\n") });
         }
         "link" => {
             if what.is_empty() && text.is_none() { return fail(USAGE, HELP) }
