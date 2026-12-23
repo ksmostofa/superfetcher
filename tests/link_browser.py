@@ -47,7 +47,7 @@ def main():
             to = pathlib.Path.home() / 'Downloads' if name == 'safari' else home / name
             to.mkdir(exist_ok=True)
             b = browser(name, to)
-            text = lambda i: b.find_element('id', i).text
+            text = lambda i: (lambda e: e.text if e.is_displayed() else '')(b.find_element('id', i))
             whole = lambda f: f.exists() and not list(to.glob('*.part')) and not list(to.glob('*.crdownload')) and not list(to.glob('*.download')) and f
             try:
                 p, url = share(big)

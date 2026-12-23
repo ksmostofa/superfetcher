@@ -241,7 +241,7 @@ function choose(id, r) {
 }
 function draw() {
   document.body.classList.toggle('phone', !!state.phone); $('#phone').hidden = $('[data-pick=dir]').hidden = !!window.droid;
-  document.querySelectorAll('.scan').forEach(s => s.hidden = !state.door); [...$('#nearby .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.nearby?.on)); $('#myname').textContent = state.nearby ? `as “${state.nearby.name}”, for LocalSend too` : ''; around(); [...$('#phone .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.door));
+  document.querySelectorAll('.scan').forEach(s => s.hidden = !state.door); [...$('#nearby .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.nearby?.on)); $('#myname').textContent = state.nearby ? `as “${state.nearby.name}”, for LocalSend and Quick Share too` : ''; around(); [...$('#phone .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.door));
   if (state.qr) for (const s of document.querySelectorAll('.scan svg')) { const n = state.qr.size + 6; if (s.dataset.for !== state.door) { s.dataset.for = state.door; s.setAttribute('viewBox', `-3 -3 ${n} ${n}`); s.innerHTML = `<path d="${state.qr.path}"/>` } }
   for (const g of groups) {
     const want = state.items.filter(i => g.states.includes(i.state)).sort((a, b) => g.title && b.id - a.id).map(row); // running ones never change places
