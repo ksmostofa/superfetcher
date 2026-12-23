@@ -155,6 +155,7 @@ fn at_night_only_what_cannot_wait_starts() {
     assert_eq!(app.wait(0, "waiting")["state"], "waiting");
     app.call("POST", "/api/settings", json!({"days": today.to_string()}));
     app.wait(0, "done");
+    assert_eq!(app.call("GET", "/api/state", json!(null))["settings"]["sum"]["files"], 2);
     drop(app);
     let _ = fs::remove_dir_all(dir);
 }

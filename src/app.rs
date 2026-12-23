@@ -162,8 +162,8 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     items.retain(|i| i["to"] != "your phone");
     let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "days": ALL, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "follow": []});
-    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "days", "sort", "unpack", "zone", "aria2", "follow"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "days": ALL, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "follow": [], "sum": {"files": 0, "bytes": 0, "saved": 0, "since": now()}});
+    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "days", "sort", "unpack", "zone", "aria2", "follow", "sum"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
@@ -370,6 +370,12 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
             i["done"] = v["size"].clone();
             i["total"] = v["size"].clone();
             i["finished"] = now().into();
+            let mut sum = g.settings["sum"].take();
+            for (k, n) in [("files", 1), ("bytes", v["size"].as_u64().unwrap_or(0)), ("saved", v["reused_bytes"].as_u64().unwrap_or(0))] {
+                sum[k] = (sum[k].as_u64().unwrap_or(0) + n).into();
+            }
+            g.settings["sum"] = sum;
+            let Some(i) = g.item(id) else { continue };
             i["headers"] = Value::Null; // do not keep logins longer than needed
             if let Some(n) = v["path"].as_str().and_then(|p| Path::new(p).file_name()).and_then(|n| n.to_str()) {
                 i["name"] = n.into();

@@ -3,7 +3,7 @@
 use crate::{app, ui::{size, span}, util::*};
 use serde_json::{Value, json};
 
-pub const JOBS: [&str; 15] = ["add", "look", "play", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
+pub const JOBS: [&str; 16] = ["stats", "add", "look", "play", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
 const HELP: &str = "\
 These work on the list in the app. It starts in the background if it is not open.
 
@@ -25,6 +25,7 @@ These work on the list in the app. It starts in the background if it is not open
                                    is new on it from now on (--only '*1080p*', --audio,
                                    --stop). Without URL: what is followed
   superfetcher clear               take finished downloads off the list; files stay
+  superfetcher stats               how much you have downloaded so far
   superfetcher set                 show the settings
   superfetcher set KEY VALUE       change one: dir, at-once, limit, quality, subs,
                                    night, sort, unpack, after, nearby, phone, name,
@@ -178,6 +179,14 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             let paths: Vec<_> = what.iter().map(|p| std::fs::canonicalize(p).map_err(|_| Fail { code: NOT_FOUND, msg: format!("There is no {p}") })).collect::<Res<_>>()?;
             let v = call("POST", "/api/send", json!({"to": "link", "paths": paths, "text": text}))?;
             say(v.clone(), v["link"].as_str().unwrap_or("").into());
+        }
+        "stats" => {
+            let s = call("GET", "/api/state", Value::Null)?["settings"]["sum"].take();
+            let n = |k: &str| s[k].as_u64().unwrap_or(0);
+            let days = app::now().saturating_sub(n("since")) / 86400 + 1;
+            let text = format!("{} downloads, {} in {days} {}{}", n("files"), size(n("bytes")), if days == 1 { "day" } else { "days" },
+                if n("saved") > 0 { format!(", {} of it was here already", size(n("saved"))) } else { String::new() });
+            say(s, text);
         }
         "list" => {
             let v = call("GET", "/api/state", Value::Null)?;

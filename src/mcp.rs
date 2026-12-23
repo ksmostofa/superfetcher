@@ -38,6 +38,7 @@ fn tools() -> Value {
             &["what"], json!({"what": text("A URL, or an id from list"), "file": {"type": "integer", "description": "Which file of a torrent, from torrent_files. Left out: the main one."}, "audio": yes("Only the sound of a video."), "address": yes("Do not open a player, just return the address.")}), (false, false)),
         tool("follow", "Follow a feed or page", "Watch an RSS or Atom feed (podcasts, torrents, video channels) or a web page, and download whatever appears on it from now on, while the app is open. Without url, shows what is followed.",
             &[], json!({"url": text("The feed or page"), "only": text("Just names that fit, like *1080p* or *.pdf"), "audio": yes("Only the sound of videos."), "stop": yes("Stop following it.")}), (false, false)),
+        tool("stats", "How much so far", "How many downloads the app has finished, how many bytes, how many of them did not have to be fetched, and since when.", &[], json!({}), (true, false)),
         tool("list", "Show the list", "Everything in the app's list with its id, state, progress and path, messages that came in, and whoever nearby is asking to send something.", &[], json!({}), (true, false)),
         tool("control", "Pause, resume or remove", "Change downloads in the list. Removing takes them off the list; finished files stay on disk. Clear removes all finished ones.",
             &["action"], json!({"action": {"type": "string", "enum": ["pause", "resume", "remove", "open", "folder", "clear"]}, "ids": {"type": "array", "items": {"type": "integer"}, "description": "Ids from list. Leave out for all of them."}}), (false, true)),
@@ -73,7 +74,7 @@ fn command(tool: &str, a: &Value) -> Result<Vec<String>, String> {
         "add" => { flags(&mut c, &[("audio", "--audio"), ("quality", "--quality"), ("photos", "--photos"), ("cover", "--cover"), ("login", "--login"), ("grab", "--grab"), ("only", "--only")]); c.push("--".into()); c.extend(list("urls")) }
         "follow" => { flags(&mut c, &[("only", "--only"), ("audio", "--audio"), ("stop", "--stop")]); c.push("--".into()); c.extend(s("url")) }
         "play" => { flags(&mut c, &[("audio", "--audio"), ("address", "--address")]); c.push("--".into()); c.push(need("what")?); c.extend(s("file")) }
-        "list" | "nearby" => {}
+        "stats" | "list" | "nearby" => {}
         "race" => c.push("--quick".into()),
         "control" => {
             let (act, ids) = (need("action")?, list("ids"));
