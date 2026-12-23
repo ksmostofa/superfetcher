@@ -25,7 +25,8 @@ Speed is on [another page](../README.md#speed), measured.
 | Every file of a page | yes | yes | ? | ? | yes | yes |
 | Follows feeds | podcasts, torrents, channels, any page | ? | ? | ? | torrents | ? |
 | A folder for each kind of file | yes | yes | ? | yes | yes | yes |
-| Unpacks archives | yes | ? | ? | ? | shows what is inside a ZIP, fetches parts of it | yes |
+| Gets some files out of a ZIP without the rest | yes | ? | ? | ? | yes | ? |
+| Unpacks archives | yes | ? | ? | ? | ? | yes |
 | Downloads only at certain hours | any hours | any schedule | any schedule | any schedule for speeds | any schedule | yes |
 | Sleep or shut down when done | yes | yes | yes | yes | yes | with an add-on |
 | Browser button | yes, not in the stores yet | yes | yes | yes | yes | yes |
