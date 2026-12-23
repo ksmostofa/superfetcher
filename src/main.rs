@@ -3,7 +3,9 @@ mod app;
 mod browser;
 mod deliver;
 mod fetch;
+mod extras;
 mod ftp;
+mod hls;
 mod index;
 mod link;
 mod mcp;
@@ -38,8 +40,8 @@ use util::*;
 const HELP: &str = "\
 superfetcher: a downloader that skips the bytes you already have
 
-Takes links to files, pages with a video (with yt-dlp installed), magnet links,
-.torrent files and Metalink files.
+Takes links to files, streams, pages with a video (with yt-dlp installed), magnet
+links, .torrent files and Metalink files. photo[01-20].jpg means twenty links.
 
   superfetcher URL...              save into the current folder
   superfetcher URL -o FILE         save to an exact path, replacing it only on success
@@ -61,6 +63,9 @@ Takes links to files, pages with a video (with yt-dlp installed), magnet links,
       --quality N        at most N lines of picture, such as 1080
       --subs             put the subtitles in the video
       --only WHICH       some files of a torrent: 1,3 or '*.pdf' (? lists them)
+      --grab             all files a page links to; with --only '*.pdf' just those
+      --sort             into a folder for each kind: Videos, Music, Documents...
+      --unpack           unpack archives when they are here
       --raw              save the page or .torrent itself, not the video or files
   -c, --connections N    most connections to use (default 32, or 64 over satellite)
       --limit SPEED      most to use per second, like 500K or 2M
@@ -90,6 +95,11 @@ pub struct Opts {
     name: Option<String>,
     /// Save what the address holds, not what it leads to.
     raw: bool,
+    /// The address is a page; what it links to is wanted.
+    grab: bool,
+    /// A folder for each kind of file.
+    sort: bool,
+    unpack: bool,
     urls: Vec<String>,
     out: Option<PathBuf>,
     dir: PathBuf,
@@ -105,6 +115,13 @@ pub struct Opts {
     quiet: bool,
     /// Run by the app or the agent server: a closed stdin means pause.
     child: bool,
+}
+
+impl Opts {
+    /// Where a file of this name belongs.
+    pub fn folder(&self, dir: &Path, name: &str) -> PathBuf {
+        extras::kind(name).filter(|_| self.sort).map_or_else(|| dir.into(), |k| dir.join(k))
+    }
 }
 
 /// `photo[01-20].jpg` stands for twenty files. Anything else stands for itself.
@@ -204,6 +221,9 @@ fn parse() -> Res<Opts> {
             "--only" => o.only = Some(value()?),
             "--proxy" => proxy(&value()?)?,
             "--raw" => o.raw = true,
+            "--grab" => o.grab = true,
+            "--sort" => o.sort = true,
+            "--unpack" => o.unpack = true,
             "--fresh" => o.fresh = true,
             "--json" => o.json = true,
             "-q" | "--quiet" => o.quiet = true,
@@ -316,6 +336,16 @@ fn main() {
     }
     let net = Arc::new(Net::new(o.headers.clone(), &o.urls));
     let mut code = 0;
+    let mut o = o;
+    if o.grab {
+        o.urls = o.urls.iter().flat_map(|u| extras::grab(&net, u, o.only.as_deref()).unwrap_or_else(|f| {
+            eprintln!("{}", f.msg);
+            code = f.code;
+            vec![]
+        })).collect();
+        o.only = None;
+        if !o.json { eprintln!("{} files", o.urls.len()) }
+    }
     for url in &o.urls {
         if let Err(f) = get(&net, url, &o) {
             code = f.code;
@@ -328,8 +358,28 @@ fn main() {
                 break;
             }
         }
+        else if o.unpack {
+            unpack(&o);
+        }
     }
     exit(code);
+}
+
+/// Opens the archive that just arrived. The archive stays.
+fn unpack(o: &Opts) {
+    let Some(file) = extras::LAST.lock().unwrap().take() else { return };
+    let ui = Ui::new("", o.json, o.quiet);
+    match extras::unpack(&file) {
+        Ok(Some(to)) => {
+            if !o.json && !o.quiet { eprintln!("Unpacked into {}", to.display()) }
+            ui.event(json!({"event": "unpacked", "folder": to}));
+        }
+        Ok(None) => {}
+        Err(f) => {
+            if !o.json { eprintln!("{}", f.msg) }
+            ui.event(json!({"event": "note", "note": f.msg}));
+        }
+    }
 }
 
 /// How much the first request asks for. Small files need no other. A new connection
@@ -426,7 +476,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     // If this may already be here, look before asking for any of it.
     let guess = url_name(url);
     let seen = !o.fresh && known.iter().any(|e| url.starts_with(&e.url) || e.path.file_name().is_some_and(|n| *n == *guess))
-        || !o.fresh && !index::relatives(&guess, o.out.as_deref().and_then(Path::parent).unwrap_or(&o.dir), &known).is_empty();
+        || !o.fresh && !index::relatives(&guess, o.out.as_deref().and_then(Path::parent).unwrap_or(&o.folder(&o.dir, &guess)), &known).is_empty();
     let ask = if seen { 1 } else { PROBE };
     let asked = Instant::now();
     // Nothing to get ready for if it may be here already, or if few connections are wanted.
@@ -459,6 +509,9 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     let is_stream = kind.contains("mpegurl") || kind.starts_with("application/dash") || name.ends_with(".m3u8") || name.ends_with(".mpd");
     if !o.raw && (kind.starts_with("text/html") || is_stream || o.audio) {
         fs::create_dir_all(&into)?;
+        if !o.audio && (kind.contains("mpegurl") || name.ends_with(".m3u8")) && hls::get(net, url, o, &into)? {
+            return Ok(());
+        }
         if video::get(url, o, &into, is_stream)? {
             return Ok(());
         }
@@ -471,7 +524,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
             let Some(n) = p.file_name() else { return fail(USAGE, "-o needs a file name") };
             (p.parent().unwrap_or(Path::new("")).join(""), Some(n.to_string_lossy().into_owned()))
         }
-        None => (o.dir.clone(), None),
+        None => (o.folder(&o.dir, &name), None),
     };
     let dir = if dir.as_os_str().is_empty() { ".".into() } else { dir };
     fs::create_dir_all(&dir)?;

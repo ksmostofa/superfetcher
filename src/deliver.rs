@@ -58,7 +58,11 @@ pub fn hand_over(ui: &mut Ui, o: &Opts, url: &str, shop: &Path, made: &Path, dir
     let to = match &o.out {
         Some(p) if !p.is_dir() => p.clone(),
         Some(p) => free_name(p, &name),
-        None => free_name(dir, &name),
+        None => {
+            let dir = o.folder(dir, &name);
+            fs::create_dir_all(&dir)?;
+            free_name(&dir, &name)
+        }
     };
     let size = weigh(made);
     rename(made, &to)?;

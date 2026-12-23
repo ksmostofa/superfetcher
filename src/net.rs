@@ -26,7 +26,7 @@ pub fn host(url: &str) -> &str {
     rest.rsplit_once('@').map_or(rest, |x| x.1)
 }
 
-fn join(base: &str, to: &str) -> String {
+pub fn join(base: &str, to: &str) -> String {
     if to.contains("://") {
         return to.into();
     }

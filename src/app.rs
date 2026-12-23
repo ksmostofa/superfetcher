@@ -149,8 +149,8 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     items.retain(|i| i["to"] != "your phone");
     let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "zone": 0, "nearby": false, "known": {}, "name": null});
-    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "zone"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null});
+    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "sort", "unpack", "zone"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
@@ -236,7 +236,7 @@ fn schedule(q: &Shared) {
     let mut g = q.lock().unwrap();
     let limit = g.settings["at_once"].as_u64().unwrap_or(3) as usize;
     let (quality, subs) = (g.settings["quality"].as_u64().unwrap_or(0), g.settings["subs"] == true);
-    let open = !g.asleep();
+    let (open, both) = (!g.asleep(), g.settings.clone());
     while g.running.len() < limit {
         let Some(i) = g.items.iter_mut().find(|i| i["state"] == "waiting" && (open || i["now"] == true)) else { return };
         let id = i["id"].as_u64().unwrap_or(0);
@@ -249,6 +249,9 @@ fn schedule(q: &Shared) {
             }
             if quality > 0 {
                 c.args(["--quality", &quality.to_string()]);
+            }
+            for k in ["sort", "unpack"] {
+                if both[k] == true { c.arg(format!("--{k}")); }
             }
             if subs {
                 c.arg("--subs");
@@ -285,6 +288,24 @@ fn schedule(q: &Shared) {
     }
 }
 
+/// Everything is through and the computer may rest. A minute to say no, or to add something.
+fn rest(q: &Shared) {
+    let how = q.lock().unwrap().settings["after"].as_str().unwrap_or("").to_string();
+    notify(if how == "off" { "Shutting down in a minute" } else { "Going to sleep in a minute" }, "All downloads are finished. Turn it off in Settings to stay on.");
+    for _ in 0..60 {
+        thread::sleep(Duration::from_secs(1));
+        let g = q.lock().unwrap();
+        if g.settings["after"] != how.as_str() || g.items.iter().any(|i| ["active", "waiting"].contains(&i["state"].as_str().unwrap_or(""))) {
+            return;
+        }
+    }
+    let mut g = q.lock().unwrap();
+    g.settings["after"] = "".into(); // once, not every day from now on
+    g.save();
+    drop(g);
+    crate::extras::rest(&how);
+}
+
 /// Copies one child's events into its item until it ends.
 fn follow(q: &Shared, id: u64, out: impl Read) {
     for line in BufReader::new(out).lines().map_while(Result::ok) {
@@ -293,12 +314,17 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
         let Some(i) = g.item(id) else { continue };
         let kind = v["event"].as_str().unwrap_or("").to_string();
         for k in ["name", "done", "total", "bytes_per_second", "seconds_left", "connections", "network_bytes", "reused_bytes",
-            "seconds", "path", "size", "sha256", "verified_against", "note", "files"] {
+            "seconds", "path", "size", "sha256", "verified_against", "note", "files", "folder"] {
             if !v[k].is_null() {
                 i[k] = v[k].clone();
             }
         }
-        if kind == "done" {
+        if kind == "text" {
+            // Somebody shared words by link, not a file.
+            let t = v["text"].as_str().unwrap_or("").to_string();
+            i["name"] = t.trim().lines().next().unwrap_or("").chars().take(120).collect::<String>().into();
+            (i["text"], i["from"], i["state"], i["finished"]) = (t.into(), v["from"].clone(), "done".into(), now().into());
+        } else if kind == "done" {
             i["state"] = "done".into();
             i["done"] = v["size"].clone();
             i["total"] = v["size"].clone();
@@ -326,6 +352,10 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
     }
     // Say so once everything is through, not for every file of a batch.
     if !g.items.iter().any(|i| ["active", "waiting"].contains(&i["state"].as_str().unwrap_or(""))) {
+        if g.settings["after"] != "" {
+            let q = q.clone();
+            thread::spawn(move || rest(&q));
+        }
         let state = g.item(id).map(|i| (i["state"].clone(), i["name"].as_str().unwrap_or("").to_string()));
         match state {
             Some((s, name)) if s == "done" => notify("Finished", &name),
@@ -594,7 +624,10 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             if let Some(n) = &name {
                 g.settings["name"] = n.as_str().into();
             }
-            for k in ["subs", "night"] {
+            if let Some(a) = body["after"].as_str().filter(|a| ["", "sleep", "off"].contains(a)) {
+                g.settings["after"] = a.into();
+            }
+            for k in ["subs", "night", "sort", "unpack"] {
                 if body[k].is_boolean() {
                     g.settings[k] = body[k].clone();
                 }

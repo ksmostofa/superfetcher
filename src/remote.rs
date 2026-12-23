@@ -7,7 +7,8 @@ pub const JOBS: [&str; 12] = ["add", "link", "list", "pause", "resume", "remove"
 const HELP: &str = "\
 These work on the list in the app. It starts in the background if it is not open.
 
-  superfetcher add URL...          put links in the list (--audio: only the sound)
+  superfetcher add URL...          put links in the list (--audio: only the sound;
+                                   --grab: all files the page links to, --only '*.pdf')
   superfetcher list                what is in it, and who wants to send you something
   superfetcher pause ID...         or resume, remove, open, folder. \"all\" works too
   superfetcher files ID [1,3]      the files of a torrent, or get only some
@@ -16,7 +17,7 @@ These work on the list in the app. It starts in the background if it is not open
   superfetcher clear               take finished downloads off the list; files stay
   superfetcher set                 show the settings
   superfetcher set KEY VALUE       change one: dir, at-once, limit, quality, subs,
-                                   night, nearby, phone, name
+                                   night, sort, unpack, after, nearby, phone, name
   superfetcher answer yes|no       to someone nearby (--always: also from now on)
 
       --json                       one JSON object on stdout";
@@ -48,7 +49,7 @@ fn line(i: &Value) -> String {
 }
 
 pub fn cli(job: &str, args: &[String]) -> Res<()> {
-    let (mut what, mut json, mut audio, mut always, mut plain, mut text) = (vec![], false, false, false, false, None);
+    let (mut what, mut json, mut audio, mut always, mut plain, mut text, mut grab, mut only) = (vec![], false, false, false, false, None, false, None::<&String>);
     let mut args = args.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -56,6 +57,8 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             "--" => plain = true,
             "--json" => json = true,
             "--audio" => audio = true,
+            "--grab" => grab = true,
+            "--only" => only = Some(args.next().ok_or(Fail { code: USAGE, msg: "--only needs a value".into() })?),
             "--text" => text = Some(args.next().ok_or(Fail { code: USAGE, msg: "--text needs a value".into() })?),
             "--always" => always = true,
             "-h" | "--help" => { println!("{HELP}"); return Ok(()) }
@@ -67,7 +70,13 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
     match job {
         "add" => {
             if what.is_empty() { return fail(USAGE, HELP) }
-            let items: Vec<Value> = what.iter().map(|u| json!({"url": if u.contains(':') || !u.contains('.') || u.starts_with('-') { u.to_string() } else { format!("https://{u}") }, "audio": audio})).collect();
+            let found: Vec<String> = if grab {
+                let net = crate::net::Net::new(vec![], &[]);
+                what.iter().map(|u| crate::extras::grab(&net, &if u.contains("://") { u.to_string() } else { format!("https://{u}") }, only.map(|o| o.as_str()))).collect::<Res<Vec<_>>>()?.concat()
+            } else {
+                what.iter().flat_map(|u| crate::batch(u)).collect()
+            };
+            let items: Vec<Value> = found.iter().map(|u| json!({"url": if u.contains(':') || !u.contains('.') || u.starts_with('-') { u.clone() } else { format!("https://{u}") }, "audio": audio})).collect();
             let v = call("POST", "/api/add", json!({"items": items}))?;
             if v["added"] == 0 { return fail(USAGE, "That is not a link the app can take") }
             say(v.clone(), format!("Added {}", v["added"]));
@@ -128,18 +137,19 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                 let number = |v: &str| v.parse::<u64>().map_err(|_| Fail { code: USAGE, msg: format!("{k} needs a number") });
                 match *k {
                     "nearby" | "phone" => call("POST", &format!("/api/{k}"), json!({"on": on(v)?}))?,
-                    "subs" | "night" => call("POST", "/api/settings", json!({*k: on(v)?}))?,
+                    "subs" | "night" | "sort" | "unpack" => call("POST", "/api/settings", json!({*k: on(v)?}))?,
+                    "after" => call("POST", "/api/settings", json!({"after": match *v { "nothing" | "stay" => "", "sleep" | "off" => v, _ => return fail(USAGE, "after is nothing, sleep or off") }}))?,
                     "at-once" => call("POST", "/api/settings", json!({"at_once": Some(number(v)?).filter(|n| (1..=10).contains(n)).ok_or(Fail { code: USAGE, msg: "at-once goes from 1 to 10".into() })?}))?,
                     "quality" => call("POST", "/api/settings", json!({"quality": if *v == "best" { 0 } else { number(v.trim_end_matches('p'))? }}))?,
                     "limit" => call("POST", "/api/settings", json!({"limit": if *v == "off" { 0 } else { crate::speed(v).ok_or(Fail { code: USAGE, msg: "limit is a speed like 500K or 2M, or off".into() })? }}))?,
                     "dir" => call("POST", "/api/settings", json!({"dir": if v.starts_with('~') { v.to_string() } else { std::path::absolute(v)?.to_string_lossy().into_owned() }}))?,
                     "name" => call("POST", "/api/settings", json!({"name": v}))?,
-                    _ => return fail(USAGE, format!("There is no setting {k}. There is: dir, at-once, limit, quality, subs, night, nearby, phone, name")),
+                    _ => return fail(USAGE, format!("There is no setting {k}. There is: dir, at-once, limit, quality, subs, night, sort, unpack, after, nearby, phone, name")),
                 };
             }
             let v = call("GET", "/api/state", Value::Null)?;
             let s = &v["settings"];
-            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": s["night"], "nearby": v["nearby"]["on"], "phone": v["door"], "name": v["nearby"]["name"]});
+            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": s["night"], "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "name": v["nearby"]["name"]});
             let show = |k: &str| match (k, &all[k]) {
                 ("limit", v) if v == 0 => "off".into(),
                 ("limit", v) => format!("{}/s", size(v.as_u64().unwrap_or(0))),
@@ -149,7 +159,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                 (_, Value::String(s)) => s.clone(),
                 (_, v) => v.to_string(),
             };
-            let keys = ["dir", "at-once", "limit", "quality", "subs", "night", "nearby", "phone", "name"];
+            let keys = ["dir", "at-once", "limit", "quality", "subs", "night", "sort", "unpack", "after", "nearby", "phone", "name"];
             say(all.clone(), keys.iter().filter(|k| what.first().is_none_or(|w| w == *k)).map(|k| format!("{k:<8} {}", show(k))).collect::<Vec<_>>().join("\n"));
         }
     }

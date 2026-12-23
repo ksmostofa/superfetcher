@@ -25,14 +25,15 @@ fn tools() -> Value {
                 "sha256": text("Required checksum, if you know it."),
                 "audio": yes("Only the sound of a video."),
                 "quality": {"type": "integer", "description": "At most this many lines of picture, such as 1080."},
-                "only": text("Which files of a torrent: numbers like 1,3 or a pattern like *.pdf")}), (false, true)),
+                "only": text("Which files of a torrent: numbers like 1,3 or a pattern like *.pdf"),
+                "unpack": yes("Unpack the archive when it is here.")}), (false, true)),
         tool("add", "Add to the list", "Put links in the Superfetcher app's list and return at once. They download in the background, a few at a time, and the person can see them.",
-            &["urls"], json!({"urls": {"type": "array", "items": {"type": "string"}}, "audio": yes("Only the sound of videos.")}), (false, false)),
+            &["urls"], json!({"urls": {"type": "array", "items": {"type": "string"}}, "audio": yes("Only the sound of videos."), "grab": yes("The urls are pages: add every file they link to."), "only": text("With grab: just names that fit, like *.pdf or *.zip,*.7z")}), (false, false)),
         tool("list", "Show the list", "Everything in the app's list with its id, state, progress and path, messages that came in, and whoever nearby is asking to send something.", &[], json!({}), (true, false)),
         tool("control", "Pause, resume or remove", "Change downloads in the list. Removing takes them off the list; finished files stay on disk. Clear removes all finished ones.",
             &["action"], json!({"action": {"type": "string", "enum": ["pause", "resume", "remove", "open", "folder", "clear"]}, "ids": {"type": "array", "items": {"type": "integer"}, "description": "Ids from list. Leave out for all of them."}}), (false, true)),
         tool("torrent_files", "Choose files of a torrent", "Lists the files of a torrent in the list, or keeps only some.", &["id"], json!({"id": {"type": "integer"}, "only": text("Numbers to get, like 1,3")}), (false, false)),
-        tool("settings", "Read or change settings", "Without arguments, shows the app's settings. With key and value, changes one. Keys: dir, at-once (1-10), limit (500K, 2M, off), quality (1080 or best), subs, night, nearby, phone (on or off), name.",
+        tool("settings", "Read or change settings", "Without arguments, shows the app's settings. With key and value, changes one. Keys: dir, at-once (1-10), limit (500K, 2M, off), quality (1080 or best), subs, night, sort (a folder for each kind of file), unpack (archives), nearby, phone (on or off), after (nothing, sleep or off, once everything is done), name.",
             &[], json!({"key": text("Which setting"), "value": text("What it should be")}), (false, false)),
         tool("nearby", "Devices nearby", "Phones and computers on this network that can receive files, with Superfetcher, LocalSend or Quick Share open.", &[], json!({}), (true, false)),
         tool("send", "Send to a device nearby", "Send files, folders or text to a phone or computer on this network. The person there has to accept. Only send what the user asked to send.",
@@ -54,11 +55,11 @@ fn command(tool: &str, a: &Value) -> Result<Vec<String>, String> {
     match tool {
         "download" => {
             c.push("--child".into());
-            flags(&mut c, &[("output", "-o"), ("directory", "-d"), ("sha256", "--sha256"), ("audio", "--audio"), ("quality", "--quality"), ("only", "--only")]);
+            flags(&mut c, &[("output", "-o"), ("directory", "-d"), ("sha256", "--sha256"), ("audio", "--audio"), ("quality", "--quality"), ("only", "--only"), ("unpack", "--unpack")]);
             c.extend(["--".into(), need("url")?]);
             return Ok(c);
         }
-        "add" => { flags(&mut c, &[("audio", "--audio")]); c.push("--".into()); c.extend(list("urls")) }
+        "add" => { flags(&mut c, &[("audio", "--audio"), ("grab", "--grab"), ("only", "--only")]); c.push("--".into()); c.extend(list("urls")) }
         "list" | "nearby" => {}
         "control" => {
             let (act, ids) = (need("action")?, list("ids"));

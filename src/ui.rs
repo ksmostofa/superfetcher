@@ -158,6 +158,9 @@ impl Ui {
     }
 
     pub fn event(&self, v: Value) {
+        if v["event"] == "done" && let Some(p) = v["path"].as_str() {
+            *crate::extras::LAST.lock().unwrap() = Some(p.into());
+        }
         if self.mode == Mode::Json {
             println!("{v}");
         }

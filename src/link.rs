@@ -378,7 +378,7 @@ pub fn get(url: &str, o: &Opts, dir: &Path) -> Res<()> {
     let g = Get { at, id, lock: Lock::new(key).ok_or_else(|| oops("Not a key"))?, agent, net: AtomicU64::new(0), away: Mutex::default() };
     let card: Value = serde_json::from_slice(&g.piece("card", 8 << 20, Duration::from_secs(5))?).map_err(oops)?;
     if let Some(t) = card["text"].as_str() {
-        if o.json { println!("{}", json!({"event": "text", "from": card["from"], "text": t})) } else { println!("{t}") }
+        if o.json { println!("{}", json!({"event": "text", "from": card["from"], "text": t, "size": t.len()})) } else { println!("{t}") }
         return Ok(());
     }
     let size = card["piece"].as_u64().filter(|p| (1 << 16..=8 << 20).contains(p)).ok_or_else(|| oops("This link needs a newer Superfetcher"))?;
