@@ -26,11 +26,12 @@ class H(http.server.BaseHTTPRequestHandler):
 
 
 http.server.ThreadingHTTPServer.handle_error = lambda *a: None
+threading.Timer(300, lambda: (print('FAIL  it hangs', flush=True), os._exit(1))).start()
 s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H); threading.Thread(target=s.serve_forever, daemon=True).start()
 at, app = f'http://127.0.0.1:{s.server_port}', None
 def ok(what, yes, *more):
     print('ok   ' if yes else 'FAIL ', what, *([] if yes else more), flush=True)
-    if not yes: app and app.kill(); sys.exit(1)
+    if not yes: app and app.kill(); os._exit(1)
 
 rnd = random.Random(1); noise = lambda n: rnd.randbytes(n)
 words = b' '.join(rnd.choice([b'dog', b'ball', b'throw', b'fetch']) for _ in range(400_000))
@@ -91,4 +92,4 @@ api('only', {'id': id, 'files': [1, 2, 4, 5]}); i = wait(id); at2 = pathlib.Path
 ok('and gets only what was ticked', i['state'] == 'done' and i['only'] == '1-2,4-5' and all((at2 / n[4:]).read_bytes() == files[n] for n in ('box/words.txt', 'box/deep/é.pdf')) and not (at2 / 'film.bin').exists(), i)
 SLOW = 0; cli = lambda *a: subprocess.run([me, *a], capture_output=True, text=True, encoding='utf-8')
 r = cli('add', '--json', '--only', '*two.pdf', at + '/box.zip?3'); i = wait(json.loads(r.stdout)['id']); ok('from the command line, into the app', i['state'] == 'done' and pathlib.Path(i['path']).read_bytes() == files['box/deep/two.pdf'], r, i)
-ok('no crumbs', clean(), list(out.iterdir())); app.kill()
+ok('no crumbs', clean(), list(out.iterdir())); app.kill(); os._exit(0)

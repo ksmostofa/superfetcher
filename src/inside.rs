@@ -5,7 +5,7 @@
 //! would use. So whoever changes their mind, either way, loses nothing.
 use crate::{Opts, deliver, fetch::{self, Job, STOP, Source}, net::{Net, clean_name, content_range, url_name, validator}, ui::{Ui, size as human}, util::*, zip};
 use serde_json::{Value, json};
-use std::{fs::{self, File, OpenOptions}, io::{self, Read, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::Ordering::SeqCst}, time::{Duration, Instant}};
+use std::{fs::{self, File, OpenOptions}, io::{self, Read, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}}, time::{Duration, Instant}};
 
 /// Less than this between two wanted parts costs less to fetch than to ask around.
 const GAP: u64 = 64 << 10;
@@ -236,25 +236,34 @@ pub fn get(net: &Arc<Net>, url: &str, served: String, o: &Opts, which: &str, dir
         let source = Source { origin: url.into(), url: Mutex::new(served), tag: tag.clone() };
         let before = done.total();
         let job = Job::new(net.clone(), vec![source], file.try_clone()?, size, done, most, None, trip);
-        let (boot, mut safe, mut synced, mut noted) = (boot(), have, Instant::now(), Instant::now());
-        let mut note = |now: bool| {
-            if !now && noted.elapsed() < Duration::from_millis(500) { return }
-            let written = minus(&job.done(), &skip);
-            // On the disk before the note that calls it safe, so a power cut leaves no false claims.
-            if (now || synced.elapsed() > Duration::from_secs(3)) && file.sync_data().is_ok() {
-                (safe, synced) = (written.clone(), Instant::now());
+        let over = AtomicBool::new(false);
+        // Beside the download, because the disk may take its time.
+        let note = || {
+            let (boot, mut safe, mut synced) = (boot(), have, Instant::now());
+            loop {
+                let begun = Instant::now();
+                while begun.elapsed() < Duration::from_millis(500) && !over.load(SeqCst) { std::thread::sleep(Duration::from_millis(20)) }
+                let last = over.load(SeqCst);
+                let written = minus(&job.done(), &skip);
+                // On the disk before the note that calls it safe, so a power cut leaves no false claims.
+                if (last || synced.elapsed() > Duration::from_secs(3)) && file.sync_data().is_ok() {
+                    (safe, synced) = (written.clone(), Instant::now());
+                }
+                let v = json!({"size": size, "tag": tag, "sha256": null, "done": safe.0, "written": written.0, "boot": boot});
+                let new = notes.with_extension("new");
+                if fs::write(&new, v.to_string()).is_ok() { let _ = fs::rename(&new, notes); }
+                if last { return }
             }
-            let v = json!({"size": size, "tag": tag, "sha256": null, "done": safe.0, "written": written.0, "boot": boot});
-            let new = notes.with_extension("new");
-            if fs::write(&new, v.to_string()).is_ok() { let _ = fs::rename(&new, notes); }
-            noted = Instant::now();
         };
-        let r = job.run(None, |have, n, conns| {
-            used = asked + n;
-            ui.progress(already + have - before, used, Some(total), conns);
-            note(false);
+        let r = std::thread::scope(|s| {
+            s.spawn(note);
+            let r = job.run(None, |have, n, conns| {
+                used = asked + n;
+                ui.progress(already + have - before, used, Some(total), conns);
+            });
+            over.store(true, SeqCst);
+            r
         });
-        note(true);
         if let Err(f) = r {
             if f.msg == fetch::CHANGED {
                 let _ = fs::remove_file(notes);
