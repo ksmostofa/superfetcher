@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """A link, opened in real browsers with nothing installed: one file, a folder, a message.
-  python3 tests/link_browser.py PATH/TO/workerd chrome|firefox|safari..."""
+  python3 tests/link_browser.py PATH/TO/workerd|live chrome|firefox|safari..."""
 import json, os, pathlib, subprocess, sys, tempfile, time, zipfile
 from selenium import webdriver
 root = pathlib.Path(__file__).resolve().parent.parent
 me = next(p for p in (root / 'target/quick/superfetcher', root / 'target/quick/superfetcher.exe') if p.exists())
 home = pathlib.Path(tempfile.mkdtemp())
-os.environ.update(HOME=str(home), XDG_DATA_HOME=str(home / 'data'), SUPERFETCHER_RELAY='http://localhost:8797') if 'safari' not in sys.argv else os.environ.update(SUPERFETCHER_RELAY='http://localhost:8797')
+live = sys.argv[1] == 'live'
+at = 'https://fetchlink.pages.dev' if live else 'http://localhost:8797'
+os.environ.update(HOME=str(home), XDG_DATA_HOME=str(home / 'data'), SUPERFETCHER_RELAY=at) if 'safari' not in sys.argv else os.environ.update(SUPERFETCHER_RELAY=at)
 
 
 def share(*what):
@@ -36,7 +38,7 @@ def wait(f, secs=90):
 
 
 def main():
-    relay = subprocess.Popen([sys.argv[1], 'serve', str(root / 'link/test.capnp')])
+    relay = subprocess.Popen(['sleep', '3600'] if live else [sys.argv[1], 'serve', str(root / 'link/test.capnp')])
     big = home / 'Big é.bin'; big.write_bytes(os.urandom(60_000_000))
     trip = home / 'Trip'; (trip / 'day 1').mkdir(parents=True)
     for i in range(3): (trip / f'day 1/{i} ü.jpg').write_bytes(os.urandom(2_500_000))

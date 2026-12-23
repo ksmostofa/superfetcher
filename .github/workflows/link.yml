@@ -16,6 +16,9 @@ jobs:
       - run: mkdir /tmp/w && cd /tmp/w && npm i --silent workerd@1.20250924.0 && ln -s "$(find /tmp/w -path '*workerd-linux-64/bin/workerd')" /tmp/workerd
       - run: bash tests/link.sh target/quick/superfetcher /tmp/workerd
       - run: pip install selenium && python3 tests/link_browser.py /tmp/workerd chrome firefox
+      - name: Over the internet, through the real relay
+        if: always()
+        run: bash tests/link.sh target/quick/superfetcher live && python3 tests/link_browser.py live chrome firefox
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: link-linux, path: 'link-*.png' }
@@ -26,6 +29,7 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable && cargo build --profile quick --locked
       - run: mkdir /tmp/w && cd /tmp/w && npm i --silent workerd@1.20250924.0 && ln -s "$(find /tmp/w -path '*workerd-darwin-arm64/bin/workerd')" /tmp/workerd
       - run: sudo safaridriver --enable && pip3 install --break-system-packages selenium && python3 tests/link_browser.py /tmp/workerd safari
+      - run: python3 tests/link_browser.py live safari
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: link-mac, path: 'link-*.png' }
