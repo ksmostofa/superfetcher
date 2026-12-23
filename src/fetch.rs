@@ -587,9 +587,22 @@ impl State {
         // connection seconds to get over. A small rest is quicker fetched again.
         let quiet = Duration::from_secs_f64((self.wait() * 3.).max(0.15));
         let rest = 2 * self.least;
-        if let Some(a) = self.active.values_mut().find(|a| !a.copied && a.end > a.pos && a.end - a.pos <= rest && a.moved.elapsed() > quiet) {
-            a.copied = true;
+        let silent = |a: &Active| a.moved.elapsed() > quiet;
+        let stuck = self.active.iter().find(|(id, a)| {
+            // Somebody else may be bringing the same bytes already. If they have gone silent
+            // too, someone new has to come, as often as it takes.
+            a.end > a.pos && a.end - a.pos <= rest && silent(a)
+                && !self.active.iter().any(|(o, x)| o != *id && x.pos <= a.pos && x.end > a.pos && !silent(x))
+        }).map(|x| *x.0);
+        if let Some(a) = stuck.and_then(|id| self.active.get_mut(&id)) {
             let (pos, end) = (a.pos, a.end);
+            if end - pos > 16 << 10 && !a.copied {
+                // Share it rather than fetch it twice: most come back to life.
+                let mid = pos + (end - pos) / 2;
+                (a.end, a.moved) = (mid, Instant::now());
+                return Some((self.begin(mid, end), mid, end));
+            }
+            a.copied = true;
             let id = self.begin(pos, end);
             self.active.get_mut(&id)?.copied = true;
             return Some((id, pos, end));

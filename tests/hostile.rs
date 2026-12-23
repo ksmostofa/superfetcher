@@ -26,6 +26,7 @@ type Files = HashMap<String, (Arc<Vec<u8>>, String)>;
 
 #[derive(Default)]
 struct Site {
+    muted: AtomicUsize,
     files: Mutex<Files>,
     sent: AtomicUsize,
     live: AtomicUsize,
@@ -48,6 +49,8 @@ struct Rules {
     slow: Duration,
     /// The nth request never sends anything.
     hang: Option<usize>,
+    /// So many requests for the end of the file never get an answer.
+    mute: usize,
     /// Everything is refused for this long, starting with the nth request.
     outage: Option<(usize, Duration)>,
     /// The address stops working for good after this many requests.
@@ -163,6 +166,10 @@ fn one(s: &Site, c: &TcpStream) -> Option<()> {
     let tag = format!("\"{}\"", &sum[..16]);
     let part = range.filter(|_| !k.no_ranges && if_range.as_ref().is_none_or(|t| *t == tag));
     let (a, b) = part.map_or((0, data.len()), |(a, b)| (a, (b + 1).min(data.len())));
+    if a > 0 && b == data.len() && s.muted.fetch_add(1, SeqCst) < k.mute {
+        thread::sleep(Duration::from_secs(60));
+        return None;
+    }
     let head = match part {
         Some(_) if a >= data.len() => {
             return reply("416 Range Not Satisfiable", &format!("Content-Range: bytes */{}\r\n", data.len()), b"");
@@ -278,6 +285,12 @@ fn the_network_going_away_for_a_while() {
 fn a_connection_that_goes_silent() {
     let (_, t) = check("hang", Rules { hang: Some(3), slow: Duration::from_millis(5), ..Default::default() }, 16 * MB);
     assert!(t < Duration::from_secs(30), "took {t:?}");
+}
+
+#[test]
+fn help_that_goes_silent_too() {
+    let (_, t) = check("mute", Rules { mute: 4, slow: Duration::from_millis(5), ..Default::default() }, 3 * MB);
+    assert!(t < Duration::from_secs(6), "took {t:?}");
 }
 
 #[test]
