@@ -1,4 +1,4 @@
-//! `superfetcher mcp`: lets AI agents download through the Model Context Protocol.
+//! `superfetcher mcp`: gives AI agents everything the app does, through the Model Context Protocol.
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, Write, stdin},
@@ -8,40 +8,88 @@ use std::{
 };
 
 fn tools() -> Value {
-    json!([{
-        "name": "download",
-        "title": "Download a file",
-        "description": "Download a URL to disk quickly and safely. Resumes interrupted downloads, verifies published checksums, \
+    let tool = |name: &str, title: &str, about: &str, need: &[&str], props: Value, (reads, breaks): (bool, bool)| json!({
+        "name": name, "title": title, "description": about,
+        "inputSchema": {"type": "object", "required": need, "properties": props},
+        "annotations": {"readOnlyHint": reads, "destructiveHint": breaks, "openWorldHint": true}});
+    let text = |d: &str| json!({"type": "string", "description": d});
+    let yes = |d: &str| json!({"type": "boolean", "description": d});
+    json!([
+        tool("download", "Download a file", "Download a URL to disk quickly and safely, and wait for it. Resumes interrupted downloads, verifies published checksums, \
             and reuses identical or older files already on this computer. Returns the path, size, SHA-256 and how it was verified. \
-            Use this instead of curl or wget for files. Calling it again with the same arguments resumes.",
-        "inputSchema": {"type": "object", "required": ["url"], "properties": {
-            "url": {"type": "string", "description": "http or https address"},
-            "output": {"type": "string", "description": "Exact absolute path to save to. An existing file is replaced only on success."},
-            "directory": {"type": "string", "description": "Absolute folder to save into when output is not given."},
-            "sha256": {"type": "string", "description": "Required checksum, if you know it."}
-        }},
-        "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": true}
-    }])
+            Use this instead of curl or wget for files. Also takes pages with a video, magnet links and FTP. Calling it again with the same arguments resumes.",
+            &["url"], json!({
+                "url": text("The address"),
+                "output": text("Exact absolute path to save to. An existing file is replaced only on success."),
+                "directory": text("Absolute folder to save into when output is not given."),
+                "sha256": text("Required checksum, if you know it."),
+                "audio": yes("Only the sound of a video."),
+                "quality": {"type": "integer", "description": "At most this many lines of picture, such as 1080."},
+                "only": text("Which files of a torrent: numbers like 1,3 or a pattern like *.pdf")}), (false, true)),
+        tool("add", "Add to the list", "Put links in the Superfetcher app's list and return at once. They download in the background, a few at a time, and the person can see them.",
+            &["urls"], json!({"urls": {"type": "array", "items": {"type": "string"}}, "audio": yes("Only the sound of videos.")}), (false, false)),
+        tool("list", "Show the list", "Everything in the app's list with its id, state, progress and path, messages that came in, and whoever nearby is asking to send something.", &[], json!({}), (true, false)),
+        tool("control", "Pause, resume or remove", "Change downloads in the list. Removing takes them off the list; finished files stay on disk. Clear removes all finished ones.",
+            &["action"], json!({"action": {"type": "string", "enum": ["pause", "resume", "remove", "open", "folder", "clear"]}, "ids": {"type": "array", "items": {"type": "integer"}, "description": "Ids from list. Leave out for all of them."}}), (false, true)),
+        tool("torrent_files", "Choose files of a torrent", "Lists the files of a torrent in the list, or keeps only some.", &["id"], json!({"id": {"type": "integer"}, "only": text("Numbers to get, like 1,3")}), (false, false)),
+        tool("settings", "Read or change settings", "Without arguments, shows the app's settings. With key and value, changes one. Keys: dir, at-once (1-10), limit (500K, 2M, off), quality (1080 or best), subs, night, nearby, phone (on or off), name.",
+            &[], json!({"key": text("Which setting"), "value": text("What it should be")}), (false, false)),
+        tool("nearby", "Devices nearby", "Phones and computers on this network that can receive files, with Superfetcher or LocalSend open.", &[], json!({}), (true, false)),
+        tool("send", "Send to a device nearby", "Send files, folders or text to a phone or computer on this network. The person there has to accept. Only send what the user asked to send.",
+            &["to"], json!({"to": text("Its name, part of it, or its address"), "paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of files and folders"}, "text": text("A message instead of files, or with them"), "pin": text("If the device asks for one")}), (false, false)),
+        tool("answer", "Accept or decline", "Answer the device nearby that wants to send something (see asks in list). Ask the user first unless they already said so.",
+            &["accept"], json!({"accept": yes("true to take it"), "always": yes("Also take everything from this device from now on")}), (false, false)),
+    ])
 }
 
-fn download(a: &Value) -> Result<Value, String> {
-    let url = a["url"].as_str().ok_or("url is required")?;
-    let mut c = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-    c.args(["--json", "--child"]);
-    for (k, flag) in [("output", "-o"), ("directory", "-d"), ("sha256", "--sha256")] {
-        if let Some(v) = a[k].as_str() {
-            c.args([flag, v]);
+/// Every tool is one of our own commands, so agents and people get the same thing.
+fn command(tool: &str, a: &Value) -> Result<Vec<String>, String> {
+    let s = |k: &str| match &a[k] { Value::String(s) => Some(s.clone()), Value::Number(n) => Some(n.to_string()), _ => None };
+    let list = |k: &str| a[k].as_array().into_iter().flatten().map(|v| v.as_str().map_or_else(|| v.to_string(), String::from)).collect::<Vec<_>>();
+    let need = |k: &str| s(k).ok_or(format!("{k} is required"));
+    let mut c: Vec<String> = vec!["--json".into()];
+    let flags = |c: &mut Vec<String>, all: &[(&str, &str)]| all.iter().for_each(|(k, f)| if let Some(v) = s(k) { c.extend([f.to_string(), v]) } else if a[*k] == true { c.push(f.to_string()) });
+    match tool {
+        "download" => {
+            c.push("--child".into());
+            flags(&mut c, &[("output", "-o"), ("directory", "-d"), ("sha256", "--sha256"), ("audio", "--audio"), ("quality", "--quality"), ("only", "--only")]);
+            c.extend(["--".into(), need("url")?]);
+            return Ok(c);
         }
+        "add" => { flags(&mut c, &[("audio", "--audio")]); c.push("--".into()); c.extend(list("urls")) }
+        "list" | "nearby" => {}
+        "control" => {
+            let (act, ids) = (need("action")?, list("ids"));
+            if !["pause", "resume", "remove", "open", "folder", "clear"].contains(&act.as_str()) { return Err(format!("Unknown action {act}")) }
+            if act != "clear" { c.extend(if ids.is_empty() { vec!["all".into()] } else { ids }) }
+            c.insert(0, act);
+            return Ok(c);
+        }
+        "torrent_files" => { c.push(need("id")?); c.extend(s("only")); c.insert(0, "files".into()); return Ok(c) }
+        "settings" => { if let Some(k) = s("key") { c.extend(["--".into(), k, need("value")?]) } c.insert(0, "set".into()); return Ok(c) }
+        "send" => { c.extend(["--to".into(), need("to")?]); flags(&mut c, &[("text", "--text"), ("pin", "--pin")]); c.push("--".into()); c.extend(list("paths")) }
+        "answer" => { c.push(if a["accept"].as_bool().ok_or("accept is required")? { "yes" } else { "no" }.into()); flags(&mut c, &[("always", "--always")]) }
+        _ => return Err(format!("Unknown tool: {tool}")),
     }
-    // The pipe closes if we die, and the child then pauses and saves its place.
-    let mut child = c.args(["--", url]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    c.insert(0, tool.into());
+    Ok(c)
+}
+
+fn call(tool: &str, a: &Value) -> Result<Value, String> {
+    let mut c = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    // The pipe closes if we die, and a download then pauses and saves its place.
+    let mut child = c.args(command(tool, a)?).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let hold = child.stdin.take();
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     drop(hold);
-    let last = String::from_utf8_lossy(&out.stdout).lines().rev().find_map(|l| serde_json::from_str::<Value>(l).ok());
-    match last {
-        Some(v) if v["event"] == "done" => Ok(v),
+    let said = String::from_utf8_lossy(&out.stdout);
+    let mut all: Vec<Value> = said.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    if tool == "nearby" && out.status.success() {
+        return Ok(json!({"devices": all}));
+    }
+    match all.pop() {
         Some(v) if v["event"] == "error" => Err(v["message"].as_str().unwrap_or("failed").into()),
+        Some(v) if out.status.success() => Ok(v),
         _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
     }
 }
@@ -62,11 +110,11 @@ pub fn run() {
                     "serverInfo": {"name": "superfetcher", "version": env!("CARGO_PKG_VERSION")}})),
                 "ping" => Ok(json!({})),
                 "tools/list" => Ok(json!({"tools": tools()})),
-                "tools/call" if q["params"]["name"] == "download" => Ok(match download(&q["params"]["arguments"]) {
+                "tools/call" => Ok(match call(q["params"]["name"].as_str().unwrap_or(""), &q["params"]["arguments"]) {
                     Ok(v) => json!({"content": [{"type": "text", "text": v.to_string()}], "structuredContent": v}),
                     Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
                 }),
-                m => Err(json!({"code": -32601, "message": format!("Unknown method or tool: {m}")})),
+                m => Err(json!({"code": -32601, "message": format!("Unknown method: {m}")})),
             };
             let mut v = json!({"jsonrpc": "2.0", "id": id});
             match r {

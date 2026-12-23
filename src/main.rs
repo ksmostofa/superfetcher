@@ -9,6 +9,7 @@ mod metalink;
 mod nearby;
 mod net;
 mod race;
+mod remote;
 mod share;
 mod swap;
 mod torrent;
@@ -42,6 +43,8 @@ Takes links to files, pages with a video (with yt-dlp installed), magnet links,
   superfetcher URL -o FILE         save to an exact path, replacing it only on success
   superfetcher send FILE...        send to a phone or computer nearby (LocalSend works too)
   superfetcher receive             get files from one
+  superfetcher add URL...          put links in the app's list; see also list, pause,
+                                   resume, remove, set (superfetcher list --help)
   superfetcher app                 open the app (--no-open only prints its address)
   superfetcher setup               add it to your app menu and browser
   superfetcher race                race the downloaders on this computer (--quick, --trouble, --json)
@@ -265,7 +268,14 @@ fn main() {
         }
         Some(job @ ("send" | "receive" | "nearby")) => {
             if let Err(f) = share::cli(job, &args[1..]) {
-                eprintln!("{}", f.msg);
+                if args.iter().any(|a| a == "--json") { println!("{}", json!({"event": "error", "code": f.code, "message": f.msg})) } else { eprintln!("{}", f.msg) }
+                exit(f.code);
+            }
+            return;
+        }
+        Some(job) if remote::JOBS.contains(&job) => {
+            if let Err(f) = remote::cli(job, &args[1..]) {
+                if args.iter().any(|a| a == "--json") { println!("{}", json!({"event": "error", "code": f.code, "message": f.msg})) } else { eprintln!("{}", f.msg) }
                 exit(f.code);
             }
             return;

@@ -22,6 +22,8 @@ on a "$me" nearby | grep -q "Device b" && ok "found by name"
 on a "$me" send "$d/a/Big film.mp4" --to "device B"; same "$d/a/Big film.mp4" "$d/b/in/Big film.mp4" "one file"
 on a "$me" send -q "$d/a/Photos" --to b; diff -r "$d/a/Photos" "$d/b/in/Photos" && ok "a folder of 61, one of them empty"
 
+[ -z "$(on a "$me" send -q --text "$(printf 'one\ntwo ✓')" --to b 2>&1)" ] && sleep .3 && grep -q "two ✓" "$d/b/log" && ok "a message"
+
 # The rest at 200 Mbit/s, so there is time to break things
 tc -n a qdisc add dev v0 root netem rate 200mbit delay 2ms limit 1000
 on a "$me" send -q "$d/a/Big film.mp4" --to b & s=$!
@@ -63,3 +65,8 @@ id=$(api b state | get '[i["id"] for i in s["items"] if i["name"]=="For you.heic
 f=$(ip netns exec a curl -sS -H "X-Token: $key" -d "{\"id\":$id}" "${at}api/save" | get 's["at"]'); ip netns exec a curl -sS "${at%/}$f" -o "$d/a/got"
 same "$d/a/IMG 1.heic" "$d/a/got" "and a file to it"
 [ "$(ip netns exec a curl -sS -o /dev/null -w '%{http_code}' -H "X-Token: $key" -d '{"on":false}' "${at}api/nearby")" = 403 ] && ok "a phone cannot change settings"
+ip netns exec a curl -sS -H "X-Token: $key" -d '{"text":"hello from the phone"}' "${at}api/text" >/dev/null
+[ "$(api b state | get 's["items"][-1]["text"]')" = "hello from the phone" ] && ok "text from a phone"
+api a send -d "{\"to\":\"$to\",\"text\":\"https://example.com/x\"}" >/dev/null; sleep 1
+[ "$(api b state | get 's["items"][-1]["text"]+s["items"][-1]["from"]')" = "https://example.com/xDevice a" ] && ok "text from the page"
+[ -z "$(find "$d" -name 'message-*')" ] && ok "and no copy of it stays behind"

@@ -93,6 +93,17 @@ arrive within 150 ms. Above that delay, people start to talk over each other
 * Every tool starts with an empty home folder. Superfetcher forgets what it has
   learned, so it cannot win by remembering the test.
 
+## MDM and Aria2 Next
+
+Added on 23 December 2026. The rules and the scores did not change.
+
+* **Mister Download Manager 0.6.1** runs with its own command line and 16
+  connections. That looks only twice a second whether the download is over, so
+  its clock stops when the file gets its final name, not when the command ends.
+  After a crash it goes on only when told to, with the state file it left.
+* **Aria2 Next 3.1.5**, the engine of Rayburst (once Motrix Next), gets the same
+  options as aria2.
+
 ## IDM and FDM
 
 Added on 23 December 2026, after the first runs. The rules and the scores did

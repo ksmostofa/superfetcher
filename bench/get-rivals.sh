@@ -2,11 +2,14 @@
 # Fetches the other downloaders (x86_64 Linux) into the folder $1.
 # curl, wget, aria2, axel and Chrome come from the system.
 set -eu
-mkdir -p "$1/surge" "$1/hydra" "$1/fluxdown" "$1/gopeed"; cd "$1"
+mkdir -p "$1/surge" "$1/hydra" "$1/fluxdown" "$1/gopeed" "$1/mdm" "$1/aria2next"; cd "$1"
 get() { curl -fsSL -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }
 get surge.tgz https://github.com/SurgeDM/Surge/releases/download/v0.13.1/Surge_0.13.1_linux_amd64.tar.gz a050169ebb42994213caed0a3095c85b9c7853ebaf3823ff70c79328388c48f4
 get hydra.tgz https://github.com/ja7ad/hydra/releases/download/v1.2.0/hydra-cli-1.2.0-linux-amd64.tar.gz 9d766651667cceff6308f00c6d7d2e6f9b4ce16ab730a538ba96b8101ff3aa6a
 get flux.tgz https://github.com/zerx-lab/FluxDown/releases/download/v0.6.14/FluxDown-CLI-0.6.14-linux-x64.tar.gz 5b0a4efc2d007a551d95c89f9cdccb0da11a6b419328049ecf06febe16769082
+get mdm.tgz https://github.com/ZuanCrisp/Mister-Download-Manager/releases/download/v0.6.1/MisterDownloadManager-0.6.1-linux-x86_64.tar.gz b2b35b757d575698e91cba8f940cd8004ef84616f9d55d6b4896d8fc8c49d5e0
+get aria2next/aria2-next-3.1.5-linux-x86_64 https://github.com/AnInsomniacy/aria2-next/releases/download/v3.1.5/aria2-next-3.1.5-linux-x86_64 628dc97a0b467e108050e8a454b88ec9e94014605bbc1145a458a9a2de64f119
+chmod +x aria2next/*; tar xzf mdm.tgz -C mdm
 tar xzf surge.tgz -C surge; tar xzf hydra.tgz -C hydra; tar xzf flux.tgz -C fluxdown
 # Gopeed has a command line but no ready-made file for it
 if command -v go >/dev/null; then

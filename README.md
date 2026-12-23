@@ -21,9 +21,13 @@ superfetcher https://example.com/big.zip     # download, or resume, one file
 superfetcher --audio https://youtu.be/...    # only the sound of a video
 superfetcher "magnet:?xt=..."                # a torrent
 superfetcher race                            # race every downloader you have, on your network
+superfetcher send photos/ --to "Pixel 10"      # to a phone or computer nearby
+superfetcher send --text "a password"          # or just text
+superfetcher receive                         # get files from one
+superfetcher add https://example.com/a.zip   # put it in the app's list; also list, pause, set...
 superfetcher app                             # open the app
 superfetcher setup                           # add it to your app menu and browser
-superfetcher mcp                             # give an AI agent a download tool
+superfetcher mcp                             # give an AI agent all of this
 ```
 
 ![The app](docs/app.png)
@@ -35,6 +39,7 @@ superfetcher mcp                             # give an AI agent a download tool
 - **Only what you want.** Pick files from a torrent, even while it runs. Choose a video's quality, its subtitles, or just the sound.
 - **Out of your way.** A queue, a speed limit you can change at any time, downloads at night, and proxies.
 - **Your phone too.** On Android, share any link to the app. Or, on any phone, turn on *Use on your phone* on your computer, scan the code, and add links or save finished files over your own Wi-Fi.
+- **Sends to the next room.** Files, folders and text, to any device with Superfetcher or [LocalSend](https://localsend.org) open on the same network. A phone with neither scans a code and uses its browser. Between two Superfetchers a broken transfer goes on where it stopped, even after a crash.
 - **Fetches only the difference.** For ZIP-based files (`.zip`, `.whl`, `.jar`, `.apk` and others) it finds the parts an older version on your disk already has. [How that works](#how-updates-work).
 - **Checks what it gets.** It looks up SHA-256 checksums from GitHub, PyPI, Hugging Face, response headers and checksum files. A wrong file is never kept.
 - **Doesn't give up.** It resumes after a crash or lost Wi-Fi, replaces connections that stall, and backs off when a server is busy. Expired link? Paste the new one and it continues.
@@ -130,7 +135,7 @@ Bytes received by the network card, including overhead. Some updates save little
 
 ## For agents and scripts
 
-`superfetcher mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server with one tool, `download`:
+`superfetcher mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. Its tools run the same commands you do: download a file and wait for it, add to the list, pause, resume and remove, change settings, see the devices nearby, and send them files or text:
 
 ```json
 { "mcpServers": { "superfetcher": { "command": "superfetcher", "args": ["mcp"] } } }

@@ -117,7 +117,7 @@ pub fn run(args: &[String]) -> Res<()> {
     // Already open? Show that one instead of starting a second queue.
     if let Some(v) = fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
         && let (Some(port), Some(token)) = (v["port"].as_u64(), v["token"].as_str())
-        && call(port as u16, token, "GET", "/api/state", "").is_some()
+        && call(port as u16, token, "GET", "/api/state", "").is_some_and(|r| r.is_ok())
     {
         if let Some(l) = link {
             call(port as u16, token, "POST", "/api/add", &json!({"urls": [l]}).to_string());
@@ -206,20 +206,22 @@ fn fits(u: &str) -> bool {
 }
 
 /// Calls the app if it is running.
-pub fn running(method: &str, path: &str, body: &Value) -> Option<Value> {
+pub fn running(method: &str, path: &str, body: &Value) -> Option<Result<Value, String>> {
     let v: Value = serde_json::from_str(&fs::read_to_string(data_dir()?.join("app.json")).ok()?).ok()?;
-    let r = call(v["port"].as_u64()? as u16, v["token"].as_str()?, method, path, &body.to_string())?;
-    serde_json::from_str(&r).ok()
+    match call(v["port"].as_u64()? as u16, v["token"].as_str()?, method, path, &body.to_string())? {
+        Ok(r) => serde_json::from_str(&r).ok().map(Ok),
+        Err(e) => Some(Err(e)),
+    }
 }
 
 /// Calls the running app, starting it first if needed.
-pub fn ask(method: &str, path: &str, body: &Value) -> Option<Value> {
+pub fn ask(method: &str, path: &str, body: &Value, window: bool) -> Option<Result<Value, String>> {
     let once = || running(method, path, body);
     if let Some(v) = once() {
         return Some(v);
     }
     let mut c = Command::new(std::env::current_exe().ok()?);
-    c.arg("app").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.args(if window { &["app"][..] } else { &["app", "--no-open"] }).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // The browser ends its helper's whole group; the app must outlive it.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut c, 0);
@@ -468,7 +470,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
     if phone {
         let action = body["action"].as_str().unwrap_or("");
         let fine = match path.as_str() {
-            "/api/state" | "/api/add" | "/api/save" => true,
+            "/api/state" | "/api/add" | "/api/save" | "/api/text" => true,
             "/api/race" => method == "GET", // a phone may watch
             "/api/act" => ["pause", "resume"].contains(&action),
             _ => false,
@@ -565,6 +567,13 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             swap::answer(&mut q.lock().unwrap(), body["id"].as_u64().unwrap_or(0), body["yes"] == true, body["always"] == true);
             send("200 OK", "application/json", "{}")
         }
+        ("POST", "/api/text") => match body["text"].as_str().filter(|t| !t.trim().is_empty() && t.len() <= crate::nearby::TEXT) {
+            Some(t) => {
+                swap::note(&mut q.lock().unwrap(), t, json!({"from": "your phone"}));
+                send("200 OK", "application/json", "{}")
+            }
+            None => send("400 Bad Request", "text/plain", "That text is too long. Send it as a file"),
+        },
         ("POST", "/api/send") => match swap::send(q, &body) {
             Ok(id) => send("200 OK", "application/json", &json!({"id": id}).to_string()),
             Err(f) => send("400 Bad Request", "text/plain", &f.msg),
@@ -580,6 +589,10 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             }
             if let Some(n) = body["quality"].as_u64().filter(|n| *n < 10_000) {
                 g.settings["quality"] = n.into();
+            }
+            let name = body["name"].as_str().map(|n| n.trim().chars().take(40).collect::<String>()).filter(|n| !n.is_empty());
+            if let Some(n) = &name {
+                g.settings["name"] = n.as_str().into();
             }
             for k in ["subs", "night"] {
                 if body[k].is_boolean() {
@@ -597,6 +610,11 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                 g.settings["dir"] = d.to_string_lossy().into();
             }
             g.save();
+            let again = name.is_some() && g.near.is_some();
+            drop(g);
+            if again && let Err(f) = swap::turn(q, false).and_then(|_| swap::turn(q, true)) {
+                return send("400 Bad Request", "text/plain", &f.msg);
+            }
             send("200 OK", "application/json", "{}")
         }
         ("POST", "/api/only") => {
@@ -733,11 +751,16 @@ fn open(what: &str) {
     }
 }
 
-fn call(port: u16, token: &str, method: &str, path: &str, body: &str) -> Option<String> {
+fn call(port: u16, token: &str, method: &str, path: &str, body: &str) -> Option<Result<String, String>> {
     let mut c = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(1)).ok()?;
-    c.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    c.set_read_timeout(Some(Duration::from_secs(12))).ok()?;
     write!(c, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).ok()?;
     let mut s = String::new();
     c.read_to_string(&mut s).ok()?;
-    s.starts_with("HTTP/1.1 200").then(|| s.split_once("\r\n\r\n").map(|x| x.1.into()))?
+    let text = s.split_once("\r\n\r\n")?.1.to_string();
+    match s.split(' ').nth(1)? {
+        "200" => Some(Ok(text)),
+        "401" => None, // another program has our old port
+        _ => Some(Err(text)),
+    }
 }

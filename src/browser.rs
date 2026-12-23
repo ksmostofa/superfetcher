@@ -42,7 +42,7 @@ pub fn answer(args: &[String]) {
         let mut b = vec![0; n];
         stdin().read_exact(&mut b).map_err(|e| e.to_string())?;
         let v: Value = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
-        app::ask("POST", "/api/add", &json!({"items": v["add"]})).ok_or_else(|| "The app did not start".to_string())
+        app::ask("POST", "/api/add", &json!({"items": v["add"]}), true).unwrap_or_else(|| Err("The app did not start".into()))
     })();
     let v = match reply {
         Ok(v) if v["added"].as_u64() > Some(0) => json!({"ok": true}),

@@ -52,7 +52,12 @@ pub struct Offer {
     pub from: Peer,
     /// (name, size)
     pub files: Vec<(String, u64)>,
+    /// A message rather than files. It is all here: saying yes is taking it.
+    pub text: Option<String>,
 }
+
+/// Longer messages go as a file.
+pub const TEXT: usize = 64 << 10;
 
 /// One transfer, either way. Whoever shows it reads it, and may set `stop`.
 #[derive(Default)]
@@ -336,7 +341,8 @@ impl Me {
         for _ in 0..48 {
             let (me, all) = (self.clone(), all.clone());
             thread::spawn(move || {
-                while let Some(ip) = { let x = all.lock().unwrap().pop(); x }
+                let next = || all.lock().unwrap().pop(); // lets go of the list at once
+                while let Some(ip) = next()
                     && me.open.load(SeqCst)
                 {
                     let _ = me.find((ip, PORT).into());
@@ -458,12 +464,14 @@ impl Me {
         if self.asking.swap(true, SeqCst) {
             return (409, None);
         }
-        let r = self.decide(from, list);
+        let text = files.values().next().filter(|f| files.len() == 1 && f["fileType"].as_str().is_some_and(|k| k.starts_with("text")))
+            .and_then(|f| f["preview"].as_str().filter(|p| p.len() <= TEXT && f["size"] == p.len() as u64)).map(String::from);
+        let r = self.decide(from, list, text);
         self.asking.store(false, SeqCst);
         r
     }
 
-    fn decide(&self, from: Peer, list: Vec<(String, PathBuf, u64, String)>) -> (u16, Option<Value>) {
+    fn decide(&self, from: Peer, list: Vec<(String, PathBuf, u64, String)>, text: Option<String>) -> (u16, Option<Value>) {
         {
             let mut g = self.session.lock().unwrap();
             if g.as_ref().is_some_and(|s| s.moved.elapsed() < if s.from.at.ip() == from.at.ip() { Duration::from_secs(3) } else { PATIENCE }) {
@@ -473,8 +481,11 @@ impl Me {
                 (self.tell)(News::Ends(&s.from, Err("The connection was lost".into())));
             }
         }
-        let offer = Offer { files: list.iter().map(|f| (f.1.to_string_lossy().into_owned(), f.2)).collect(), from: from.clone() };
+        let offer = Offer { files: list.iter().map(|f| (f.1.to_string_lossy().into_owned(), f.2)).collect(), from: from.clone(), text };
         let Some(dir) = (self.ask)(&offer) else { return (403, None) };
+        if offer.text.is_some() {
+            return (204, None);
+        }
         let ours = from.model == "Superfetcher";
         let (mut files, mut tokens, mut have) = (HashMap::new(), Map::new(), Map::new());
         let Ok(id) = app::key() else { return (500, None) };
@@ -589,7 +600,11 @@ impl Me {
     pub fn send(&self, to: &Peer, files: &[Going], pin: &str, t: &Transfer) -> Res<usize> {
         let list: Map<String, Value> = files.iter().enumerate().map(|(i, f)| {
             let id = format!("f{i}");
-            (id.clone(), json!({"id": id, "fileName": f.name, "size": f.size, "fileType": kind(&f.name), "metadata": {"modified": f.modified}}))
+            let mut v = json!({"id": id, "fileName": f.name, "size": f.size, "fileType": kind(&f.name), "metadata": {"modified": f.modified}});
+            if let Some(t) = &f.text {
+                v["preview"] = t.0.as_str().into();
+            }
+            (id, v)
         }).collect();
         let ask = json!({"info": self.card(), "files": list});
         let path = if pin.is_empty() { "prepare-upload".into() } else { format!("prepare-upload?pin={}", percent(pin)) };
@@ -788,11 +803,31 @@ pub struct Going {
     modified: String,
     /// How much of it is here, if it is still being brought.
     here: Option<Arc<AtomicU64>>,
+    /// A message. It is a file too, for whoever wants it as one.
+    text: Option<Arc<Note>>,
+}
+
+pub struct Note(String, PathBuf);
+impl Drop for Note {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.1);
+    }
 }
 
 impl Going {
+    pub fn text(t: &str) -> Res<Self> {
+        if t.trim().is_empty() || t.len() > TEXT {
+            return fail(USAGE, if t.len() > TEXT { "That text is too long. Send it as a file" } else { "There is no text" });
+        }
+        let dir = crate::index::data_dir().unwrap_or_else(std::env::temp_dir);
+        fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("message-{}.txt", &app::key()?[..12]));
+        app::write_private(&path, t)?;
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        Ok(Going { path: path.clone(), name: "message.txt".into(), size: t.len() as u64, modified: date(now), here: None, text: Some(Arc::new(Note(t.into(), path))) })
+    }
     pub fn staged(path: PathBuf, name: &str, size: u64, modified: u64, here: Arc<AtomicU64>) -> Self {
-        Going { path, name: name.into(), size, modified: date(modified), here: Some(here) }
+        Going { path, name: name.into(), size, modified: date(modified), here: Some(here), text: None }
     }
     /// Waits until `to` is here.
     fn wait(&self, to: u64, t: &Transfer) -> Res<()> {
@@ -821,7 +856,7 @@ pub fn gather(what: &[PathBuf]) -> Res<Vec<Going>> {
             }
         } else if m.is_file() {
             let secs = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-            out.push(Going { path: p.into(), name, size: m.len(), modified: date(secs), here: None });
+            out.push(Going { path: p.into(), name, size: m.len(), modified: date(secs), here: None, text: None });
         }
         Ok(())
     }

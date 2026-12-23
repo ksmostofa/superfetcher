@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes a standalone page with sample data: demo.py OUT [theme] [light|dark] [empty|settings|files|send|ask|race:FILE]"""
+"""Writes a standalone page with sample data: demo.py OUT [theme] [light|dark] [empty|settings|files|send|words|ask|race:FILE]"""
 import base64, json, pathlib, sys
 ui = pathlib.Path(__file__).parent
 out, theme, mode, what = (sys.argv[1:] + ['superfetcher', 'dark', ''][len(sys.argv) - 2:])[:4]
@@ -7,6 +7,7 @@ M = 1_000_000
 items = [
     dict(id=1, name='gradle-8.10.2-bin.zip', state='done', size=137*M, reused_bytes=113*M, network_bytes=24*M, seconds=26, verified_against='published'),
     dict(id=2, name='model.safetensors', state='done', size=548*M, reused_bytes=548*M, network_bytes=0, seconds=.4, verified_against='published'),
+    dict(id=9, name='Wi-Fi password: correct horse battery', text='Wi-Fi password: correct horse battery', state='done', size=37, **{'from': 'Pixel 10'}),
     dict(id=3, name='nightly-build.tar.gz', state='failed', error='The server has no such file'),
     dict(id=4, name='ubuntu-26.04-desktop-amd64.iso', state='waiting'),
     dict(id=5, name='blender-5.1-linux-x64.tar.xz', state='paused', done=96*M, total=361*M),
@@ -27,6 +28,7 @@ h = h.replace('<script>', '<script>' + boot + '</script><script>', 1)
 if what == 'video': h = h.replace('</body>', "<script>setTimeout(()=>{const u=document.querySelector('#url');u.value='https://www.youtube.com/watch?v=jNQXAC9IVRw';u.oninput()},300)</script></body>")
 if raced: h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#flag').click(),300)</script></body>")
 if what == 'files': h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('[title=\"Choose files\"]').click(),500)</script></body>")
+if what == 'words': h = h.replace('</body>', "<script>setTimeout(()=>{document.querySelector('#give').click();document.querySelector('[data-pick=text]').click()},300)</script></body>")
 if what == 'send': h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#give').click(),300)</script></body>")
 if what == 'settings': h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#gear').click(),300)</script></body>")
 pathlib.Path(out).write_text(h)

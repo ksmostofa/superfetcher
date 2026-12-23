@@ -202,6 +202,48 @@ fn agents_can_download() {
 }
 
 #[test]
+fn agents_can_do_what_people_can() {
+    let (base, dir) = (files(), temp("agent"));
+    let app = App::start(dir.clone());
+    app.call("POST", "/api/settings", json!({"dir": dir.join("out")}));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_superfetcher")).arg("mcp").env("XDG_DATA_HOME", dir.join("data")).env("SUPERFETCHER_SILENT", "1")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (mut w, mut r) = (c.stdin.take().unwrap(), BufReader::new(c.stdout.take().unwrap()));
+    let mut tool = |name: &str, a: Value| -> Value {
+        writeln!(w, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a}})).unwrap();
+        let mut l = String::new();
+        r.read_line(&mut l).unwrap();
+        serde_json::from_str::<Value>(&l).unwrap()["result"].clone()
+    };
+    assert_eq!(tool("settings", json!({"key": "limit", "value": "2M"}))["structuredContent"]["limit"], 2_000_000);
+    assert_eq!(tool("settings", json!({"key": "limit", "value": "off"}))["structuredContent"]["limit"], 0);
+    assert_eq!(tool("settings", json!({"key": "colour", "value": "red"}))["isError"], true);
+    assert_eq!(tool("add", json!({"urls": [format!("{base}/a.bin"), format!("{base}/b.bin")]}))["structuredContent"]["added"], 2);
+    assert_eq!(tool("add", json!({"urls": ["--fresh"]}))["isError"], true, "not a link, and never an option");
+    assert_eq!(tool("control", json!({"action": "pause"}))["structuredContent"]["ids"].as_array().unwrap().len(), 2);
+    let states = |v: Value| v["structuredContent"]["items"].as_array().unwrap().iter().map(|i| i["state"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(states(tool("list", json!({}))), ["paused", "paused"]);
+    let begun = Instant::now();
+    loop {
+        tool("control", json!({"action": "resume"}));
+        thread::sleep(Duration::from_millis(300));
+        if states(tool("list", json!({}))).iter().all(|s| s == "done") { break }
+        assert!(begun.elapsed() < Duration::from_secs(30));
+    }
+    assert!(intact(dir.join("out/a.bin").to_str().unwrap()) && intact(dir.join("out/b.bin").to_str().unwrap()));
+    assert_eq!(tool("control", json!({"action": "remove", "ids": [99]}))["isError"], true);
+    assert_eq!(tool("answer", json!({"accept": true}))["isError"], true, "nobody is asking");
+    assert_eq!(tool("rm", json!({}))["isError"], true);
+    tool("control", json!({"action": "clear"}));
+    assert_eq!(states(tool("list", json!({}))).len(), 0);
+    drop(tool);
+    drop(w);
+    assert!(c.wait().unwrap().success());
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 #[cfg(unix)]
 fn a_browser_can_hand_over_a_download_with_its_login() {
     let (base, dir) = (files(), temp("browser"));

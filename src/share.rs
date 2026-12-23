@@ -12,12 +12,14 @@ use std::{
 
 const HELP: &str = "\
   superfetcher send FILE...        send files or folders to a device nearby
+  superfetcher send --text TEXT    send a message, a link, a password
   superfetcher receive             wait for files from devices nearby
   superfetcher nearby              list the devices nearby
 
       --to NAME          who gets it: a name, part of one, or an address
       --pin PIN          if they ask for one
   -d, --dir DIR          where received files go (default: here)
+      --once             stop after the first one
       --yes              take everything without asking; only on networks you trust
       --name NAME        what this device is called
       --json             one JSON object per line
@@ -34,6 +36,8 @@ struct Opts {
     pin: String,
     dir: Option<PathBuf>,
     yes: bool,
+    once: bool,
+    text: Option<String>,
     name: Option<String>,
     json: bool,
     quiet: bool,
@@ -49,6 +53,8 @@ fn parse(args: &[String]) -> Res<Opts> {
             "-d" | "--dir" => o.dir = Some(value()?.into()),
             "--name" => o.name = Some(value()?),
             "--yes" => o.yes = true,
+            "--once" => o.once = true,
+            "--text" => o.text = Some(value()?),
             "--json" => o.json = true,
             "-q" | "--quiet" => o.quiet = true,
             "-h" | "--help" => {
@@ -71,7 +77,7 @@ pub fn show(p: &Peer) -> Value {
 /// If the app is open it has looked around already. Two of us calling out with
 /// the same name would only confuse the others.
 pub fn quiet_me(name: Option<&str>) -> Res<Arc<Me>> {
-    if let Some(v) = crate::app::running("GET", "/api/state", &Value::Null) && v["nearby"]["on"] == true {
+    if let Some(Ok(v)) = crate::app::running("GET", "/api/state", &Value::Null) && v["nearby"]["on"] == true {
         let me = Me::hidden(name.or(v["nearby"]["name"].as_str()).unwrap_or("Superfetcher"))?;
         v["nearby"]["peers"].as_array().into_iter().flatten().for_each(|p| me.introduce(p));
         return Ok(me);
@@ -182,17 +188,20 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             Ok(())
         }
         "send" => {
-            if o.what.is_empty() {
+            if o.what.is_empty() && o.text.is_none() {
                 return fail(USAGE, HELP);
             }
-            let files = gather(&o.what)?;
+            let mut files = if o.what.is_empty() { vec![] } else { gather(&o.what)? };
+            if let Some(t) = &o.text {
+                files.push(Going::text(t)?);
+            }
             let (count, total) = (files.len(), files.iter().map(|f| f.size).sum::<u64>());
             let me = quiet_me(o.name.as_deref())?;
             let to = match &o.to {
                 Some(t) => pick(&me, t, Duration::from_secs(8))?,
                 None => choose(&me)?,
             };
-            let label = if count == 1 { o.what[0].file_name().unwrap_or_default().to_string_lossy().into_owned() } else { format!("{count} files") };
+            let label = if o.what.is_empty() { "Text".into() } else if count == 1 { o.what[0].file_name().unwrap_or_default().to_string_lossy().into_owned() } else { format!("{count} files") };
             let mut ui = Ui::new(&label, o.json, o.quiet);
             ui.event(json!({"event": "asking", "to": show(&to), "files": count, "size": total}));
             ui.say(&format!("Waiting for {} to say yes...", to.name));
@@ -210,14 +219,20 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
         _ => {
             let dir = o.dir.clone().unwrap_or(".".into());
             std::fs::create_dir_all(&dir)?;
-            let (yes, json) = (o.yes, o.json);
+            let (yes, json, once) = (o.yes, o.json, o.once);
             if !yes && !std::io::stdin().is_terminal() {
                 return fail(USAGE, "Nobody is here to say yes. Add --yes to take everything");
             }
-            let now: Arc<Mutex<Option<(Ui, Arc<Transfer>, Instant)>>> = Arc::default();
+            type Now = Option<(Ui, Arc<Transfer>, Instant)>;
+            let now: Arc<Mutex<Now>> = Arc::default();
             let (n2, n3, quiet) = (now.clone(), now.clone(), o.quiet);
             let me = Me::start(&o.name.clone().unwrap_or_else(device_name),
                 Box::new(move |f: &Offer| {
+                    if let Some(t) = &f.text {
+                        if json { println!("{}", json!({"event": "text", "from": show(&f.from), "text": t})) } else { println!("{t}") }
+                        if once { STOP.store(true, SeqCst) }
+                        return Some(dir.clone());
+                    }
                     let all: u64 = f.files.iter().map(|x| x.1).sum();
                     if !yes {
                         let what = if let [one] = f.files.as_slice() { one.0.clone() } else { format!("{} files", f.files.len()) };
@@ -246,6 +261,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                         if let Some((mut ui, t, begun)) = n2.lock().unwrap().take() {
                             match r {
                                 Ok(()) => {
+                                    if once { STOP.store(true, SeqCst) }
                                     ui.ok(&format!("{} from {} in {}", size(t.total), p.name, span(begun.elapsed().as_secs_f64())));
                                     ui.event(json!({"event": "done", "from": show(p), "size": t.total, "seconds": begun.elapsed().as_secs_f64()}));
                                 }
@@ -269,6 +285,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                     ui.progress(done, done, Some(t.total), 1);
                 }
             }
+            thread::sleep(Duration::from_millis(100)); // the last answer is still on its way
             me.close();
             Ok(())
         }

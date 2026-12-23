@@ -84,6 +84,11 @@ fn names(files: &[(String, u64)]) -> String {
 
 /// Puts the question on the screen and waits for the answer.
 fn ask(q: &Shared, f: &Offer) -> Option<PathBuf> {
+    if let Some(t) = &f.text {
+        note(&mut q.lock().unwrap(), t, json!({"from": f.from.name}));
+        notify(&format!("{} sent you a message", f.from.name), &t.chars().take(200).collect::<String>());
+        return Some(PathBuf::new());
+    }
     let (tx, rx) = mpsc::channel();
     let id = {
         let mut g = q.lock().unwrap();
@@ -279,6 +284,9 @@ pub fn send(q: &Shared, body: &Value) -> Res<u64> {
     if !paths.is_empty() {
         files.extend(gather(&paths)?);
     }
+    if let Some(t) = body["text"].as_str().filter(|t| !t.is_empty()) {
+        files.push(Going::text(t)?);
+    }
     if files.is_empty() {
         return fail(USAGE, "Choose a file first");
     }
@@ -289,8 +297,25 @@ pub fn send(q: &Shared, body: &Value) -> Res<u64> {
 }
 
 /// Lays files out for a phone that comes with nothing but a browser.
+/// A message in the list. The oldest make room, so nobody can fill it up.
+pub fn note(g: &mut Queue, text: &str, more: Value) {
+    let old: Vec<Value> = g.items.iter().filter(|i| i["text"].is_string()).map(|i| i["id"].clone()).collect();
+    if old.len() >= 50 {
+        g.items.retain(|i| i["id"] != old[0]);
+    }
+    let first: String = text.trim().lines().next().unwrap_or("").chars().take(120).collect();
+    let mut i = json!({"id": g.next, "name": first, "text": text, "state": "done", "size": text.len(), "added": now(), "finished": now(), "url": ""});
+    more.as_object().into_iter().flatten().for_each(|(k, v)| i[k] = v.clone());
+    g.next += 1;
+    g.items.push(i);
+    g.save();
+}
+
 fn shelf(q: &Shared, body: &Value) -> Res<u64> {
     let mut g = q.lock().unwrap();
+    if let Some(t) = body["text"].as_str().filter(|t| !t.trim().is_empty() && t.len() <= TEXT) {
+        note(&mut g, t, json!({"to": "your phone"}));
+    }
     for (n, f) in body["files"].as_array().into_iter().flatten().enumerate() {
         let from = place(body["key"].as_str().unwrap_or(""), n).filter(|p| p.is_file()).ok_or(Fail { code: USAGE, msg: "The file did not arrive".into() })?;
         let name = crate::net::clean_name(f["name"].as_str().unwrap_or("file"));

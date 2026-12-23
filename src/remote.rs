@@ -1,0 +1,146 @@
+//! The app from the command line: `superfetcher list`, `add`, `pause`, `set` and so on.
+//! The agent server (mcp.rs) runs these same commands, so whatever people can do, agents can.
+use crate::{app, ui::{size, span}, util::*};
+use serde_json::{Value, json};
+
+pub const JOBS: [&str; 11] = ["add", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
+const HELP: &str = "\
+These work on the list in the app. It starts in the background if it is not open.
+
+  superfetcher add URL...          put links in the list (--audio: only the sound)
+  superfetcher list                what is in it, and who wants to send you something
+  superfetcher pause ID...         or resume, remove, open, folder. \"all\" works too
+  superfetcher files ID [1,3]      the files of a torrent, or get only some
+  superfetcher clear               take finished downloads off the list; files stay
+  superfetcher set                 show the settings
+  superfetcher set KEY VALUE       change one: dir, at-once, limit, quality, subs,
+                                   night, nearby, phone, name
+  superfetcher answer yes|no       to someone nearby (--always: also from now on)
+
+      --json                       one JSON object on stdout";
+
+fn call(method: &str, path: &str, body: Value) -> Res<Value> {
+    match app::ask(method, path, &body, false) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(msg)) => fail(USAGE, if msg.is_empty() { "The app does not know that".into() } else { msg }),
+        None => fail(NETWORK, "The app did not start"),
+    }
+}
+
+fn on(v: &str) -> Res<bool> {
+    match v { "on" | "yes" | "true" | "1" => Ok(true), "off" | "no" | "false" | "0" => Ok(false), _ => fail(USAGE, "Say on or off") }
+}
+
+fn line(i: &Value) -> String {
+    let n = |k: &str| i[k].as_u64().unwrap_or(0);
+    let more = match i["state"].as_str().unwrap_or("") {
+        "active" if n("total") > 0 => format!("{}% of {}, {}/s{}", n("done") * 100 / n("total"), size(n("total")), size(n("bytes_per_second")),
+            i["seconds_left"].as_u64().map_or(String::new(), |s| format!(", {} left", span(s as f64)))),
+        "failed" => i["error"].as_str().unwrap_or("").into(),
+        "done" if i["text"].is_string() => "text".into(),
+        "done" => size(n("size")),
+        _ => String::new(),
+    };
+    format!("{:>4}  {:<8} {}{}", i["id"], i["state"].as_str().unwrap_or(""), i["name"].as_str().unwrap_or(""), if more.is_empty() { more } else { format!("  ({more})") })
+}
+
+pub fn cli(job: &str, args: &[String]) -> Res<()> {
+    let (mut what, mut json, mut audio, mut always, mut plain) = (vec![], false, false, false, false);
+    for a in args {
+        match a.as_str() {
+            _ if plain => what.push(a.as_str()),
+            "--" => plain = true,
+            "--json" => json = true,
+            "--audio" => audio = true,
+            "--always" => always = true,
+            "-h" | "--help" => { println!("{HELP}"); return Ok(()) }
+            f if f.starts_with('-') => return fail(USAGE, format!("Unknown option {f}. Try superfetcher {job} --help")),
+            w => what.push(w),
+        }
+    }
+    let say = |v: Value, text: String| if json { println!("{v}") } else if !text.is_empty() { println!("{text}") };
+    match job {
+        "add" => {
+            if what.is_empty() { return fail(USAGE, HELP) }
+            let items: Vec<Value> = what.iter().map(|u| json!({"url": if u.contains(':') || !u.contains('.') || u.starts_with('-') { u.to_string() } else { format!("https://{u}") }, "audio": audio})).collect();
+            let v = call("POST", "/api/add", json!({"items": items}))?;
+            if v["added"] == 0 { return fail(USAGE, "That is not a link the app can take") }
+            say(v.clone(), format!("Added {}", v["added"]));
+        }
+        "list" => {
+            let v = call("GET", "/api/state", Value::Null)?;
+            let ask = &v["nearby"]["ask"];
+            let mut text: Vec<String> = v["items"].as_array().into_iter().flatten().map(line).collect();
+            if ask.is_object() {
+                text.push(format!("{} wants to send you {}, {}. Take it with: superfetcher answer yes", ask["from"].as_str().unwrap_or(""), ask["what"].as_str().unwrap_or(""), size(ask["size"].as_u64().unwrap_or(0))));
+            }
+            say(json!({"items": v["items"], "asks": ask, "asleep": v["asleep"]}), if text.is_empty() { "Nothing in the list".into() } else { text.join("\n") });
+        }
+        "pause" | "resume" | "remove" | "open" | "folder" => {
+            let v = call("GET", "/api/state", Value::Null)?;
+            let all: Vec<u64> = v["items"].as_array().into_iter().flatten().filter_map(|i| i["id"].as_u64()).collect();
+            let ids: Vec<u64> = if what == ["all"] && !["open", "folder"].contains(&job) {
+                let fits = |i: &&Value| match job { "pause" => ["active", "waiting"].contains(&i["state"].as_str().unwrap_or("")), "resume" => ["paused", "failed"].contains(&i["state"].as_str().unwrap_or("")), _ => true };
+                v["items"].as_array().into_iter().flatten().filter(fits).filter_map(|i| i["id"].as_u64()).collect()
+            } else {
+                what.iter().map(|w| w.parse().ok().filter(|id| all.contains(id)).ok_or(Fail { code: NOT_FOUND, msg: format!("There is no {w} in the list. See: superfetcher list") })).collect::<Res<_>>()?
+            };
+            if ids.is_empty() && what != ["all"] { return fail(USAGE, "Say which, with its number from superfetcher list") }
+            for id in &ids {
+                call("POST", "/api/act", json!({"id": id, "action": job}))?;
+            }
+            say(json!({"action": job, "ids": ids}), String::new());
+        }
+        "files" => {
+            let id = what.first().and_then(|w| w.parse::<u64>().ok()).ok_or(Fail { code: USAGE, msg: "Say which, with its number from superfetcher list".into() })?;
+            if let Some(w) = what.get(1) {
+                let files: Vec<u64> = w.split(',').map(|n| n.trim().parse().map_err(|_| Fail { code: USAGE, msg: "Give numbers, like 1,3".into() })).collect::<Res<_>>()?;
+                return call("POST", "/api/only", json!({"id": id, "files": files})).map(|v| say(v, String::new()));
+            }
+            let v = call("GET", "/api/state", Value::Null)?;
+            let Some(i) = v["items"].as_array().into_iter().flatten().find(|i| i["id"] == id) else { return fail(NOT_FOUND, format!("There is no {id} in the list")) };
+            let text: Vec<String> = i["files"].as_array().into_iter().flatten().enumerate().map(|(n, f)| format!("{:>4}  {}  ({})", n + 1, f["name"].as_str().unwrap_or(""), size(f["size"].as_u64().unwrap_or(0)))).collect();
+            say(json!({"files": i["files"], "only": i["only"]}), text.join("\n"));
+        }
+        "clear" => say(call("POST", "/api/act", json!({"action": "clear"}))?, String::new()),
+        "answer" => {
+            let yes = on(what.first().copied().unwrap_or(""))?;
+            let v = call("GET", "/api/state", Value::Null)?;
+            let ask = &v["nearby"]["ask"];
+            if !ask.is_object() { return fail(NOT_FOUND, "Nobody is asking") }
+            call("POST", "/api/answer", json!({"id": ask["id"], "yes": yes, "always": always}))?;
+            say(json!({"answered": yes, "from": ask["from"], "what": ask["what"]}), String::new());
+        }
+        _ => {
+            if let Some(k) = what.first() {
+                let Some(v) = what.get(1) else { return fail(USAGE, format!("Say what {k} should be")) };
+                let number = |v: &str| v.parse::<u64>().map_err(|_| Fail { code: USAGE, msg: format!("{k} needs a number") });
+                match *k {
+                    "nearby" | "phone" => call("POST", &format!("/api/{k}"), json!({"on": on(v)?}))?,
+                    "subs" | "night" => call("POST", "/api/settings", json!({*k: on(v)?}))?,
+                    "at-once" => call("POST", "/api/settings", json!({"at_once": Some(number(v)?).filter(|n| (1..=10).contains(n)).ok_or(Fail { code: USAGE, msg: "at-once goes from 1 to 10".into() })?}))?,
+                    "quality" => call("POST", "/api/settings", json!({"quality": if *v == "best" { 0 } else { number(v.trim_end_matches('p'))? }}))?,
+                    "limit" => call("POST", "/api/settings", json!({"limit": if *v == "off" { 0 } else { crate::speed(v).ok_or(Fail { code: USAGE, msg: "limit is a speed like 500K or 2M, or off".into() })? }}))?,
+                    "dir" => call("POST", "/api/settings", json!({"dir": if v.starts_with('~') { v.to_string() } else { std::path::absolute(v)?.to_string_lossy().into_owned() }}))?,
+                    "name" => call("POST", "/api/settings", json!({"name": v}))?,
+                    _ => return fail(USAGE, format!("There is no setting {k}. There is: dir, at-once, limit, quality, subs, night, nearby, phone, name")),
+                };
+            }
+            let v = call("GET", "/api/state", Value::Null)?;
+            let s = &v["settings"];
+            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": s["night"], "nearby": v["nearby"]["on"], "phone": v["door"], "name": v["nearby"]["name"]});
+            let show = |k: &str| match (k, &all[k]) {
+                ("limit", v) if v == 0 => "off".into(),
+                ("limit", v) => format!("{}/s", size(v.as_u64().unwrap_or(0))),
+                ("quality", v) if v == 0 => "best".into(),
+                (_, Value::Bool(b)) => if *b { "on".into() } else { "off".to_string() },
+                (_, Value::Null) => "off".into(),
+                (_, Value::String(s)) => s.clone(),
+                (_, v) => v.to_string(),
+            };
+            let keys = ["dir", "at-once", "limit", "quality", "subs", "night", "nearby", "phone", "name"];
+            say(all.clone(), keys.iter().filter(|k| what.first().is_none_or(|w| w == *k)).map(|k| format!("{k:<8} {}", show(k))).collect::<Vec<_>>().join("\n"));
+        }
+    }
+    Ok(())
+}
