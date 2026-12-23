@@ -85,7 +85,7 @@ dialog::backdrop { background: #0007 }
 @media (max-width: 560px) { .field { grid-template-columns: 1fr } .field > input { width: 100% } }
 .field input, .field select { height: var(--control); padding: 0 var(--s2); border: 0; border-radius: var(--r-md); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); width: 100% }
 .field input:focus-visible { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft) }
-[dir=rtl] #dir { direction: ltr } [dir=rtl] :is(.meta span, .name) { unicode-bidi: plaintext; text-align: right } [dir=rtl] .bar { direction: ltr; transform: scaleX(-1) } #lang, #hours input { width: auto; color: inherit; font: inherit } #hours { margin-top: var(--s2); color: var(--ink-3) } #hours input { padding: 4px 8px; border: 0; border-radius: var(--r-md); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--ink) } #lang option { background: var(--raised) } form.add .seg { align-self: center } small { color: var(--ink-3); font-size: var(--text-xs) }
+[dir=rtl] #dir { direction: ltr } [dir=rtl] :is(.meta span, .name) { unicode-bidi: plaintext; text-align: right } [dir=rtl] .bar { direction: ltr; transform: scaleX(-1) } #lang, #hours input { width: auto; color: inherit; font: inherit } #hours { margin-top: var(--s2); color: var(--ink-3) } #hours input { padding: 4px 8px; border: 0; border-radius: var(--r-md); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--ink) } #days { display: flex; gap: 4px; margin-top: var(--s2) } #days button { width: 30px; height: 30px; border-radius: 50%; color: var(--ink-3); font-size: var(--text-xs); box-shadow: inset 0 0 0 1px var(--line-2) } #days button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); box-shadow: none } #lang option { background: var(--raised) } form.add .seg { align-self: center } small { color: var(--ink-3); font-size: var(--text-xs) }
 .seg { display: inline-flex; max-width: 100%; padding: 2px; border-radius: var(--r-md); background: var(--press); width: max-content }
 .seg button { height: calc(var(--control) - 4px); padding: 0 var(--s3); border-radius: calc(var(--r-md) - 2px); color: var(--ink-2); font-size: var(--text-sm) }
 .seg [aria-pressed=true] { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 1px 2px #0002 }
@@ -137,7 +137,7 @@ dialog::backdrop { background: #0007 }
   <label class="field" data-pc><span>Save downloads to</span><input id="dir" spellcheck="false"></label>
   <div class="field" data-pc><span>Downloads at the same time</span><div class="seg" id="atonce"></div></div>
   <div class="field" data-pc><span>Speed limit <small>MB per second</small></span><div class="seg" id="limit"></div></div>
-  <div class="field" data-pc><span>Start new downloads</span><div class="seg" id="night"></div><div id="hours" hidden><input type="time" aria-label="From"> – <input type="time" aria-label="To"></div></div>
+  <div class="field" data-pc><span>Start new downloads</span><div class="seg" id="night"></div><div id="hours" hidden><input type="time" aria-label="From"> – <input type="time" aria-label="To"><div id="days"></div></div></div>
   <div class="field" data-pc><span>A folder for each kind of file</span><div class="seg" id="sort"></div></div>
   <div class="field" data-pc><span>Unpack archives</span><div class="seg" id="unpack"></div></div>
   <div class="field" id="rest" data-pc><span>When everything is done</span><div class="seg" id="after"></div></div>
@@ -218,7 +218,7 @@ function meta(i) {
   if (i.state === 'active') {
     if (!i.total && !i.done) add(i.stage ? T(i.stage) : T('Starting'));
     else { add(i.total ? T('{0} of {1}', size(i.done), size(i.total)) : size(i.done)); add(i.bytes_per_second && size(i.bytes_per_second) + '/s'); add(i.seconds_left != null && i.bytes_per_second > 1000 && T('{0} left', span(i.seconds_left))) }
-  } else if (i.state === 'waiting') add(state.asleep && !i.now ? T('Starts at {0}', hourly(state.settings.hours.split('-')[0])) : T('Waiting'));
+  } else if (i.state === 'waiting') add(state.asleep && !i.now ? T('Starts at {0}', nextUp()) : T('Waiting'));
   else if (i.state === 'paused') add(T('Paused') + (i.total ? ` · ${Math.floor((i.done || 0) / i.total * 100)}%` : ''));
   else if (i.state === 'failed') add(i.error || T('Failed'), 'bad');
   else {
@@ -606,7 +606,17 @@ for (const [k, list] of [['quality', [[0, 'Best'], [2160, '4K'], [1080, '1080p']
 for (const [v, t] of [['', 'Stay on'], ['sleep', 'Sleep'], ['off', 'Shut down']]) { const b = el('button', { textContent: t, onclick: () => api('settings', { after: v }).then(poll).then(once) }); b.dataset.v = v; $('#after').append(b) } $('#rest').hidden = !!window.droid;
 const hourly = t => new Date('2026-01-01T' + t.trim().padStart(5, '0')).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 $('#hours').onchange = () => { const h = [...document.querySelectorAll('#hours input')].map(i => i.value); if (h[0] && h[1] && h[0] !== h[1]) api('settings', { hours: h.join('-'), zone: new Date().getTimezoneOffset() }).then(poll) };
-const once = () => { $('#hours').hidden = !state.settings.night; if (!$('#hours').contains(document.activeElement)) (state.settings.hours || '01:00-06:00').split('-').forEach((t, n) => document.querySelectorAll('#hours input')[n].value = t);  document.querySelectorAll('#after button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.after || ''))); [['#atonce', 'at_once'], ['#limit', 'limit'], ['#quality', 'quality'], ['#subs', 'subs'], ['#night', 'night'], ['#sort', 'sort'], ['#unpack', 'unpack']].forEach(([s, k]) => document.querySelectorAll(s + ' button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === +(state.settings[k] || 0)))) };
+// When the next hours begin; with the day, if that is not simply tonight.
+const nextUp = () => {
+  const [h, m] = state.settings.hours.split('-')[0].split(':').map(Number), days = state.settings.days || '1234567', now = new Date();
+  for (let n = 0; n < 8; n++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + n, h, m), day = d.getDay() || 7;
+    if (d > now && days.includes(day)) return (days.length < 7 && n ? weekday(day, true) + ' ' : '') + hourly(state.settings.hours.split('-')[0]);
+  }
+};
+const weekday = (d, long) => new Date(Date.UTC(2024, 0, d)).toLocaleDateString(document.documentElement.lang || undefined, { weekday: long ? 'long' : 'narrow', timeZone: 'UTC' }); // 1 January 2024 was a Monday
+for (let d = 1; d < 8; d++) { const b = el('button', { type: 'button', onclick: () => { const on = new Set(state.settings.days || '1234567'); on.has('' + d) ? on.delete('' + d) : on.add('' + d); if (on.size) api('settings', { days: [...on].join(''), zone: new Date().getTimezoneOffset() }).then(poll).then(once) } }); $('#days').append(b) }
+const once = () => { [...$('#days').children].forEach((b, n) => { b.textContent = weekday(n + 1); b.title = weekday(n + 1, true); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', (state.settings.days || '1234567').includes(n + 1)) }); $('#hours').hidden = !state.settings.night; if (!$('#hours').contains(document.activeElement)) (state.settings.hours || '01:00-06:00').split('-').forEach((t, n) => document.querySelectorAll('#hours input')[n].value = t);  document.querySelectorAll('#after button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.after || ''))); [['#atonce', 'at_once'], ['#limit', 'limit'], ['#quality', 'quality'], ['#subs', 'subs'], ['#night', 'night'], ['#sort', 'sort'], ['#unpack', 'unpack']].forEach(([s, k]) => document.querySelectorAll(s + ' button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === +(state.settings[k] || 0)))) };
 $('#phone .seg').onclick = e => e.target.matches('button') && api('phone', { on: e.target === $('#phone .seg').lastChild }).then(poll, e => note(e.message));
 $('#gear').onclick = () => { $('#dir').value = state.settings.dir || ''; once(); $('#settings').showModal() };
 $('#dir').onchange = () => api('settings', { dir: $('#dir').value }).then(() => { note(T('Saved')); poll() }, e => { note(e.message); $('#dir').value = state.settings.dir });

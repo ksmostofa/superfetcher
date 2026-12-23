@@ -146,7 +146,14 @@ fn at_night_only_what_cannot_wait_starts() {
     app.wait(1, "done");
     assert_eq!(app.wait(0, "waiting")["state"], "waiting");
     // Two in the morning.
-    app.call("POST", "/api/settings", json!({"zone": if hour > 16 { hour - 26 } else { hour - 2 } * 60}));
+    let zone = if hour > 16 { hour - 26 } else { hour - 2 } * 60;
+    let minutes = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 60) as i64 - zone;
+    let today = (minutes / 1440 + 3) % 7 + 1; // Monday is 1
+    // But not on this day.
+    app.call("POST", "/api/settings", json!({"zone": zone, "days": "1234567".replace(&today.to_string(), "")}));
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(app.wait(0, "waiting")["state"], "waiting");
+    app.call("POST", "/api/settings", json!({"days": today.to_string()}));
     app.wait(0, "done");
     drop(app);
     let _ = fs::remove_dir_all(dir);

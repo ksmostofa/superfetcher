@@ -27,7 +27,7 @@ Speed is on [another page](../README.md#speed), measured.
 | A folder for each kind of file | yes | yes | ? | yes | yes | yes |
 | Gets some files out of a ZIP without the rest | yes | ? | ? | ? | yes | ? |
 | Unpacks archives | yes | ? | ? | ? | ? | yes |
-| Downloads only at certain hours | any hours | any schedule | any schedule | any schedule for speeds | any schedule | yes |
+| Downloads only at certain hours | any hours and days | any schedule | any schedule | any schedule for speeds | any schedule | yes |
 | Sleep or shut down when done | yes | yes | yes | yes | yes | with an add-on |
 | Browser button | yes, not in the stores yet | yes | yes | yes | yes | yes |
 | Command line | everything | starting downloads | no | ? | yes | yes |
@@ -55,6 +55,6 @@ Speed is on [another page](../README.md#speed), measured.
 - An iPhone app: LocalSend and Feem. With us an iPhone scans a code and uses its browser.
 - ED2K links: Rayburst.
 - Paid "debrid" accounts and solving captchas on file hosts: JDownloader and MDM, in part. We are not planning it.
-- Days in the schedule, statistics, themes that look like Windows 7, screen reader tests: MDM.
+- Statistics, themes that look like Windows 7, screen reader tests: MDM.
 - Being in the app stores and the browser stores. We are not there yet.
 - Our window is a page in your own browser, which is why the program is so small. The first video or photo page fetches yt-dlp or gallery-dl, free programs that know the sites.

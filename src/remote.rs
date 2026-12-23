@@ -28,7 +28,7 @@ These work on the list in the app. It starts in the background if it is not open
   superfetcher set                 show the settings
   superfetcher set KEY VALUE       change one: dir, at-once, limit, quality, subs,
                                    night, sort, unpack, after, nearby, phone, name,
-                                   night takes hours too, like 23:00-07:30;
+                                   night takes hours and days too, like 'mon-fri 23:00-07:30';
                                    aria2 (lets AriaNg and buttons made for aria2 in)
   superfetcher answer yes|no       to someone nearby (--always: also from now on)
 
@@ -240,7 +240,14 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                             let z = String::from_utf8(o.stdout).ok()?.trim().parse::<i64>().ok()?;
                             Some(-(z / 100 * 60 + z % 100))
                         });
-                        let mut b = match app::hours(v) { Some(_) => json!({"night": true, "hours": v}), None => json!({"night": on(v)?}) };
+                        // "mon-fri 23:00-07:30", or either half of it
+                        let v: &str = v;
+                        let (d, h) = match v.trim().rsplit_once(' ') { Some((d, h)) => (Some(d), Some(h)), None if app::hours(v).is_some() => (None, Some(v)), None if app::days(v).is_some() => (Some(v), None), None => (None, None) };
+                        let mut b = match (d.map(app::days), h.map(app::hours)) {
+                            (None, None) => json!({"night": on(v)?}),
+                            (Some(None), _) | (_, Some(None)) => return fail(USAGE, "Say on, off, or like 23:00-07:30, or mon-fri 23:00-07:30"),
+                            (d, _) => json!({"night": true, "days": d.flatten(), "hours": h}),
+                        };
                         if let Some(z) = zone { b["zone"] = z.into() }
                         call("POST", "/api/settings", b)?
                     }
@@ -256,7 +263,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             }
             let v = call("GET", "/api/state", Value::Null)?;
             let s = &v["settings"];
-            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": if s["night"] == true { s["hours"].clone() } else { false.into() }, "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "name": v["nearby"]["name"]});
+            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": if s["night"] == true { s["hours"].clone() } else { false.into() }, "days": s["days"], "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "name": v["nearby"]["name"]});
             let show = |k: &str| match (k, &all[k]) {
                 ("limit", v) if v == 0 => "off".into(),
                 ("limit", v) => format!("{}/s", size(v.as_u64().unwrap_or(0))),

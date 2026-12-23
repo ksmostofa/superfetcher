@@ -84,8 +84,8 @@ impl Queue {
     }
     /// Holding new downloads back until their hours, by the clock of whoever turned this on.
     fn asleep(&self) -> bool {
-        let minute = (now() as i64 / 60 - self.settings["zone"].as_i64().unwrap_or(0)).rem_euclid(1440);
-        self.settings["night"] == true && !self.settings["hours"].as_str().and_then(hours).is_none_or(|h| within(h, minute))
+        let minute = now() as i64 / 60 - self.settings["zone"].as_i64().unwrap_or(0);
+        self.settings["night"] == true && !self.settings["hours"].as_str().and_then(hours).is_none_or(|h| within(h, self.settings["days"].as_str().unwrap_or(ALL), minute))
     }
     /// Splits the total speed limit between the downloads that are running.
     pub fn share_limit(&mut self) {
@@ -162,8 +162,8 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     items.retain(|i| i["to"] != "your phone");
     let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "follow": []});
-    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "sort", "unpack", "zone", "aria2", "follow"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "days": ALL, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "follow": []});
+    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "days", "sort", "unpack", "zone", "aria2", "follow"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
@@ -739,6 +739,9 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             if let Some((a, b)) = body["hours"].as_str().and_then(hours) {
                 g.settings["hours"] = format!("{:02}:{:02}-{:02}:{:02}", a / 60, a % 60, b / 60, b % 60).into();
             }
+            if let Some(d) = body["days"].as_str().and_then(days) {
+                g.settings["days"] = d.into();
+            }
             if let Some(z) = body["zone"].as_i64().filter(|z| z.abs() <= 14 * 60) {
                 g.settings["zone"] = z.into();
             }
@@ -944,9 +947,29 @@ pub fn hours(s: &str) -> Option<(i64, i64)> {
     let (a, b) = s.split_once('-')?;
     Some((one(a)?, one(b)?)).filter(|(a, b)| a != b)
 }
-/// Such hours may go over midnight.
-fn within((a, b): (i64, i64), minute: i64) -> bool {
-    if a < b { (a..b).contains(&minute) } else { minute >= a || minute < b }
+/// Monday is 1.
+const ALL: &str = "1234567";
+/// "mon-fri", "sat,sun" or "67" as the numbers of the days.
+pub fn days(s: &str) -> Option<String> {
+    let s = s.trim().to_lowercase();
+    if !s.is_empty() && s.bytes().all(|c| (b'1'..=b'7').contains(&c)) {
+        return Some(ALL.chars().filter(|c| s.contains(*c)).collect());
+    }
+    let one = |t: &str| ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].iter().position(|d| t.trim().starts_with(d));
+    let mut on = [false; 7];
+    for part in s.split(',') {
+        let (a, b) = part.split_once('-').unwrap_or((part, part));
+        let (mut a, b) = (one(a)?, one(b)?);
+        on[b] = true;
+        while a != b { on[a] = true; a = (a + 1) % 7 } // fri-mon goes over the weekend
+    }
+    Some(ALL.chars().zip(on).filter(|d| d.1).map(|d| d.0).collect())
+}
+/// Such hours may go over midnight, and then belong to the day they begin on.
+fn within((a, b): (i64, i64), days: &str, minute: i64) -> bool {
+    let (day, m) = (minute.div_euclid(1440), minute.rem_euclid(1440));
+    let on = |day: i64| days.contains(char::from(b'1' + (day + 3).rem_euclid(7) as u8)); // 1 January 1970 was a Thursday
+    if a < b { on(day) && (a..b).contains(&m) } else { on(day) && m >= a || on(day - 1) && m < b }
 }
 
 #[cfg(test)]
@@ -955,6 +978,12 @@ fn knows_its_hours() {
     assert_eq!(hours("23:00-07:30"), Some((1380, 450)));
     assert_eq!(hours("1-6"), Some((60, 360)));
     assert!(hours("25-6").is_none() && hours("6-6").is_none() && hours("off").is_none());
-    assert!(within((1380, 450), 0) && within((1380, 450), 1400) && !within((1380, 450), 450));
-    assert!(within((60, 360), 60) && !within((60, 360), 360));
+    assert!(within((1380, 450), ALL, 0) && within((1380, 450), ALL, 1400) && !within((1380, 450), ALL, 450));
+    assert!(within((60, 360), ALL, 60) && !within((60, 360), ALL, 360));
+    assert_eq!(["mon-fri", "Sunday, sat", "fri-mon", "31", "tue"].map(|d| days(d).unwrap()), ["12345", "67", "1567", "13", "2"]);
+    assert!(days("").is_none() && days("8").is_none() && days("night").is_none());
+    let friday = 1440; // 2 January 1970
+    assert!(within((60, 360), "5", friday + 60) && !within((60, 360), "4", friday + 60));
+    // Thursday's night goes on into Friday morning.
+    assert!(within((1380, 450), "4", friday + 10) && !within((1380, 450), "5", friday + 10) && within((1380, 450), "5", friday + 1390));
 }
