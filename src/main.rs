@@ -686,6 +686,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                 let (tag, sum) = (tag.clone(), sum.clone());
                 thread::spawn(move || {
                     let (boot, mut safe, mut synced) = (boot(), job.done(), Instant::now());
+                    let (start, had, mut took) = (Instant::now(), safe.total(), 0.);
                     loop {
                         let begun = Instant::now();
                         while begun.elapsed() < Duration::from_millis(250) && !over.load(SeqCst) {
@@ -696,8 +697,16 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                         // A finished file needs no notes. Otherwise data reaches the disk before the
                         // note that calls it safe, so a power cut cannot leave false claims.
                         if done.total() < size {
-                            if (last || synced.elapsed() > Duration::from_secs(3)) && file.sync_data().is_ok() {
-                                (safe, synced) = (done.clone(), Instant::now());
+                            // Waiting for the disk may take a while. Not when we are nearly there: a program
+                            // cannot end before the disk is done, even if nobody needs the notes any more.
+                            let speed = (done.total() - had) as f64 / start.elapsed().as_secs_f64();
+                            let near = (size - done.total()) as f64 / speed.max(1.) < f64::max(1., took * 3.);
+                            if last || synced.elapsed() > Duration::from_secs(3) && !near {
+                                let asked = Instant::now();
+                                if file.sync_data().is_ok() {
+                                    took = asked.elapsed().as_secs_f64();
+                                    (safe, synced) = (done.clone(), Instant::now());
+                                }
                             }
                             let v = json!({"size": size, "tag": tag, "sha256": sum, "done": safe.0, "written": done.0, "boot": boot});
                             let new = notes.with_extension("new");

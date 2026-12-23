@@ -80,6 +80,8 @@ struct State {
     peak: f64,
     /// Seconds from asking to the first byte: the best seen so far, or 0. Use `wait()`.
     delay: f64,
+    /// The same, of the latest request.
+    late: f64,
     /// The smallest piece to hand out.
     least: u64,
     /// Trying out extra connections: keep their pieces short in case they are not kept.
@@ -137,7 +139,7 @@ impl Job {
             // trip, the slower each connection gets going, and the more of them it takes.
             // On short ones more only gets in the way of a video call. The tuner and past lessons adjust it.
             target: lesson.map_or(if small { 12 } else if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(least).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, capped: false, settled: false, delay: trip, least, eager: true, ceiling: max,
-            next: 0, moved: now, busy: now, fatal: None, boss: None,
+            next: 0, late: 0., moved: now, busy: now, fatal: None, boss: None,
         };
         Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
     }
@@ -226,9 +228,14 @@ impl Job {
                 // a small file is over by then.
                 if look && begun.elapsed().as_secs_f64() > (s.wait() * 4.).max(0.1) {
                     look = false;
-                    if s.wait() < 0.05 && s.active.get(&0).is_some_and(|a| a.pos - a.from < 160_000) {
-                        s.capped = true;
-                        s.spread();
+                    if s.active.get(&0).is_some_and(|a| a.pos - a.from < 160_000) {
+                        // On a slow line the answers are slow as well; here only the bytes are.
+                        let prompt = s.wait() < 0.05 && s.late < s.wait() * 2.5 && s.active.values().filter(|a| a.pos > a.from).count() * 2 > s.active.len();
+                        s.even();
+                        if prompt {
+                            s.capped = true;
+                            s.spread();
+                        }
                     }
                 }
                 tuner.step(&mut s, self.size);
@@ -278,6 +285,7 @@ impl Job {
         {
             let mut s = self.s.lock().unwrap();
             let took = asked.elapsed().as_secs_f64().max(0.005);
+            s.late = took;
             s.delay = if s.delay > 0. { s.delay.min(took) } else { took };
         }
         match o.res.status().as_u16() {
@@ -518,6 +526,19 @@ impl State {
         id
     }
 
+    /// The first connection asked before anyone knew how small the file is. If it is no
+    /// faster than the others, what it has too much goes to somebody else.
+    fn even(&mut self) {
+        let mut left: Vec<u64> = self.active.values().map(|a| a.end - a.pos).collect();
+        left.sort_unstable();
+        let usual = left[left.len() / 2].max(64 << 10);
+        if let Some(a) = self.active.get_mut(&0) && a.end - a.pos > usual + usual / 2 {
+            self.todo.push((a.pos + usual, a.end));
+            a.end = a.pos + usual;
+            self.todo.sort_by(|x, y| y.cmp(x));
+        }
+    }
+
     /// Twice the connections, now: everyone hands over half of what they have left.
     fn spread(&mut self) {
         self.target = (self.target * 2).min(16).max(self.target).min(self.ceiling);
@@ -566,7 +587,8 @@ impl State {
             // The first bytes come in a burst, which says nothing about speed yet.
             let speed = self.active.values().map(|a| a.speed() * (a.start.elapsed().as_secs_f64().max(0.05) / self.wait()).min(1.)).fold(0., f64::max);
             let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
-            let short = (speed * self.wait() * 5.) as u64;
+            // Where each connection has its own limit, the last little bit goes to as many as possible.
+            let short = if self.capped && waiting < 1 << 20 { 0 } else { (speed * self.wait() * 5.) as u64 };
             let len = (waiting * 3 / (4 * self.target.max(1) as u64)).max(short).clamp(self.least, MAX_PIECE);
             // Few connections and little left: an equal share each, and nobody has to ask twice.
             let len = if self.ceiling <= 6 { len.max(waiting.div_ceil(self.ceiling as u64).min(1 << 20)) } else { len };
@@ -585,7 +607,9 @@ impl State {
         }
         // Silent for several round trips: most likely a lost packet, which can take a
         // connection seconds to get over. A small rest is quicker fetched again.
-        let quiet = Duration::from_secs_f64((self.wait() * 3.).max(0.15));
+        // On a slow line shared by many, silence only means that others are being served.
+        let each = self.recent / self.active.len().max(1) as f64;
+        let quiet = Duration::from_secs_f64((self.wait() * 3.).max(0.15).max((32768. / each.max(1.)).min(0.5)));
         let rest = 2 * self.least;
         let silent = |a: &Active| a.moved.elapsed() > quiet;
         let stuck = self.active.iter().find(|(id, a)| {
