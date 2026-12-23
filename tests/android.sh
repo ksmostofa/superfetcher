@@ -30,8 +30,8 @@ if [ -n "${SUPERFETCHER:-}" ]; then
   api state | python3 -c "import json,sys; print('the phone calls itself', json.load(sys.stdin)['nearby']['name'])"
 fi
 # A picture shared from the gallery: the app asks who gets it
-adb push screen1.png /sdcard/Pictures/holiday.png; adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/holiday.png >/dev/null; sleep 3
+adb push screen1.png /sdcard/Pictures/holiday.png; adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null; sleep 3
 pic=$(adb shell content query --uri content://media/external/images/media --projection _id | tr -d '\r' | sed -n 's/.*_id=//p' | tail -1)
-[ -z "$pic" ] || { adb shell am start -W -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM "content://media/external/images/media/$pic" --grant-read-uri-permission -n dev.superfetcher/.Main; sleep 4; adb exec-out screencap -p > screen5.png; }
+[ -n "$pic" ]; adb shell am start -W -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM "content://media/external/images/media/$pic" --grant-read-uri-permission -n dev.superfetcher/.Main; sleep 4; adb exec-out screencap -p > screen5.png
 # Closed and opened again: the list is still there.
 adb shell am force-stop dev.superfetcher; adb shell am start -W -n dev.superfetcher/.Main; sleep 5; adb exec-out screencap -p > screen3.png

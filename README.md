@@ -166,7 +166,7 @@ That result is treated as a guess. It is accepted only if the whole file matches
 - No uploads. No iPhone app yet, and no videos in the Android app.
 - Torrents are shared while they download and stop when done; it does not keep seeding.
 - The browser button is not in the browser stores yet, so it is loaded by hand once.
-- Young software: version 0.1.0.
+- Young software: version 0.2.0.
 
 ## Contributing
 
