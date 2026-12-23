@@ -16,7 +16,8 @@ share "$d/Big é.mp4"
 t=$(date +%s%N); "$me" -q -d "$d/in" "$url"; t=$((($(date +%s%N) - t) / 1000000))
 cmp "$d/Big é.mp4" "$d/in/Big é.mp4" && ok "one file, 200 MB in $t ms"
 sleep .3; grep -q '"taken"' "$d/log" && ok "the sender knows"
-"$me" -q -d "$d/in" "${url%?}x" 2>/dev/null && bad "a wrong key" || ok "a wrong key gets nothing"
+key=${url#*#}; c=A; [ "${key%"${key#?}"}" = A ] && c=B # not the last letter: most of that one is padding
+"$me" -q -d "$d/in" "${url%#*}#$c${key#?}" 2>/dev/null && bad "a wrong key" || ok "a wrong key gets nothing"
 curl -s "$SUPERFETCHER_RELAY/get/$(basename "${url%#*}")/0.0" | head -c 5000000 > "$d/seen"; ! cmp -s -n 100000 "$d/seen" "$d/Big é.mp4" && ok "the relay sees only noise"
 
 rm "$d/in/"*; "$me" -q --limit 60M -d "$d/in" "$url" & g=$!; sleep 2.5; kill -9 $g; wait $g 2>/dev/null || :

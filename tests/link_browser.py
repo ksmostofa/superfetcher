@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A link, opened in real browsers with nothing installed: one file, a folder, a message.
   python3 tests/link_browser.py PATH/TO/workerd|live chrome|firefox|safari..."""
-import json, os, pathlib, subprocess, sys, tempfile, time, zipfile
+import json, os, pathlib, shutil, subprocess, sys, tempfile, time, zipfile
 from selenium import webdriver
 root = pathlib.Path(__file__).resolve().parent.parent
 me = next(p for p in (root / 'target/quick/superfetcher', root / 'target/quick/superfetcher.exe') if p.exists())
@@ -48,6 +48,8 @@ def main():
         for name in sys.argv[2:]:
             to = pathlib.Path.home() / 'Downloads' if name == 'safari' else home / name
             to.mkdir(exist_ok=True)
+            if os.environ.get('GITHUB_ACTIONS'):  # from an earlier run; never in somebody's own folder
+                for old in (*to.glob('Big*'), *to.glob('Trip*'), *to.glob('out')): shutil.rmtree(old) if old.is_dir() else old.unlink()
             b = browser(name, to)
             text = lambda i: (lambda e: e.text if e.is_displayed() else '')(b.find_element('id', i))
             whole = lambda f: f.exists() and not list(to.glob('*.part')) and not list(to.glob('*.crdownload')) and not list(to.glob('*.download')) and f

@@ -24,6 +24,9 @@ superfetcher race                            # race every downloader you have, o
 superfetcher send photos/ --to "Pixel 10"    # to a phone or computer nearby
 superfetcher send --text "a password"        # or just text
 superfetcher receive                         # get files from one
+superfetcher link holiday.mp4                # a link that opens in any browser, anywhere
+superfetcher follow https://example.com/feed # get whatever is new from now on
+superfetcher --grab --only "*.pdf" https://example.com/papers
 superfetcher add https://example.com/a.zip   # put it in the app's list; also list, pause, set...
 superfetcher app                             # open the app
 superfetcher setup                           # add it to your app menu and browser
@@ -40,6 +43,12 @@ superfetcher mcp                             # give an AI agent all of this
 - **Out of your way.** A queue, a speed limit you can change at any time, downloads at night, and proxies.
 - **Your phone too.** On Android, share any link to the app. Or, on any phone, turn on *Use on your phone* on your computer, scan the code, and add links or save finished files over your own Wi-Fi.
 - **Sends to the next room.** Files, folders and text, to any device with Superfetcher or [LocalSend](https://localsend.org) open on the same network. It also speaks Quick Share, which Android has built in: this computer shows up in the phone's own share menu. (Checked against rquickshare, not yet with a real phone.) A phone with neither scans a code and uses its browser. Between two Superfetchers a broken transfer goes on where it stopped, even after a crash.
+- **Sends to anyone, with a link.** It opens in any browser, with nothing installed, while your app is open. The files go straight from your computer through [a small relay](link/) that keeps nothing and cannot read them: the key is in the part of the link that browsers never send. No account, no size limit; the free relay we run has a daily limit for everybody together, and you can run your own.
+- **Every file of a page, and what comes next.** `--grab` takes all files a page links to. `follow` watches a podcast, a torrent feed, a channel or a page, and gets what is new.
+- **Streams.** Saves HLS streams by itself, also live ones until they end.
+- **Tidy, if you like.** A folder for each kind of file, archives unpacked, and sleep or shut down when everything is done.
+- **Speaks 19 languages.** Translated by a machine: corrections are welcome.
+- **Fits what you use.** Programs and buttons made for aria2 work with it after `superfetcher set aria2 on`.
 - **Fetches only the difference.** For ZIP-based files (`.zip`, `.whl`, `.jar`, `.apk` and others) it finds the parts an older version on your disk already has. [How that works](#how-updates-work).
 - **Checks what it gets.** It looks up SHA-256 checksums from GitHub, PyPI, Hugging Face, response headers and checksum files. A wrong file is never kept.
 - **Doesn't give up.** It resumes after a crash or lost Wi-Fi, replaces connections that stall, and backs off when a server is busy. Expired link? Paste the new one and it continues.
@@ -103,7 +112,7 @@ That result is treated as a guess. It is accepted only if the whole file matches
 
 - Files packed as one block (`.tar.gz`, `.tar.zst`, most Linux packages) are downloaded in full.
 - ZIPs over 4 GB are downloaded in full.
-- No links for people who are far away yet: sending works on the same network. No iPhone app yet, and no videos in the Android app.
+- A link works only while the computer that shares it is on. No iPhone app yet, and no videos in the Android app.
 - Torrents are shared while they download and stop when done; it does not keep seeding.
 - The browser button is not in the browser stores yet, so it is loaded by hand once.
 - Young software: version @VERSION@.
