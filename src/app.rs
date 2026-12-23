@@ -3,7 +3,7 @@
 //! Every download is this same program run with --json, so a crash in one
 //! cannot touch the others, and closing a child's stdin asks it to pause.
 //! The server listens on this computer only and requires a random token.
-use crate::{index::data_dir, util::*};
+use crate::{index::data_dir, nearby::Transfer, swap, util::*};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -12,7 +12,7 @@ use std::{
     net::{Ipv4Addr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering::SeqCst}},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -24,22 +24,27 @@ const ICON: &str = include_str!("../ui/icon.svg");
 /// Inter, latin subset. SIL Open Font License, see ui/inter-license.txt.
 const FONT: &[u8] = include_bytes!("../ui/inter.woff2");
 
-struct Queue {
+pub struct Queue {
     /// Newest last. Each item is the JSON the page shows.
-    items: Vec<Value>,
+    pub items: Vec<Value>,
     running: HashMap<u64, Child>,
-    settings: Value,
-    next: u64,
+    pub settings: Value,
+    pub next: u64,
     file: PathBuf,
     /// While phones are allowed: the address they use and their own key.
     phone: Option<(String, String)>,
     /// One-time keys for fetching a finished file: (key, path).
     tickets: Vec<(String, PathBuf)>,
+    /// Devices nearby, while that is on, and what goes between us.
+    pub near: Option<swap::Near>,
+    pub moving: HashMap<u64, Arc<Transfer>>,
+    pub outs: HashMap<u64, swap::Out>,
+    pub staged: HashMap<String, Arc<AtomicU64>>,
 }
 
-type Shared = Arc<Mutex<Queue>>;
+pub type Shared = Arc<Mutex<Queue>>;
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -59,10 +64,10 @@ pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 impl Queue {
-    fn save(&self) {
+    pub fn save(&self) {
         let _ = write_private(&self.file, &json!({"items": self.items, "settings": self.settings, "next": self.next}).to_string());
     }
-    fn item(&mut self, id: u64) -> Option<&mut Value> {
+    pub fn item(&mut self, id: u64) -> Option<&mut Value> {
         self.items.iter_mut().find(|i| i["id"] == id)
     }
     /// Holding new downloads back until the night: from one to six, by the clock of whoever turned this on.
@@ -136,18 +141,31 @@ pub fn run(args: &[String]) -> Res<()> {
     for i in &mut items {
         if i["state"] == "active" {
             i["state"] = "waiting".into(); // we were interrupted: carry on
+            if i["url"] == "" {
+                i["state"] = "failed".into(); // but nobody waits for this one any more
+                i["error"] = "Stopped when Superfetcher closed".into();
+            }
         }
     }
+    items.retain(|i| i["to"] != "your phone");
     let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "zone": 0});
-    for k in ["dir", "at_once", "limit", "quality", "subs", "night", "zone"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "zone": 0, "nearby": false, "known": {}, "name": null});
+    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "zone"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
     }
     let q: Shared = Arc::new(Mutex::new(Queue {
         items, running: HashMap::new(), settings, next: saved["next"].as_u64().unwrap_or(1), file, phone: None, tickets: vec![],
+        near: None, moving: HashMap::new(), outs: HashMap::new(), staged: HashMap::new(),
     }));
+    if let Some(b) = swap::outbox() {
+        let _ = fs::remove_dir_all(b); // left from last time
+    }
+    if q.lock().unwrap().settings["nearby"] == true {
+        let q = q.clone();
+        thread::spawn(move || swap::turn(&q, true));
+    }
 
     let q2 = q.clone();
     thread::spawn(move || {
@@ -187,14 +205,16 @@ fn fits(u: &str) -> bool {
     u.starts_with("https://") || u.starts_with("http://") || crate::torrent::is_magnet(u) || crate::ftp::is_ftp(u)
 }
 
+/// Calls the app if it is running.
+pub fn running(method: &str, path: &str, body: &Value) -> Option<Value> {
+    let v: Value = serde_json::from_str(&fs::read_to_string(data_dir()?.join("app.json")).ok()?).ok()?;
+    let r = call(v["port"].as_u64()? as u16, v["token"].as_str()?, method, path, &body.to_string())?;
+    serde_json::from_str(&r).ok()
+}
+
 /// Calls the running app, starting it first if needed.
 pub fn ask(method: &str, path: &str, body: &Value) -> Option<Value> {
-    let note = data_dir()?.join("app.json");
-    let once = || {
-        let v: Value = serde_json::from_str(&fs::read_to_string(&note).ok()?).ok()?;
-        let r = call(v["port"].as_u64()? as u16, v["token"].as_str()?, method, path, &body.to_string())?;
-        serde_json::from_str(&r).ok()
-    };
+    let once = || running(method, path, body);
     if let Some(v) = once() {
         return Some(v);
     }
@@ -325,8 +345,11 @@ pub fn key() -> Res<String> {
 fn allow_phones(q: &Shared) -> Res<()> {
     // Which address does this computer use on the network? Nothing is sent.
     let s = std::net::UdpSocket::bind("0.0.0.0:0")?;
-    s.connect("192.0.2.1:9").or_else(|_| fail(NETWORK, "Not connected to a network"))?;
-    let ip = s.local_addr()?.ip();
+    let ip = match s.connect("192.0.2.1:9").and_then(|_| s.local_addr()) {
+        Ok(a) => a.ip(),
+        // A network without internet, such as a hotspot on a train, is good enough.
+        Err(_) => crate::nearby::addresses().into_iter().find(|a| a.is_private()).ok_or(Fail { code: NETWORK, msg: "Not connected to a network".into() })?.into(),
+    };
     let l = TcpListener::bind((ip, 0))?;
     let at = l.local_addr()?.to_string();
     let token = key()?;
@@ -402,6 +425,17 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         (&c).write_all(head.as_bytes()).and_then(|_| (&c).write_all(body)).ok()
     };
     let send = |code: &str, kind: &str, body: &str| send_bytes(code, &format!("{kind}; charset=utf-8"), body.as_bytes());
+    // Files come in here. They are not kept in memory, and not limited.
+    if method == "POST" && auth && hosts.contains(&host) && (path.starts_with("/api/stage?") && !phone || path.starts_with("/api/put?")) {
+        let get = |k: &str| path.split(['?', '&']).find_map(|p| p.strip_prefix(k)?.strip_prefix('=')).map(percent_decode).unwrap_or_default();
+        r.set_limit(len as u64);
+        let _ = c.set_read_timeout(Some(Duration::from_secs(60)));
+        let ok = if phone || path.starts_with("/api/put?") { swap::put(q, &get("name"), &mut r, len as u64) } else { swap::stage(q, &get("key"), get("n").parse().ok()?, &mut r, len as u64) };
+        return match ok {
+            Some(()) => send("200 OK", "application/json", "{}"),
+            None => send("500 Error", "text/plain", "Not all of the file arrived"),
+        };
+    }
     if len > 1 << 20 {
         return send("413 Too Large", "text/plain", "");
     }
@@ -445,14 +479,15 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
     }
     match (method.as_str(), path.as_str()) {
         ("GET", "/api/state") => {
-            let g = q.lock().unwrap();
+            let mut g = q.lock().unwrap();
+            let near = if phone { Value::Null } else { swap::view(&mut g) };
             let shown: Vec<Value> = g.items.iter().map(|i| {
                 let mut i = i.clone();
                 i.as_object_mut().map(|o| o.remove("headers"));
                 i
             }).collect();
             let door = g.phone.as_ref().filter(|_| !phone).map(|p| format!("http://{}/#{}", p.0, p.1));
-            let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": g.settings, "asleep": g.asleep(), "version": env!("CARGO_PKG_VERSION")});
+            let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": g.settings, "asleep": g.asleep(), "nearby": near, "version": env!("CARGO_PKG_VERSION")});
             drop(g);
             send("200 OK", "application/json", &v.to_string())
         }
@@ -522,6 +557,18 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             }
             send("200 OK", "application/json", "{}")
         }
+        ("POST", "/api/nearby") => match swap::turn(q, body["on"] == true) {
+            Ok(()) => send("200 OK", "application/json", "{}"),
+            Err(f) => send("400 Bad Request", "text/plain", &f.msg),
+        },
+        ("POST", "/api/answer") => {
+            swap::answer(&mut q.lock().unwrap(), body["id"].as_u64().unwrap_or(0), body["yes"] == true, body["always"] == true);
+            send("200 OK", "application/json", "{}")
+        }
+        ("POST", "/api/send") => match swap::send(q, &body) {
+            Ok(id) => send("200 OK", "application/json", &json!({"id": id}).to_string()),
+            Err(f) => send("400 Bad Request", "text/plain", &f.msg),
+        },
         ("POST", "/api/settings") => {
             let mut g = q.lock().unwrap();
             if let Some(n) = body["at_once"].as_u64().filter(|n| (1..=10).contains(n)) {
@@ -568,6 +615,13 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             send("200 OK", "application/json", "{}")
         }
         ("POST", "/api/act") => {
+            let near = body["id"].as_u64().filter(|id| q.lock().unwrap().item(*id).is_some_and(|i| i["url"] == "" && i["state"] == "failed"));
+            if let Some(id) = near.filter(|_| body["action"] == "resume") {
+                return match swap::again(q, id) {
+                    Ok(()) => send("200 OK", "application/json", "{}"),
+                    Err(f) => send("400 Bad Request", "text/plain", &f.msg),
+                };
+            }
             act(&mut q.lock().unwrap(), body["id"].as_u64(), body["action"].as_str().unwrap_or(""));
             send("200 OK", "application/json", "{}")
         }
@@ -587,7 +641,15 @@ fn act(g: &mut Queue, id: Option<u64>, action: &str) {
             drop(c.stdin.take());
         }
     };
+    if g.item(id).is_some_and(|i| i["url"] == "") {
+        match action {
+            "pause" => { g.moving.get(&id).inspect(|t| t.stop.store(true, SeqCst)); }
+            "remove" => swap::drop_it(g, id),
+            _ => {}
+        }
+    }
     match (action, state.as_str()) {
+        ("pause" | "resume", _) if g.item(id).is_some_and(|i| i["url"] == "") => {}
         ("pause", "active" | "waiting") => {
             g.item(id).unwrap()["state"] = "paused".into();
             hush(g);
@@ -619,7 +681,7 @@ fn random(buf: &mut [u8]) -> Res<()> {
     aws_lc_rs::rand::fill(buf).or_else(|_| fail(DISK, "This computer gives no random numbers"))
 }
 
-fn notify(title: &str, text: &str) {
+pub fn notify(title: &str, text: &str) {
     if std::env::var_os("SUPERFETCHER_SILENT").is_some() {
         return;
     }

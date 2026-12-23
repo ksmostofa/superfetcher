@@ -32,4 +32,34 @@ t=$(date +%s%N); on a "$me" send -q "$d/a/Big film.mp4" --to b; t=$((($(date +%s
 same "$d/a/Big film.mp4" "$d/b/in/Big film-2.mp4" "sent again after a crash"
 [ $t -lt 11000 ] && ok "and it went on where it stopped: $t ms instead of 12600" || { echo "FAIL  it began again: $t ms"; exit 1; }
 [ "$(find "$d/b/in" -name '*.part' | wc -l)" = 0 ] && ok "nothing left lying around"
-ip netns exec a sh -c "ip route" >/dev/null
+
+# The same through the app: the page hands over the file, the other side is asked first
+kill %1; tc -n a qdisc del dev v0 root; rm -rf "$d"/b/in/*
+for n in a b; do on $n env SUPERFETCHER_DOWNLOADS="$d/$n/in" SUPERFETCHER_SILENT=1 "$me" app --no-open > "$d/$n/url" 2>"$d/$n/err" & done; sleep 1
+api() {  # device, path, data
+  n=$1; p=$2; shift 2; u=$(sed 's/#.*//' "$d/$n/url"); ip netns exec "$n" curl -sS --max-time 20 -H "X-Token: $(sed 's/.*#//' "$d/$n/url")" "$@" "${u}api/$p"
+}
+get() { python3 -c "import json,sys; s=json.load(sys.stdin); print($1)"; }
+api a nearby -d '{"on":true}' >/dev/null; api b nearby -d '{"on":true}' >/dev/null; sleep 2
+to=$(api a state | get 's["nearby"]["peers"][0]["id"]'); k=0123456789abcdef0123456789abcdef
+ask() { api a send -d "{\"to\":\"$to\",\"key\":\"$1\",\"files\":[{\"name\":\"Trip/Big film.mp4\",\"size\":300000000,\"modified\":0}]}" >/dev/null; api a "stage?key=$1&n=0" --data-binary "@$d/a/Big film.mp4" -H 'Expect:' >/dev/null & sleep 1.5; }
+ask $k
+[ "$(api b state | get 's["nearby"]["ask"]["what"]')" = "Big film.mp4" ] && ok "the other side is asked"
+[ -z "$(ls "$d/b/in")" ] && ok "nothing arrives before the yes"
+api b answer -d "{\"id\":$(api b state | get 's["nearby"]["ask"]["id"]'),\"yes\":true,\"always\":true}" >/dev/null; sleep 3
+same "$d/a/Big film.mp4" "$d/b/in/Trip/Big film.mp4" "sent from the page"
+[ "$(api a state | get 's["items"][0]["state"]+s["items"][0]["to"]')" = "doneDevice b" ] && ok "both lists say so"
+ask 1123456789abcdef0123456789abcdef; sleep 2
+same "$d/a/Big film.mp4" "$d/b/in/Trip/Big film-1.mp4" "a known device is not asked about again"
+[ -z "$(find "$d/a/home" -path '*outbox*' -type f)" ] && ok "the outbox is empty again"
+
+# A phone with only a browser, both ways
+api b phone -d '{"on":true}' >/dev/null; door=$(api b state | get 's["door"]'); at=${door%%#*}; key=${door##*#}
+head -c 5000000 /dev/urandom > "$d/a/IMG 1.heic"
+ip netns exec a curl -sS -H "X-Token: $key" --data-binary "@$d/a/IMG 1.heic" "${at}api/put?name=IMG%201.heic" >/dev/null
+same "$d/a/IMG 1.heic" "$d/b/in/IMG 1.heic" "a photo from a phone's browser"
+api b "stage?key=$k&n=0" --data-binary "@$d/a/IMG 1.heic" >/dev/null; api b send -d "{\"to\":\"web\",\"key\":\"$k\",\"files\":[{\"name\":\"For you.heic\"}]}" >/dev/null
+id=$(api b state | get '[i["id"] for i in s["items"] if i["name"]=="For you.heic"][0]')
+f=$(ip netns exec a curl -sS -H "X-Token: $key" -d "{\"id\":$id}" "${at}api/save" | get 's["at"]'); ip netns exec a curl -sS "${at%/}$f" -o "$d/a/got"
+same "$d/a/IMG 1.heic" "$d/a/got" "and a file to it"
+[ "$(ip netns exec a curl -sS -o /dev/null -w '%{http_code}' -H "X-Token: $key" -d '{"on":false}' "${at}api/nearby")" = 403 ] && ok "a phone cannot change settings"

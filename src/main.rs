@@ -10,6 +10,7 @@ mod nearby;
 mod net;
 mod race;
 mod share;
+mod swap;
 mod torrent;
 mod ui;
 mod util;

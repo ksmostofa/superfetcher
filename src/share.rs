@@ -64,11 +64,18 @@ fn parse(args: &[String]) -> Res<Opts> {
 }
 
 pub fn show(p: &Peer) -> Value {
-    json!({"name": p.name, "app": p.model, "kind": p.kind, "address": p.at.to_string(), "id": p.print})
+    json!({"name": p.name, "app": p.model, "kind": p.kind, "address": p.at.to_string(), "id": p.print, "https": p.https})
 }
 
 /// Only here to look and send: says no to whoever wants to give us something.
+/// If the app is open it has looked around already. Two of us calling out with
+/// the same name would only confuse the others.
 pub fn quiet_me(name: Option<&str>) -> Res<Arc<Me>> {
+    if let Some(v) = crate::app::running("GET", "/api/state", &Value::Null) && v["nearby"]["on"] == true {
+        let me = Me::hidden(name.or(v["nearby"]["name"].as_str()).unwrap_or("Superfetcher"))?;
+        v["nearby"]["peers"].as_array().into_iter().flatten().for_each(|p| me.introduce(p));
+        return Ok(me);
+    }
     Me::start(&name.map_or_else(device_name, String::from), Box::new(|_| None), Box::new(|_| {}))
 }
 
@@ -140,7 +147,7 @@ fn choose(me: &Arc<Me>) -> Res<Peer> {
 }
 
 /// Sends, and keeps `show` posted with (done, total).
-pub fn send(me: &Me, to: &Peer, what: &[PathBuf], pin: &str, t: Arc<Transfer>, mut show: impl FnMut(u64)) -> Res<usize> {
+pub fn send(me: &Me, to: &Peer, what: &[Going], pin: &str, t: Arc<Transfer>, mut show: impl FnMut(u64)) -> Res<usize> {
     thread::scope(|s| {
         let job = s.spawn(|| me.send(to, what, pin, &t));
         while !job.is_finished() {
@@ -178,7 +185,8 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             if o.what.is_empty() {
                 return fail(USAGE, HELP);
             }
-            let (count, total) = total(&o.what)?;
+            let files = gather(&o.what)?;
+            let (count, total) = (files.len(), files.iter().map(|f| f.size).sum::<u64>());
             let me = quiet_me(o.name.as_deref())?;
             let to = match &o.to {
                 Some(t) => pick(&me, t, Duration::from_secs(8))?,
@@ -190,7 +198,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             ui.say(&format!("Waiting for {} to say yes...", to.name));
             let t = Arc::new(Transfer { total, ..Default::default() });
             let mut begun: Option<Instant> = None;
-            let n = send(&me, &to, &o.what, &o.pin, t, |done| if done > 0 {
+            let n = send(&me, &to, &files, &o.pin, t, |done| if done > 0 {
                 begun.get_or_insert_with(Instant::now);
                 ui.progress(done, done, Some(total), 1);
             })?;

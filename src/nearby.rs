@@ -169,7 +169,7 @@ pub fn device_name() -> String {
 }
 
 /// This computer's own addresses on local networks.
-fn addresses() -> Vec<Ipv4Addr> {
+pub fn addresses() -> Vec<Ipv4Addr> {
     use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
     NetworkInterface::show().unwrap_or_default().into_iter().flat_map(|i| i.addr).filter_map(|a| match a {
         Addr::V4(a) if !a.ip.is_loopback() && !a.ip.is_unspecified() => Some(a.ip),
@@ -212,6 +212,24 @@ impl Me {
         me.listen();
         me.call();
         Ok(me)
+    }
+
+    /// Only to send: nobody can see or reach this one.
+    pub fn hidden(name: &str) -> Res<Arc<Me>> {
+        let (cert, key) = identity()?;
+        let print = print_of(&cert);
+        let tls = ServerConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().map_err(oops)?
+            .with_no_client_auth().with_single_cert(vec![cert], key.into()).map_err(oops)?;
+        Ok(Arc::new(Me { name: name.into(), port: PORT, print, tls: Arc::new(tls), peers: Mutex::default(), session: Mutex::default(),
+            asking: AtomicBool::new(false), open: AtomicBool::new(false), ask: Box::new(|_| None), tell: Box::new(|_| {}) }))
+    }
+
+    /// Somebody the running app has met.
+    pub fn introduce(&self, v: &Value) {
+        if let (Some(at), Some(text)) = (v["address"].as_str().and_then(|a| a.parse().ok()), v["name"].as_str()) {
+            let get = |k: &str| v[k].as_str().unwrap_or("").to_string();
+            self.peers.lock().unwrap().push((Peer { name: text.into(), model: get("app"), kind: get("kind"), print: get("id"), at, https: v["https"] != false, sure: false }, Instant::now()));
+        }
     }
 
     pub fn close(&self) {
@@ -567,9 +585,8 @@ impl Me {
         200
     }
 
-    /// Sends files and folders, and returns once the other side has them all.
-    pub fn send(&self, to: &Peer, what: &[PathBuf], pin: &str, t: &Transfer) -> Res<usize> {
-        let files = gather(what)?;
+    /// Sends files, and returns once the other side has them all.
+    pub fn send(&self, to: &Peer, files: &[Going], pin: &str, t: &Transfer) -> Res<usize> {
         let list: Map<String, Value> = files.iter().enumerate().map(|(i, f)| {
             let id = format!("f{i}");
             (id.clone(), json!({"id": id, "fileName": f.name, "size": f.size, "fileType": kind(&f.name), "metadata": {"modified": f.modified}}))
@@ -606,7 +623,7 @@ impl Me {
             }
         }
         let lanes = if ours { LANES } else { 4 }.min(todo.len());
-        let job = Job { to, files: &files, sid: percent(&sid), tokens: &v["files"], ours, t, todo: Mutex::new(todo), moved: Mutex::new(Instant::now()) };
+        let job = Job { to, files, sid: percent(&sid), tokens: &v["files"], ours, t, todo: Mutex::new(todo), moved: Mutex::new(Instant::now()) };
         let trouble: Mutex<Option<Fail>> = Mutex::default();
         thread::scope(|s| {
             for _ in 0..lanes {
@@ -735,6 +752,7 @@ impl Job<'_> {
     fn put(&self, s: &mut Box<dyn Line>, (i, a, b): Piece, sent: &mut u64) -> Res<()> {
         let f = &self.files[i];
         let lost = |_| Fail { code: NETWORK, msg: format!("The connection to {} was lost", self.to.name) };
+        f.wait(1.min(f.size), self.t)?;
         let mut src = fs::File::open(&f.path)?;
         src.seek(SeekFrom::Start(a))?;
         let which = if (a, b) == (0, f.size) { String::new() } else { format!("&from={a}&to={b}") };
@@ -748,6 +766,7 @@ impl Job<'_> {
                 return fail(PAUSED, "Stopped");
             }
             let room = (buf.len() - had).min(left as usize);
+            f.wait(b - left + room as u64, self.t)?;
             src.read_exact(&mut buf[had..had + room]).map_err(|_| Fail { code: DISK, msg: format!("{} changed while it was sent", f.name) })?;
             s.write_all(&buf[..had + room]).map_err(lost)?;
             *sent += room as u64;
@@ -762,15 +781,36 @@ impl Job<'_> {
     }
 }
 
-struct Going {
-    path: PathBuf,
-    name: String,
-    size: u64,
+pub struct Going {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
     modified: String,
+    /// How much of it is here, if it is still being brought.
+    here: Option<Arc<AtomicU64>>,
+}
+
+impl Going {
+    pub fn staged(path: PathBuf, name: &str, size: u64, modified: u64, here: Arc<AtomicU64>) -> Self {
+        Going { path, name: name.into(), size, modified: date(modified), here: Some(here) }
+    }
+    /// Waits until `to` is here.
+    fn wait(&self, to: u64, t: &Transfer) -> Res<()> {
+        while let Some(h) = self.here.as_ref().map(|h| h.load(SeqCst)).filter(|h| *h < to || *h == u64::MAX) {
+            if h == u64::MAX {
+                return fail(DISK, format!("{} could not be read", self.name));
+            }
+            if t.stop.load(SeqCst) {
+                return fail(PAUSED, "Stopped");
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
 }
 
 /// Files, and everything in folders, with the names they get on the other side.
-fn gather(what: &[PathBuf]) -> Res<Vec<Going>> {
+pub fn gather(what: &[PathBuf]) -> Res<Vec<Going>> {
     fn walk(p: &Path, name: String, out: &mut Vec<Going>) -> Res<()> {
         let m = fs::metadata(p).map_err(|_| Fail { code: NOT_FOUND, msg: format!("There is no {}", p.display()) })?;
         if m.is_dir() {
@@ -781,7 +821,7 @@ fn gather(what: &[PathBuf]) -> Res<Vec<Going>> {
             }
         } else if m.is_file() {
             let secs = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-            out.push(Going { path: p.into(), name, size: m.len(), modified: date(secs) });
+            out.push(Going { path: p.into(), name, size: m.len(), modified: date(secs), here: None });
         }
         Ok(())
     }
@@ -791,10 +831,6 @@ fn gather(what: &[PathBuf]) -> Res<Vec<Going>> {
         walk(&full, full.file_name().unwrap_or_default().to_string_lossy().into_owned(), &mut out)?;
     }
     if out.is_empty() { fail(NOT_FOUND, "There are no files in there") } else { Ok(out) }
-}
-
-pub fn total(what: &[PathBuf]) -> Res<(usize, u64)> {
-    gather(what).map(|f| (f.len(), f.iter().map(|f| f.size).sum()))
 }
 
 /// Seconds since 1970 as 2026-12-23T08:15:00Z.
