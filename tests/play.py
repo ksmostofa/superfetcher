@@ -99,6 +99,19 @@ ask = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'lo
 r = subprocess.run([me, 'mcp'], input=json.dumps(ask) + '\n', capture_output=True, text=True); ok('and for agents', json.loads(r.stdout)['result']['structuredContent']['picks'][0]['q'] == 720, r)
 r = subprocess.run([me, 'play', '--address', at + '/film.mp4'], capture_output=True, text=True); ok('from the command line', r.stdout.startswith('http://127.0.0.1') and get(r.stdout.strip(), 5, 5) == big[5:10], r)
 (bin / 'player').write_text(f'#!/bin/sh\necho "$@" > {d}/played\n'); (bin / 'player').chmod(0o755)
+SLOW = 300_000
+ff('-i', 'whole.mp4', '-c', 'copy', '-f', 'hls', '-hls_time', '4', '-hls_playlist_type', 'vod', '-hls_segment_filename', 'web/s%d.ts', 'web/live.m3u8')
+id = api('add', {'items': [{'url': at + '/live.m3u8', 'name': 'Stream.ts'}]})['id']; t = time.time()
+while True:
+    try: url = api('play', {'id': id})['address']; break
+    except urllib.error.HTTPError as e:
+        if time.time() - t > 15: ok('a stream gets an address', False, e.read())
+        time.sleep(.2)
+r = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', url, '-map', '0:v:0', '-f', 'framemd5', '-'], stdout=subprocess.PIPE, text=True); n = 0
+for l in r.stdout:
+    n += l[:1] == '0'
+    if n == 25: early = item(id)['state'] == 'active'
+ok('a stream plays while it downloads, to its end', early and n == 1500, early, n, item(id))
 
 # In a real browser, over a line of 1 MB/s.
 try: from selenium import webdriver

@@ -5,7 +5,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     sync::{Arc, atomic::{AtomicU16, Ordering::SeqCst}},
     thread,
 };
@@ -49,6 +49,8 @@ async fn files_folders_and_magnets() {
     fs::create_dir_all(&get).unwrap();
     let (one, two, three) = (bytes(9 << 20, 1), bytes(3 << 20, 2), bytes(70_000, 3));
     fs::write(seed.join("single.bin"), &one).unwrap();
+    let film = bytes(8 << 20, 4);
+    fs::write(seed.join("film.mp4"), &film).unwrap();
     fs::write(seed.join("album/a.bin"), &two).unwrap();
     fs::write(seed.join("album/disc/b.bin"), &three).unwrap();
 
@@ -58,7 +60,7 @@ async fn files_folders_and_magnets() {
     let s = Session::new_with_opts(seed.clone(), SessionOptions { dht: None, listen: Some(listen), ..Default::default() }).await.unwrap();
     port.store(s.listen_addr().unwrap().port(), SeqCst);
     let mut magnets = vec![];
-    for (name, at) in [("single.bin", seed.clone()), ("album", seed.join("album"))] {
+    for (name, at) in [("single.bin", seed.clone()), ("album", seed.join("album")), ("film.mp4", seed.clone())] {
         let t = create_torrent(&seed.join(name), CreateTorrentOptions { name: Some(name), trackers: vec![url.clone()], piece_length: Some(65536) }, &BlockingSpawner::new(2)).await.unwrap();
         let b = t.as_bytes().unwrap();
         fs::write(root.join(format!("{name}.torrent")), &b).unwrap();
@@ -76,6 +78,23 @@ async fn files_folders_and_magnets() {
         assert!(said.contains("\"verified_against\":\"torrent\""), "{said}");
         let (code, said) = run(&g, &m[1], &[]);
         assert_eq!(code, Some(0), "{said}");
+        // Somebody watches from the last quarter on, long before the rest is here.
+        let mut c = Command::new(env!("CARGO_BIN_EXE_superfetcher")).args([&m[2], "--json", "--child", "--limit", "1M"]).current_dir(&g).env("XDG_DATA_HOME", g.join("data")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut tell = c.stdin.take().unwrap();
+        writeln!(tell, "want 6000000 0").unwrap();
+        let (mut done, mut seen) = (0, false);
+        for l in BufReader::new(c.stdout.take().unwrap()).lines().map_while(Result::ok) {
+            let v: serde_json::Value = serde_json::from_str(&l).unwrap();
+            if v["event"] == "progress" { done = v["done"].as_u64().unwrap() }
+            if v["event"] == "have" && !seen && v["to"].as_u64().unwrap() >= 6_300_000 {
+                let b = fs::read(v["part"].as_str().unwrap()).unwrap();
+                assert!(b[6_000_000..6_300_000] == film[6_000_000..6_300_000], "{v}");
+                assert!(v["at"] == 6_000_000 && done < 5_000_000, "{v} {done}");
+                seen = true;
+            }
+        }
+        assert!(c.wait().unwrap().success() && seen);
+        assert!(fs::read(g.join("film.mp4")).unwrap() == film);
         // One file of several, and nothing of the others.
         let some = g.join("some");
         fs::create_dir_all(&some).unwrap();

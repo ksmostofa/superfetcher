@@ -57,3 +57,5 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
       - if: runner.os != 'Windows'
         run: pip install selenium && python tests/play.py target/quick/superfetcher
+      - if: runner.os == 'Linux'
+        run: cargo test --profile quick --locked --test torrent
