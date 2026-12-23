@@ -86,6 +86,11 @@ full = lambda f: subprocess.run(['ffmpeg', '-v', 'error', '-i', str(f), '-map', 
 hashes = lambda r: [l.split(',')[-1] for l in r.stdout.splitlines() if l[:1] == '0']; a, b = full(made), full(web / 'v.mp4'); ok('and plays the same', hashes(a) == hashes(b) and len(hashes(a)) == 1500 and not a.stderr, a.stderr[-300:], len(hashes(a)))
 
 id = api('add', {'items': [{'url': 'https://youtu.be/x', 'audio': True}]})['id']; i = wait(id); ok('only the sound', i['state'] == 'done' and i['path'].endswith('.m4a') and md5(i['path'], '-map', '0:a') == md5(d / 'whole.mp4', '-map', '0:a'), i)
+cli = lambda *a: subprocess.run([me, *a], capture_output=True, text=True)
+r = cli('look', 'https://youtu.be/x'); ok('choices on the command line', r.stdout.startswith('A/B: a test, by Somebody\n  --quality 720  ') and '--audio' in r.stdout and '--cover' in r.stdout, r)
+r = cli('add', '--json', '--cover', 'https://youtu.be/x'); i = wait(json.loads(r.stdout)['id']); ok('only the cover', i['state'] == 'done' and pathlib.Path(i['path']).read_bytes() == (web / 'cover.jpg').read_bytes(), r, i)
+ask = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'look', 'arguments': {'url': 'https://youtu.be/x'}}}
+r = subprocess.run([me, 'mcp'], input=json.dumps(ask) + '\n', capture_output=True, text=True); ok('and for agents', json.loads(r.stdout)['result']['structuredContent']['picks'][0]['q'] == 720, r)
 r = subprocess.run([me, 'play', '--address', at + '/film.mp4'], capture_output=True, text=True); ok('from the command line', r.stdout.startswith('http://127.0.0.1') and get(r.stdout.strip(), 5, 5) == big[5:10], r)
 (bin / 'player').write_text(f'#!/bin/sh\necho "$@" > {d}/played\n'); (bin / 'player').chmod(0o755)
 app.kill()

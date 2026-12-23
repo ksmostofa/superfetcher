@@ -46,8 +46,9 @@ use util::*;
 const HELP: &str = "\
 superfetcher: a downloader that skips the bytes you already have
 
-Takes links to files, streams, pages with a video (with yt-dlp installed), magnet
-links, .torrent files and Metalink files. photo[01-20].jpg means twenty links.
+Takes links to files, streams, pages with a video or photos (YouTube, X, Instagram,
+TikTok and thousands more), magnet links, .torrent files and Metalink files.
+photo[01-20].jpg means twenty links.
 
   superfetcher URL...              save into the current folder
   superfetcher URL -o FILE         save to an exact path, replacing it only on success
@@ -55,6 +56,7 @@ links, .torrent files and Metalink files. photo[01-20].jpg means twenty links.
   superfetcher receive             get files from one
   superfetcher add URL...          put links in the app's list; see also list, pause,
                                    resume, remove, set, follow (superfetcher list --help)
+  superfetcher look URL            what a page has: sizes of a video, sound, photos
   superfetcher play URL            watch or listen while it downloads
   superfetcher app                 open the app (--no-open only prints its address)
   superfetcher setup               add it to your app menu and browser
@@ -68,6 +70,7 @@ links, .torrent files and Metalink files. photo[01-20].jpg means twenty links.
       --mirror URL       another source for the same file; needs a known checksum
       --audio            only the sound of a video
       --quality N        at most N lines of picture, such as 1080
+      --login BROWSER    use your own login from that browser, such as firefox
       --subs             put the subtitles in the video
       --only WHICH       some files of a torrent: 1,3 or '*.pdf' (? lists them)
       --grab             all files a page links to; with --only '*.pdf' just those
@@ -224,6 +227,11 @@ fn parse() -> Res<Opts> {
                 Ok(n) => o.quality = n,
                 _ => return fail(USAGE, "A quality looks like 1080 or 720"),
             },
+            "--login" => {
+                let b = value()?.to_lowercase();
+                if !site::BROWSERS.iter().any(|x| x.0 == b) { return fail(USAGE, format!("--login needs a browser: {}", site::BROWSERS.map(|b| b.0).join(", "))) }
+                let _ = site::LOGIN.set(b);
+            }
             "--subs" => o.subs = true,
             "--only" => o.only = Some(value()?),
             "--proxy" => proxy(&value()?)?,

@@ -3,11 +3,14 @@
 use crate::{app, ui::{size, span}, util::*};
 use serde_json::{Value, json};
 
-pub const JOBS: [&str; 14] = ["add", "play", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
+pub const JOBS: [&str; 15] = ["add", "look", "play", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
 const HELP: &str = "\
 These work on the list in the app. It starts in the background if it is not open.
 
+  superfetcher look URL            what a page has: a video in which sizes, sound, photos
+                                   (--login firefox: with your login from that browser)
   superfetcher add URL...          put links in the list (--audio: only the sound;
+                                   --quality 720; --photos: all photos of a post; --cover;
                                    --grab: all files the page links to, --only '*.pdf')
   superfetcher play URL|ID [N]     watch or listen while it downloads, in mpv, VLC or such
                                    (N: which file of a torrent; --address: only print
@@ -57,6 +60,7 @@ fn line(i: &Value) -> String {
 
 pub fn cli(job: &str, args: &[String]) -> Res<()> {
     let (mut address, mut stop, mut what, mut json, mut audio, mut always, mut plain, mut text, mut grab, mut only) = (false, false, vec![], false, false, false, false, None, false, None::<&String>);
+    let (mut quality, mut login, mut photos, mut cover) = (None, None, false, false);
     let mut args = args.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -65,6 +69,10 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             "--json" => json = true,
             "--audio" => audio = true,
             "--grab" => grab = true,
+            "--photos" => photos = true,
+            "--cover" => cover = true,
+            "--quality" => quality = Some(args.next().and_then(|q| q.trim_end_matches('p').parse::<u64>().ok()).ok_or(Fail { code: USAGE, msg: "A quality looks like 1080 or 720".into() })?),
+            "--login" => login = Some(args.next().map(|l| l.to_lowercase()).filter(|l| crate::site::BROWSERS.iter().any(|b| b.0 == l)).ok_or(Fail { code: USAGE, msg: format!("--login needs a browser: {}", crate::site::BROWSERS.map(|b| b.0).join(", ")) })?),
             "--stop" => stop = true,
             "--address" => address = true,
             "--only" => only = Some(args.next().ok_or(Fail { code: USAGE, msg: "--only needs a value".into() })?),
@@ -76,16 +84,56 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
         }
     }
     let say = |v: Value, text: String| if json { println!("{v}") } else if !text.is_empty() { println!("{text}") };
+    let whole = |u: &str| if u.contains(':') || !u.contains('.') || u.starts_with('-') { u.to_string() } else { format!("https://{u}") };
+    let look = |u: &str| -> Res<Value> {
+        let mut v = call("POST", "/api/look", json!({"url": whole(u), "login": login}))?;
+        v.as_object_mut().map(|o| o.remove("thumb"));
+        match v["error"].as_str() {
+            Some(e) if v["logins"].as_array().is_some_and(|l| !l.is_empty()) => fail(NETWORK, format!("{e}. With your own login it may work: --login {}", v["logins"][0].as_str().unwrap_or(""))),
+            Some(e) => fail(NETWORK, e),
+            None => Ok(v),
+        }
+    };
     match job {
+        "look" => {
+            let Some(u) = what.first() else { return fail(USAGE, HELP) };
+            let v = look(u)?;
+            if v["known"] != true {
+                say(v, "No video or photos here that it knows of. superfetcher add gets the address itself".into());
+                return Ok(());
+            }
+            let n = |k: &Value| k.as_u64().filter(|n| *n > 0).map_or(String::new(), |n| format!("  {}", size(n)));
+            let mut text = vec![[v["title"].as_str(), v["by"].as_str()].into_iter().flatten().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", by ")];
+            if let Some(l) = v["list"].as_u64() { text.push(format!("  {l} videos")) }
+            text.extend(v["picks"].as_array().into_iter().flatten().map(|p| if p["q"] == 0 { format!("  video{}", n(&p["size"])) } else { format!("  --quality {}{}", p["q"], n(&p["size"])) }));
+            if !v["sound"].is_null() { text.push(format!("  --audio{}", n(&v["sound"]))) }
+            if let Some(p) = v["photos"].as_array().filter(|p| !p.is_empty()) { text.push(format!("  --photos  {}", p.len())) }
+            if v["cover"].is_object() { text.push("  --cover".into()) }
+            say(v, text.join("\n"));
+        }
         "add" => {
             if what.is_empty() { return fail(USAGE, HELP) }
+            if photos || cover {
+                let mut items = vec![];
+                for u in &what {
+                    let v = look(u)?;
+                    let had = items.len();
+                    if photos { items.extend(v["photos"].as_array().cloned().unwrap_or_default()) }
+                    if cover && v["cover"].is_object() { items.push(v["cover"].clone()) }
+                    if items.len() == had { return fail(NOT_FOUND, format!("There are no such pictures at {u}")) }
+                }
+                items.iter_mut().for_each(|i| i["out"] = i["name"].clone());
+                let v = call("POST", "/api/add", json!({"items": items}))?;
+                say(v.clone(), format!("Added {}", v["added"]));
+                return Ok(());
+            }
             let found: Vec<String> = if grab {
                 let net = crate::net::Net::new(vec![], &[]);
                 what.iter().map(|u| crate::extras::grab(&net, &if u.contains("://") { u.to_string() } else { format!("https://{u}") }, only.map(|o| o.as_str()))).collect::<Res<Vec<_>>>()?.concat()
             } else {
                 what.iter().flat_map(|u| crate::batch(u)).collect()
             };
-            let items: Vec<Value> = found.iter().map(|u| json!({"url": if u.contains(':') || !u.contains('.') || u.starts_with('-') { u.clone() } else { format!("https://{u}") }, "audio": audio})).collect();
+            let items: Vec<Value> = found.iter().map(|u| json!({"url": whole(u), "audio": audio, "quality": quality, "login": login})).collect();
             let v = call("POST", "/api/add", json!({"items": items}))?;
             if v["added"] == 0 { return fail(USAGE, "That is not a link the app can take") }
             say(v.clone(), format!("Added {}", v["added"]));
@@ -96,7 +144,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                 Ok(n) => n,
                 Err(_) => {
                     let u = if w.contains(':') { w.to_string() } else { format!("https://{w}") };
-                    let v = call("POST", "/api/add", json!({"items": [{"url": u, "audio": audio}]}))?;
+                    let v = call("POST", "/api/add", json!({"items": [{"url": u, "audio": audio, "quality": quality, "login": login}]}))?;
                     v["id"].as_u64().ok_or(Fail { code: USAGE, msg: "That is not a link the app can take".into() })?
                 }
             };

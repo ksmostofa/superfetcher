@@ -31,13 +31,16 @@ pub fn look(url: &str, headers: &[(String, String)], any: bool) -> Res<Option<Va
     }
 }
 
+/// From the command line; the app says it with the variable below.
+pub static LOGIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// The browser whose logins may be used, if someone said so.
-fn login() -> Option<String> {
-    std::env::var("SUPERFETCHER_LOGIN").ok().filter(|b| BROWSERS.iter().any(|x| x.0 == b))
+pub fn login() -> Option<String> {
+    LOGIN.get().cloned().or_else(|| std::env::var("SUPERFETCHER_LOGIN").ok()).filter(|b| BROWSERS.iter().any(|x| x.0 == b))
 }
 
 /// (what the tools call it, where it keeps its things: Linux, Mac, Windows)
-const BROWSERS: [(&str, &str, &str, &str); 7] = [
+pub const BROWSERS: [(&str, &str, &str, &str); 7] = [
     ("firefox", ".mozilla/firefox", "Library/Application Support/Firefox", "AppData/Roaming/Mozilla/Firefox"),
     ("chrome", ".config/google-chrome", "Library/Application Support/Google/Chrome", "AppData/Local/Google/Chrome"),
     ("brave", ".config/BraveSoftware", "Library/Application Support/BraveSoftware", "AppData/Local/BraveSoftware"),
