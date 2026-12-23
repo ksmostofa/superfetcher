@@ -2,7 +2,7 @@
 # Sending a file to the next room: Superfetcher against LocalSend's own command line, and with it.
 #   unshare -Urnm sh -c 'mount -t tmpfs none /run && sh bench/nearby.sh SUPERFETCHER LOCALSEND-CLI'
 set -u
-me=$(realpath "$1"); ls=$(realpath "$2"); d=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$d"' EXIT
+me=$(realpath "$1"); ls=$(realpath "$2"); d=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null || :; wait; rm -rf "$d"' EXIT; trap 'exit 1' INT TERM
 for n in a b; do ip netns add $n; mkdir -p "$d/$n/home" "$d/$n/in"; ip -n $n link set lo up; done
 ip link add v0 netns a type veth peer name v0 netns b
 ip -n a addr add 192.168.77.1/24 dev v0; ip -n b addr add 192.168.77.2/24 dev v0

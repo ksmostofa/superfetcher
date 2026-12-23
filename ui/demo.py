@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes a standalone page with sample data: demo.py OUT [theme] [light|dark] [empty|settings|files|race:FILE]"""
+"""Writes a standalone page with sample data: demo.py OUT [theme] [light|dark] [empty|settings|files|send|ask|race:FILE]"""
 import base64, json, pathlib, sys
 ui = pathlib.Path(__file__).parent
 out, theme, mode, what = (sys.argv[1:] + ['superfetcher', 'dark', ''][len(sys.argv) - 2:])[:4]
@@ -16,6 +16,8 @@ items = [
 ]
 for i in items: i['url'] = 'https://example.com/' + i['name']
 data = dict(items=[] if what in ('empty', 'video') else items, settings=dict(dir='/home/you/Downloads', at_once=3))
+peers = [dict(name='Pixel 10', kind='mobile', app='LocalSend', address='192.168.1.23'), dict(name='MacBook', kind='desktop', app='Superfetcher', address='192.168.1.31'), dict(name='Living room PC', kind='desktop', app='Superfetcher', address='192.168.1.40')]
+data['nearby'] = dict(on=True, name='Studio', peers=peers, ask=dict(id=7, what='Holiday photos', count=212, size=1840*M, sure=True, **{'from': 'MacBook'}) if what == 'ask' else None)
 h = (ui / 'index.html').read_text()
 h = h.replace('inter.woff2', 'data:font/woff2;base64,' + base64.b64encode((ui / 'inter.woff2').read_bytes()).decode())
 h = h.replace('<link rel="stylesheet" href="tokens.css">', '<style>' + (ui / 'tokens.css').read_text() + '</style>').replace('<link rel="icon" href="icon.svg">', '')
@@ -25,5 +27,6 @@ h = h.replace('<script>', '<script>' + boot + '</script><script>', 1)
 if what == 'video': h = h.replace('</body>', "<script>setTimeout(()=>{const u=document.querySelector('#url');u.value='https://www.youtube.com/watch?v=jNQXAC9IVRw';u.oninput()},300)</script></body>")
 if raced: h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#flag').click(),300)</script></body>")
 if what == 'files': h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('[title=\"Choose files\"]').click(),500)</script></body>")
+if what == 'send': h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#give').click(),300)</script></body>")
 if what == 'settings': h = h.replace('</body>', "<script>setTimeout(()=>document.querySelector('#gear').click(),300)</script></body>")
 pathlib.Path(out).write_text(h)

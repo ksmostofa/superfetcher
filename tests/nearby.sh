@@ -2,7 +2,7 @@
 # Two computers on one network, both virtual: finds, sends, loses the line, goes on.
 #   unshare -Urnm sh -c 'mount -t tmpfs none /run && sh tests/nearby.sh target/quick/superfetcher'
 set -eu
-me=$(realpath "$1"); d=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$d"' EXIT
+me=$(realpath "$1"); d=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null || :; wait; rm -rf "$d"' EXIT; trap 'exit 1' INT TERM
 ip link set lo up
 for n in a b; do
   ip netns add $n; mkdir -p "$d/$n/home" "$d/$n/in"; ip -n $n link set lo up

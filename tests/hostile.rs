@@ -290,24 +290,17 @@ fn file_replaced_midway_is_never_mixed() {
     // Swapped after a different number of requests each time. Big pieces may finish
     // before the swap, which is fine; what may never happen is some of each.
     let (old, new) = (bytes(20 * MB, 1), bytes(20 * MB, 999));
-    let mut refused = 0;
+    let mut again = 0;
     for after in 1..=6 {
         let b = Box_::new(&format!("swap{after}"));
         let (url, _) = serve(Rules { swap: Some(after), slow: Duration::from_millis(3), ..Default::default() }, &[("f.bin", &old)]);
-        let u = format!("{url}/f.bin");
-        let o = b.run(&[&u]);
-        match o.status.code() {
-            Some(0) => assert!(b.read("f.bin") == old, "mixed contents, swapped after {after}"),
-            Some(1) => {
-                refused += 1;
-                assert!(!b.0.join("out/f.bin").exists());
-                good(&b.run(&[&u]));
-                assert!(b.read("f.bin") == new, "mixed contents after resuming, swapped after {after}");
-            }
-            c => panic!("exit {c:?}"),
-        }
+        // It notices, and starts over with the new file by itself.
+        good(&b.run(&[&format!("{url}/f.bin")]));
+        let got = b.read("f.bin");
+        assert!(got == old || got == new, "mixed contents, swapped after {after}");
+        again += (got == new) as u32;
     }
-    assert!(refused >= 1, "the swap was never noticed");
+    assert!(again >= 1, "the swap was never noticed");
 }
 
 #[test]
