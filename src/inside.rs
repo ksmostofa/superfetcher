@@ -41,13 +41,13 @@ fn locate(tail: &[u8], size: u64, more: impl Fn(u64, u64) -> Res<Vec<u8>>) -> Re
     let Some(i) = (0..(tail.len() + 1).saturating_sub(22)).rev().find(|&i| tail[i..i + 4] == *b"PK\x05\x06" && n16(tail, i + 20).is_some_and(|c| i + 22 + c as usize == tail.len())) else { return Ok(None) };
     let (len, at) = (n32(tail, i + 12).unwrap_or(0), n32(tail, i + 16).unwrap_or(0));
     let full = |n: u64| n == u32::MAX as u64;
-    if full(len) || full(at) || n16(tail, i + 10) == Some(u16::MAX as u64) {
-        if let Some(far) = i.checked_sub(20).filter(|j| tail[*j..j + 4] == *b"PK\x06\x07").and_then(|j| n64(tail, j + 8)) {
-            if far.checked_add(56).is_none_or(|e| e > size) { return Ok(None) }
-            let b = more(far, far + 56)?;
-            let (Some(len), Some(at), true) = (n64(&b, 40), n64(&b, 48), b.starts_with(b"PK\x06\x06")) else { return Ok(None) };
-            return Ok(at.checked_add(len).filter(|e| *e <= far).map(|e| (at, e, 0)));
-        }
+    if (full(len) || full(at) || n16(tail, i + 10) == Some(u16::MAX as u64))
+        && let Some(far) = i.checked_sub(20).filter(|j| tail[*j..j + 4] == *b"PK\x06\x07").and_then(|j| n64(tail, j + 8))
+    {
+        if far.checked_add(56).is_none_or(|e| e > size) { return Ok(None) }
+        let b = more(far, far + 56)?;
+        let (Some(len), Some(at), true) = (n64(&b, 40), n64(&b, 48), b.starts_with(b"PK\x06\x06")) else { return Ok(None) };
+        return Ok(at.checked_add(len).filter(|e| *e <= far).map(|e| (at, e, 0)));
     }
     // Something may stand in front, such as the program that unpacks it.
     let end = start + i as u64;

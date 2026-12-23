@@ -77,7 +77,7 @@ pub fn browsers() -> Vec<&'static str> {
     let mut all: Vec<_> = BROWSERS.iter().filter_map(|b| {
         Some((used(&crate::app::home().join(if cfg!(windows) { b.3 } else if cfg!(target_os = "macos") { b.2 } else { b.1 }), 4)?, b.0))
     }).filter(|b| b.0.elapsed().is_ok_and(|e| e < Duration::from_secs(60 * 86400))).collect();
-    all.sort_by(|a, b| b.0.cmp(&a.0));
+    all.sort_by_key(|a| std::cmp::Reverse(a.0));
     all.into_iter().map(|b| b.1).take(3).collect()
 }
 
@@ -330,6 +330,7 @@ pub fn get(url: &str, o: &Opts, dir: &Path, info: &Value) -> Res<bool> {
     Ok(false)
 }
 
+#[allow(clippy::type_complexity)]
 fn beginning(net: &Net, url: &str) -> Res<Option<(mp4::Track, u64, Vec<u8>, f64)>> {
     let (mut ask, mut trip) = (192 << 10, 0.);
     for _ in 0..4 {
@@ -498,7 +499,7 @@ fn tags(info: &Value) -> mp4::Tags {
     let s = |k: &str| info[k].as_str().unwrap_or("").to_string();
     let date = s("upload_date");
     let cover = info["thumbnails"].as_array().into_iter().flatten().rev().filter_map(|t| t["url"].as_str()).find(|u| u.split('?').next().is_some_and(|u| u.ends_with(".jpg")));
-    let cover = cover.and_then(|u| picture(u)).filter(|b| b.starts_with(&[0xff, 0xd8])).unwrap_or_default();
+    let cover = cover.and_then(picture).filter(|b| b.starts_with(&[0xff, 0xd8])).unwrap_or_default();
     mp4::Tags {
         title: s("title"),
         artist: info["artist"].as_str().or(info["channel"].as_str()).or(info["uploader"].as_str()).unwrap_or("").into(),

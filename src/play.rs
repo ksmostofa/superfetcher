@@ -413,7 +413,7 @@ pub fn start(q: &Shared, id: u64, file: Option<u64>) -> Res<Value> {
             return fail(NETWORK, "This site only lets it play once it is here");
         };
         let own = headers.as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())));
-        let net = crate::net::Net::new(more.into_iter().chain(own).collect(), &[url.clone()]);
+        let net = crate::net::Net::new(more.into_iter().chain(own).collect(), std::slice::from_ref(&url));
         show.s.lock().unwrap().away = Some((Arc::new(net), url));
     }
     let safe: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
