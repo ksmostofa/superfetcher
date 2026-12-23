@@ -84,7 +84,7 @@ dialog::backdrop { background: #0007 }
 @media (max-width: 560px) { .field { grid-template-columns: 1fr } .field > input { width: 100% } }
 .field input, .field select { height: var(--control); padding: 0 var(--s2); border: 0; border-radius: var(--r-md); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); width: 100% }
 .field input:focus-visible { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft) }
-[dir=rtl] #dir { direction: ltr } .meta span, .name { unicode-bidi: isolate } [dir=rtl] .meta span { direction: ltr } #lang { width: auto; color: inherit; font: inherit } #lang option { background: var(--raised) } form.add .seg { align-self: center } small { color: var(--ink-3); font-size: var(--text-xs) }
+[dir=rtl] #dir { direction: ltr } [dir=rtl] :is(.meta span, .name) { unicode-bidi: plaintext; text-align: right } [dir=rtl] .bar { direction: ltr; transform: scaleX(-1) } #lang { width: auto; color: inherit; font: inherit } #lang option { background: var(--raised) } form.add .seg { align-self: center } small { color: var(--ink-3); font-size: var(--text-xs) }
 .seg { display: inline-flex; max-width: 100%; padding: 2px; border-radius: var(--r-md); background: var(--press); width: max-content }
 .seg button { height: calc(var(--control) - 4px); padding: 0 var(--s3); border-radius: calc(var(--r-md) - 2px); color: var(--ink-2); font-size: var(--text-sm) }
 .seg [aria-pressed=true] { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 1px 2px #0002 }
@@ -176,7 +176,7 @@ const size = n => { n = +n || 0; for (const [u, d] of [['GB', 1e9], ['MB', 1e6],
 const span = s => s < 60 ? Math.max(1, Math.round(s)) + ' sec' : s < 3600 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min';
 
 // The words of the page in the reader's language: ui/words.json holds every language in the same order, English first.
-const said = {}, T = (s, ...a) => (said[s] ?? s).replace(/\{(\d)\}/g, (_, n) => a[n]);
+const said = {}, T = (s, ...a) => (said[s] ?? s).replace(/\{(\d)\}/g, (_, n) => root.dir === 'rtl' ? `\u2068${a[n]}\u2069` : a[n]);
 function speak(words) {
   const codes = Object.keys(words), mine = keep.get('lang', '') || navigator.languages.map(l => l.split('-')[0]).find(l => codes.includes(l)) || 'en', pick = $('#lang');
   words.en.forEach((w, n) => said[w] = words[mine]?.[n] ?? w);
