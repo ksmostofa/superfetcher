@@ -3,7 +3,9 @@ package dev.superfetcher;
 import android.app.*;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.wifi.WifiManager;
 import android.os.*;
+import android.provider.Settings;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -33,6 +35,8 @@ public class Engine extends Service {
             b.directory(home).environment().put("HOME", home.getPath());
             b.environment().put("TMPDIR", getCacheDir().getPath());
             b.environment().put("SUPERFETCHER_DOWNLOADS", to.getPath());
+            String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
+            b.environment().put("SUPERFETCHER_NAME", name == null || name.isEmpty() ? Build.MODEL : name);
             b.redirectError(new File(getCacheDir(), "log"));
             program = b.start();
             BufferedReader out = new BufferedReader(new InputStreamReader(program.getInputStream()));
@@ -42,6 +46,30 @@ public class Engine extends Service {
         } catch (IOException e) {
             address.completeExceptionally(e);
         }
+    }
+
+    private static WifiManager.MulticastLock ears;
+    /** Android drops what is sent to everyone on the network, unless an app asks to hear it. */
+    static void listen(android.content.Context c, boolean on) {
+        if (ears == null) {
+            ears = c.getApplicationContext().getSystemService(WifiManager.class).createMulticastLock("nearby");
+            ears.setReferenceCounted(false);
+        }
+        if (on) ears.acquire(); else if (ears.isHeld()) ears.release();
+    }
+
+    /** Streams a file of known size to the engine. */
+    static void put(String path, InputStream in, long size) throws Exception {
+        String[] at = address.get(20, TimeUnit.SECONDS).split("#");
+        HttpURLConnection c = (HttpURLConnection) new URL(at[0] + "api/" + path).openConnection();
+        c.setRequestProperty("X-Token", at[1]);
+        c.setDoOutput(true);
+        c.setFixedLengthStreamingMode(size);
+        try (OutputStream o = c.getOutputStream()) {
+            byte[] buf = new byte[1 << 16];
+            for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
+        }
+        if (c.getResponseCode() != 200) throw new IOException("The engine said " + c.getResponseCode());
     }
 
     /** One request to the engine. Not on the main thread. */

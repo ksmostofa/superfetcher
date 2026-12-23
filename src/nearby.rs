@@ -243,7 +243,7 @@ impl Me {
     }
 
     fn card(&self) -> Value {
-        json!({"alias": self.name, "version": "2.0", "deviceModel": "Superfetcher", "deviceType": "desktop",
+        json!({"alias": self.name, "version": "2.0", "deviceModel": "Superfetcher", "deviceType": if cfg!(target_os = "android") { "mobile" } else { "desktop" },
             "fingerprint": self.print.to_uppercase(), "port": self.port, "protocol": "https", "download": false})
     }
 

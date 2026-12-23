@@ -12,12 +12,18 @@ import android.os.*;
 import android.view.*;
 import android.webkit.*;
 import android.widget.Toast;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import java.util.*;
 import java.util.regex.*;
 import org.json.*;
 
 /** The same page as on a computer, shown by the engine on this phone. */
 public class Main extends Activity {
     private WebView page;
+    private ValueCallback<Uri[]> picking;
+    /** What to tell the page once it is there. */
+    private String later;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle old) {
@@ -32,6 +38,23 @@ public class Main extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
                 if ("127.0.0.1".equals(r.getUrl().getHost())) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (ActivityNotFoundException e) { }
+                return true;
+            }
+            @Override public void onPageFinished(WebView w, String url) {
+                if (later != null) w.evaluateJavascript(later, null);
+                later = null;
+            }
+        });
+        page.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> to, FileChooserParams p) {
+                if (picking != null) picking.onReceiveValue(null);
+                picking = to;
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 2);
+                } catch (ActivityNotFoundException e) {
+                    picking = null;
+                    return false;
+                }
                 return true;
             }
         });
@@ -54,6 +77,49 @@ public class Main extends Activity {
         }));
         if (old == null) take(getIntent());
     }
+
+    @Override protected void onActivityResult(int code, int result, Intent i) {
+        super.onActivityResult(code, result, i);
+        if (code != 2 || picking == null) return;
+        picking.onReceiveValue(result == RESULT_OK && i != null ? files(i).toArray(new Uri[0]) : null);
+        picking = null;
+    }
+
+    private static List<Uri> files(Intent i) {
+        List<Uri> all = new ArrayList<>();
+        ClipData c = i.getClipData();
+        for (int n = 0; c != null && n < c.getItemCount(); n++) if (c.getItemAt(n).getUri() != null) all.add(c.getItemAt(n).getUri());
+        if (all.isEmpty() && i.getData() != null) all.add(i.getData());
+        return all;
+    }
+
+    /** The phone hears other devices only while this is on screen, or their calls would wake it all day. */
+    @Override protected void onResume() { super.onResume(); Engine.listen(this, true); }
+    @Override protected void onPause() { super.onPause(); Engine.listen(this, false); }
+
+    private void tell(String js) {
+        if (page.getProgress() == 100 && page.getUrl() != null) page.evaluateJavascript(js, null);
+        else later = js;
+    }
+
+    /** Files shared from another app: the page asks which device gets them. */
+    private void give(List<Uri> all) {
+        JSONArray list = new JSONArray();
+        for (Uri u : all) {
+            // Only what the other app hands over, never a path into our own folder.
+            if (!"content".equals(u.getScheme())) continue;
+            try (Cursor c = getContentResolver().query(u, new String[] { OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE }, null, null, null)) {
+                if (c == null || !c.moveToFirst()) continue;
+                long size = c.isNull(1) ? -1 : c.getLong(1);
+                if (size < 0) try (android.content.res.AssetFileDescriptor f = getContentResolver().openAssetFileDescriptor(u, "r")) { size = f.getLength(); }
+                if (size < 0) continue;
+                shared.put(u.toString(), u);
+                list.put(new JSONObject().put("name", c.isNull(0) ? "file" : c.getString(0)).put("size", size).put("uri", u.toString()));
+            } catch (Exception e) { /* gone, or not ours to read */ }
+        }
+        if (list.length() == 0) say("That cannot be sent"); else tell("shared(" + list + ")");
+    }
+    private final Map<String, Uri> shared = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override public void onConfigurationChanged(Configuration now) {
         super.onConfigurationChanged(now);
@@ -80,13 +146,18 @@ public class Main extends Activity {
 
     /** A shared text may hold several links and words around them. */
     private void take(Intent i) {
+        if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction()) || Intent.ACTION_SEND.equals(i.getAction()) && i.hasExtra(Intent.EXTRA_STREAM)) {
+            give(files(i));
+            return;
+        }
         String text = Intent.ACTION_SEND.equals(i.getAction()) ? i.getStringExtra(Intent.EXTRA_TEXT) : Intent.ACTION_VIEW.equals(i.getAction()) ? i.getDataString() : null;
         if (text == null) return;
         JSONArray urls = new JSONArray();
         Matcher m = Pattern.compile("(https?://|magnet:\\?)\\S+").matcher(text);
         while (m.find()) urls.put(m.group());
         if (urls.length() == 0) {
-            say("There is no link in that");
+            if (Intent.ACTION_SEND.equals(i.getAction())) tell("shared([], " + JSONObject.quote(text) + ")");
+            else say("There is no link in that");
             return;
         }
         new Thread(() -> {
@@ -98,10 +169,24 @@ public class Main extends Activity {
         }).start();
     }
 
+    private final java.util.concurrent.ExecutorService staging = java.util.concurrent.Executors.newSingleThreadExecutor();
+
     private void say(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
 
     /** What the page asks the phone to do. */
     class Droid {
+        /** Brings a shared file to the engine, which passes it on while it comes in. */
+        @JavascriptInterface public void stage(String key, int n, String uri) {
+            Uri u = shared.get(uri);
+            if (u == null || !key.matches("[0-9a-f]{32}")) return;
+            staging.execute(() -> {
+                try (java.io.InputStream in = getContentResolver().openInputStream(u); android.content.res.AssetFileDescriptor f = getContentResolver().openAssetFileDescriptor(u, "r")) {
+                    Engine.put("stage?key=" + key + "&n=" + n, in, f.getLength());
+                } catch (Exception e) {
+                    runOnUiThread(() -> say("A file could not be read"));
+                }
+            });
+        }
         @JavascriptInterface public void open(String path) {
             // The scanner also gives the address that other apps may read it by.
             MediaScannerConnection.scanFile(Main.this, new String[] { path }, null, (p, uri) -> runOnUiThread(() -> {

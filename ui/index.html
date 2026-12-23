@@ -235,7 +235,7 @@ function choose(id, r) {
   r.files.hidden = false;
 }
 function draw() {
-  document.body.classList.toggle('phone', !!state.phone); $('#phone').hidden = !!window.droid;
+  document.body.classList.toggle('phone', !!state.phone); $('#phone').hidden = $('[data-pick=dir]').hidden = !!window.droid;
   document.querySelectorAll('.scan').forEach(s => s.hidden = !state.door); [...$('#nearby .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.nearby?.on)); $('#myname').textContent = state.nearby ? `as “${state.nearby.name}”, for LocalSend too` : ''; around(); [...$('#phone .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.door));
   if (state.qr) for (const s of document.querySelectorAll('.scan svg')) { const n = state.qr.size + 6; if (s.dataset.for !== state.door) { s.dataset.for = state.door; s.setAttribute('viewBox', `-3 -3 ${n} ${n}`); s.innerHTML = `<path d="${state.qr.path}"/>` } }
   for (const g of groups) {
@@ -346,6 +346,13 @@ function choice(list) {
   if (state.phone) return (async () => { for (const c of chosen) try { await put(`put?name=${encodeURIComponent(c.file.name)}`, c.file); poll() } catch (e) { return note(e.message) } note('Sent') })();
   openNear();
 }
+// Files or text that another app on this phone shared with us.
+function shared(list, text) {
+  openNear();
+  chosen = list.map(f => ({ name: f.name, uri: f.uri, file: { size: f.size, lastModified: 0 } }));
+  if (text) { $('#words').hidden = false; $('#words').value = text }
+  around();
+}
 function openNear() {
   if (!$('#near').open) $('#near').showModal();
   if (state.nearby && !state.nearby.on) api('nearby', { on: true }).then(poll, e => note(e.message));
@@ -365,7 +372,7 @@ function around() {
 }
 async function give(p) {
   if (!chosen.length && !words()) return $('#words').hidden ? $('#files').click() : $('#words').focus();
-  const list = chosen, key = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), stage = async () => { for (const [n, c] of list.entries()) await put(`stage?key=${key}&n=${n}`, c.file) };
+  const list = chosen, key = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), stage = async () => { for (const [n, c] of list.entries()) c.uri ? droid.stage(key, n, c.uri) : await put(`stage?key=${key}&n=${n}`, c.file) };
   const body = { to: p ? p.id : 'web', text: words(), key, files: list.map(c => ({ name: c.name, size: c.file.size, modified: c.file.lastModified })) };
   try { if (p) { await api('send', body); chosen = []; $('#near').close(); poll(); await stage() } else { await stage(); await api('send', body); chosen = []; note('Ready to save on the phone') } poll() } catch (e) { note(e.message) }
 }
