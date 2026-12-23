@@ -727,7 +727,7 @@ impl State {
         }
         // While the line stays full, whoever is left speeds up by themselves as the
         // others finish. Only a drop in the total means that somebody needs help.
-        if !self.capped && self.recent > self.peak * 0.85 {
+        if !self.capped && self.recent > self.peak * 0.93 {
             return None;
         }
         // Silent for several round trips: most likely a lost packet, which can take a
@@ -769,7 +769,8 @@ impl State {
         if slow.left() < help + 1.5 * fair || slow.start.elapsed().as_secs_f64() < help {
             return None; // it may finish before help could arrive
         }
-        if end - pos >= rest {
+        // Worth sharing: more than a usual connection brings before help gets going.
+        if end - pos >= rest.min(((usual * help) as u64).max(16 << 10)) {
             // Leave it what it can finish in the same time as everyone else.
             let own = (slow.speed() * fair.max(0.3)) as u64;
             let mid = pos + own.clamp(4 << 10, (end - pos) / 2);
