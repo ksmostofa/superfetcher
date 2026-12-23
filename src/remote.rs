@@ -3,7 +3,7 @@
 use crate::{app, ui::{size, span}, util::*};
 use serde_json::{Value, json};
 
-pub const JOBS: [&str; 11] = ["add", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
+pub const JOBS: [&str; 12] = ["add", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
 const HELP: &str = "\
 These work on the list in the app. It starts in the background if it is not open.
 
@@ -11,6 +11,8 @@ These work on the list in the app. It starts in the background if it is not open
   superfetcher list                what is in it, and who wants to send you something
   superfetcher pause ID...         or resume, remove, open, folder. \"all\" works too
   superfetcher files ID [1,3]      the files of a torrent, or get only some
+  superfetcher link FILE...        a link to files that opens in any browser, anywhere,
+                                   while the app is open (--text TEXT: a message)
   superfetcher clear               take finished downloads off the list; files stay
   superfetcher set                 show the settings
   superfetcher set KEY VALUE       change one: dir, at-once, limit, quality, subs,
@@ -36,6 +38,7 @@ fn line(i: &Value) -> String {
     let more = match i["state"].as_str().unwrap_or("") {
         "active" if n("total") > 0 => format!("{}% of {}, {}/s{}", n("done") * 100 / n("total"), size(n("total")), size(n("bytes_per_second")),
             i["seconds_left"].as_u64().map_or(String::new(), |s| format!(", {} left", span(s as f64)))),
+        "active" if i["link"].is_string() => format!("downloaded {} times, {}", n("times"), i["link"].as_str().unwrap_or("")),
         "failed" => i["error"].as_str().unwrap_or("").into(),
         "done" if i["text"].is_string() => "text".into(),
         "done" => size(n("size")),
@@ -45,13 +48,15 @@ fn line(i: &Value) -> String {
 }
 
 pub fn cli(job: &str, args: &[String]) -> Res<()> {
-    let (mut what, mut json, mut audio, mut always, mut plain) = (vec![], false, false, false, false);
-    for a in args {
+    let (mut what, mut json, mut audio, mut always, mut plain, mut text) = (vec![], false, false, false, false, None);
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
         match a.as_str() {
             _ if plain => what.push(a.as_str()),
             "--" => plain = true,
             "--json" => json = true,
             "--audio" => audio = true,
+            "--text" => text = Some(args.next().ok_or(Fail { code: USAGE, msg: "--text needs a value".into() })?),
             "--always" => always = true,
             "-h" | "--help" => { println!("{HELP}"); return Ok(()) }
             f if f.starts_with('-') => return fail(USAGE, format!("Unknown option {f}. Try superfetcher {job} --help")),
@@ -66,6 +71,12 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             let v = call("POST", "/api/add", json!({"items": items}))?;
             if v["added"] == 0 { return fail(USAGE, "That is not a link the app can take") }
             say(v.clone(), format!("Added {}", v["added"]));
+        }
+        "link" => {
+            if what.is_empty() && text.is_none() { return fail(USAGE, HELP) }
+            let paths: Vec<_> = what.iter().map(|p| std::fs::canonicalize(p).map_err(|_| Fail { code: NOT_FOUND, msg: format!("There is no {p}") })).collect::<Res<_>>()?;
+            let v = call("POST", "/api/send", json!({"to": "link", "paths": paths, "text": text}))?;
+            say(v.clone(), v["link"].as_str().unwrap_or("").into());
         }
         "list" => {
             let v = call("GET", "/api/state", Value::Null)?;

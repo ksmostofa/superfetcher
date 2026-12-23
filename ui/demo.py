@@ -12,10 +12,11 @@ items = [
     dict(id=4, name='ubuntu-26.04-desktop-amd64.iso', state='waiting'),
     dict(id=5, name='blender-5.1-linux-x64.tar.xz', state='paused', done=96*M, total=361*M),
     dict(id=6, name='dataset-2026-12.parquet', state='active', done=702*M, total=1130*M, bytes_per_second=8_400_000, seconds_left=51),
+    dict(id=10, name='Holiday photos', state='active', size=1840*M, link='https://fetchlink.pages.dev/AbCdEf1234#k', times=2),
     dict(id=7, name='Inter-4.1.zip', state='active', done=9*M, total=34*M, bytes_per_second=3_100_000, seconds_left=8),
     dict(id=8, name='Open textbooks', state='active', done=41*M, total=212*M, bytes_per_second=5_200_000, seconds_left=33, only='1,3', files=[dict(name='Algebra.pdf', size=96*M), dict(name='Biology.pdf', size=310*M), dict(name='Chemistry.pdf', size=116*M), dict(name='extras/cover.jpg', size=2*M)]),
 ]
-for i in items: i['url'] = 'https://example.com/' + i['name']
+for i in items: i['url'] = '' if i.get('link') else 'https://example.com/' + i['name']
 data = dict(items=[] if what in ('empty', 'video') else items, settings=dict(dir='/home/you/Downloads', at_once=3))
 peers = [dict(name='Pixel 10', kind='mobile', app='LocalSend', address='192.168.1.23'), dict(name='MacBook', kind='desktop', app='Superfetcher', address='192.168.1.31'), dict(name='Living room PC', kind='desktop', app='Superfetcher', address='192.168.1.40')]
 data['nearby'] = dict(on=True, name='Studio', peers=peers, ask=dict(id=7, what='Holiday photos', count=212, size=1840*M, sure=True, **{'from': 'MacBook'}) if what == 'ask' else None)

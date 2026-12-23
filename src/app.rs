@@ -575,7 +575,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             None => send("400 Bad Request", "text/plain", "That text is too long. Send it as a file"),
         },
         ("POST", "/api/send") => match swap::send(q, &body) {
-            Ok(id) => send("200 OK", "application/json", &json!({"id": id}).to_string()),
+            Ok(v) => send("200 OK", "application/json", &v.to_string()),
             Err(f) => send("400 Bad Request", "text/plain", &f.msg),
         },
         ("POST", "/api/settings") => {

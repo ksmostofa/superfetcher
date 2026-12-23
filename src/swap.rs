@@ -271,12 +271,28 @@ impl Read for Halt<'_> {
 }
 
 /// Starts sending: files the page is bringing (`key` and `files`), or ones on this computer (`paths`).
-pub fn send(q: &Shared, body: &Value) -> Res<u64> {
+pub fn send(q: &Shared, body: &Value) -> Res<Value> {
+    if body["to"] == "link" {
+        return linked(q, body);
+    }
     if body["to"] == "web" {
         return shelf(q, body);
     }
     let me = q.lock().unwrap().near.as_ref().map(|n| n.me.clone()).ok_or(Fail { code: USAGE, msg: "Turn on nearby devices first".into() })?;
     let to = crate::share::pick(&me, body["to"].as_str().unwrap_or(""), Duration::from_secs(3))?;
+    let files = chosen(q, body)?;
+    let t = Arc::new(Transfer { total: files.iter().map(|f| f.size).sum(), ..Default::default() });
+    let id = begin(q, &title(&files), t.clone(), json!({"to": to.name}));
+    go(q, me, id, Out { to, files, pin: body["pin"].as_str().unwrap_or("").into() }, t);
+    Ok(json!({"id": id}))
+}
+
+fn title(files: &[Going]) -> String {
+    names(&files.iter().map(|f| (f.name.clone(), f.size)).collect::<Vec<_>>())
+}
+
+/// What is to be sent, wherever it comes from.
+fn chosen(q: &Shared, body: &Value) -> Res<Vec<Going>> {
     let mut files = vec![];
     for (n, f) in body["files"].as_array().into_iter().flatten().enumerate() {
         let (key, name) = (body["key"].as_str().unwrap_or(""), f["name"].as_str().unwrap_or("file"));
@@ -293,10 +309,51 @@ pub fn send(q: &Shared, body: &Value) -> Res<u64> {
     if files.is_empty() {
         return fail(USAGE, "Choose a file first");
     }
-    let t = Arc::new(Transfer { total: files.iter().map(|f| f.size).sum(), ..Default::default() });
-    let id = begin(q, &names(&files.iter().map(|f| (f.name.clone(), f.size)).collect::<Vec<_>>()), t.clone(), json!({"to": to.name}));
-    go(q, me, id, Out { to, files, pin: body["pin"].as_str().unwrap_or("").into() }, t);
-    Ok(id)
+    Ok(files)
+}
+
+/// A link for anyone, which works while the app runs and the line in the list is there.
+fn linked(q: &Shared, body: &Value) -> Res<Value> {
+    let files = chosen(q, body)?;
+    let name = q.lock().unwrap().settings["name"].as_str().map_or_else(device_name, String::from);
+    let (what, s) = (title(&files), crate::link::Share::new(&name, files)?);
+    let id = {
+        let mut g = q.lock().unwrap();
+        let id = g.next;
+        g.next += 1;
+        g.items.push(json!({"id": id, "name": what, "state": "active", "done": 0, "size": s.sent.total, "added": now(), "url": "", "link": s.url, "times": 0}));
+        g.moving.insert(id, s.sent.clone());
+        id
+    };
+    let (tx, rx) = mpsc::channel();
+    let (q1, q2, tx2, link) = (q.clone(), q.clone(), Mutex::new(tx.clone()), s.url.clone());
+    thread::spawn(move || {
+        let r = s.run(move |n| {
+            let mut g = q1.lock().unwrap();
+            let Some(i) = g.item(id) else { return };
+            match n {
+                crate::link::News::Online(on) => {
+                    i["away"] = (!on).into();
+                    let _ = tx2.lock().unwrap().send(Ok(()));
+                }
+                crate::link::News::Taken(times) => {
+                    i["times"] = times.into();
+                    notify("Downloaded from your link", i["name"].as_str().unwrap_or(""));
+                }
+                crate::link::News::Looked => {}
+            }
+        });
+        clear(&s.files);
+        let mut g = q2.lock().unwrap();
+        g.moving.remove(&id);
+        g.items.retain(|i| i["id"] != id); // a link that does nothing is only in the way
+        g.save();
+        let _ = tx.send(r);
+    });
+    match rx.recv_timeout(Duration::from_secs(20)) {
+        Ok(Err(f)) => Err(f),
+        _ => Ok(json!({"id": id, "link": link})),
+    }
 }
 
 /// Lays files out for a phone that comes with nothing but a browser.
@@ -314,7 +371,7 @@ pub fn note(g: &mut Queue, text: &str, more: Value) {
     g.save();
 }
 
-fn shelf(q: &Shared, body: &Value) -> Res<u64> {
+fn shelf(q: &Shared, body: &Value) -> Res<Value> {
     let mut g = q.lock().unwrap();
     if let Some(t) = body["text"].as_str().filter(|t| !t.trim().is_empty() && t.len() <= TEXT) {
         note(&mut g, t, json!({"to": "your phone"}));
@@ -332,7 +389,7 @@ fn shelf(q: &Shared, body: &Value) -> Res<u64> {
         g.items.push(json!({"id": id, "name": name, "state": "done", "size": size, "total": size, "done": size, "added": now(), "finished": now(), "url": "", "to": "your phone", "path": to}));
     }
     g.save();
-    Ok(0)
+    Ok(json!({"id": 0}))
 }
 
 fn go(q: &Shared, me: Arc<Me>, id: u64, o: Out, t: Arc<Transfer>) {

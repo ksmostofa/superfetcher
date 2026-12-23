@@ -71,7 +71,7 @@ pub struct Share {
     id: String,
     own: String,
     lock: Lock,
-    files: Vec<Going>,
+    pub files: Vec<Going>,
     card: String,
     piece: u64,
     pub sent: Arc<Transfer>,

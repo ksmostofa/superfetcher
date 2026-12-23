@@ -37,6 +37,8 @@ fn tools() -> Value {
         tool("nearby", "Devices nearby", "Phones and computers on this network that can receive files, with Superfetcher, LocalSend or Quick Share open.", &[], json!({}), (true, false)),
         tool("send", "Send to a device nearby", "Send files, folders or text to a phone or computer on this network. The person there has to accept. Only send what the user asked to send.",
             &["to"], json!({"to": text("Its name, part of it, or its address"), "paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of files and folders"}, "text": text("A message instead of files, or with them"), "pin": text("If the device asks for one")}), (false, false)),
+        tool("link", "Make a link", "Make a link to files on this computer that anyone can open in any browser, anywhere, with nothing installed. It works while the app is open; remove it from the list to end it. Whoever has the link has the files, so only share what the user asked to share.",
+            &[], json!({"paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of files and folders"}, "text": text("A message instead of files")}), (false, false)),
         tool("answer", "Accept or decline", "Answer the device nearby that wants to send something (see asks in list). Ask the user first unless they already said so.",
             &["accept"], json!({"accept": yes("true to take it"), "always": yes("Also take everything from this device from now on")}), (false, false)),
     ])
@@ -68,6 +70,7 @@ fn command(tool: &str, a: &Value) -> Result<Vec<String>, String> {
         "torrent_files" => { c.push(need("id")?); c.extend(s("only")); c.insert(0, "files".into()); return Ok(c) }
         "settings" => { if let Some(k) = s("key") { c.extend(["--".into(), k, need("value")?]) } c.insert(0, "set".into()); return Ok(c) }
         "send" => { c.extend(["--to".into(), need("to")?]); flags(&mut c, &[("text", "--text"), ("pin", "--pin")]); c.push("--".into()); c.extend(list("paths")) }
+        "link" => { flags(&mut c, &[("text", "--text")]); c.push("--".into()); c.extend(list("paths")) }
         "answer" => { c.push(if a["accept"].as_bool().ok_or("accept is required")? { "yes" } else { "no" }.into()); flags(&mut c, &[("always", "--always")]) }
         _ => return Err(format!("Unknown tool: {tool}")),
     }

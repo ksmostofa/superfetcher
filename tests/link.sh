@@ -27,3 +27,9 @@ kill $s; sleep .3; "$me" -q -d "$d/in" "$url" 2> "$d/said" && bad "nobody shares
 share --text "https://example.com/é"; [ "$("$me" "$url")" = "https://example.com/é" ] && ok "a message"
 kill $s; share --once "$d/Trip/hi.txt"; "$me" -q -d "$d/in" "$url"; wait $s && ok "stops after the first one if asked"
 echo changed > "$d/f"; share "$d/f"; sleep 1.1; echo changes > "$d/f"; "$me" -q -d "$d/in" "$url" 2>/dev/null && bad "another file" || ok "a file that changed is not sent"
+kill $s; export SUPERFETCHER_DOWNLOADS=$d/in SUPERFETCHER_SILENT=1
+"$me" app --no-open > "$d/app" 2>&1 & sleep 1; url=$("$me" link "$d/Trip"); rm -rf "$d/in/"*
+"$me" -q -d "$d/in" "$url"; diff -r "$d/Trip" "$d/in/Trip" && "$me" list | grep -q "downloaded 1 times" && ok "a link kept by the app"
+id=$("$me" --json list 2>/dev/null | head -c 0; "$me" list --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["id"])')
+"$me" remove "$id"; sleep .5; "$me" -q -d "$d/in" "$url" 2>/dev/null && bad "it still works" || ok "taken off the list, it is gone"
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"link\",\"arguments\":{\"paths\":[\"$d/f\"]}}}" | timeout 10 "$me" mcp | grep -q 'http://127.0.0.1:8797/' && ok "an agent makes one"

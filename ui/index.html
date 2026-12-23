@@ -134,11 +134,12 @@ form.add .seg { align-self: center } small { color: var(--ink-3); font-size: var
   <div class="field"><span>Theme<br><small id="tname"></small></span><div class="themes" id="themes"></div></div>
 </div></dialog>
 <dialog id="near"><div class="sheet" tabindex="-1" autofocus>
-  <div><h2>Send to a device nearby</h2><button class="icon" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div><h2>Send</h2><button class="icon" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="field"><span id="what"></span><div class="pick"><button class="btn" data-pick="files">Files</button><button class="btn" data-pick="dir" title="A whole folder">Folder</button><button class="btn" data-pick="text">Text</button></div></div>
   <textarea id="words" rows="3" hidden placeholder="A message, a link, a password" aria-label="Text to send"></textarea>
   <ul id="peers"></ul>
   <p id="alone"><b>Looking around</b><br>Open Superfetcher, LocalSend or Quick Share on the other device, on the same Wi-Fi.</p>
+  <button id="link" class="peer"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"/></svg><span>Anyone, with a link<small>Opens in any browser, anywhere. Works while this app is open.</small></span></button>
   <button id="web" class="peer"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 20h2"/></svg><span>A phone without an app<small>Scan a code. Works on every iPhone and Android, both ways.</small></span></button>
   <div class="scan" hidden><svg aria-label="Code to scan with your phone"></svg><p>Scan this with the phone’s camera, on the same Wi-Fi. Files you choose here can be saved there, and files chosen there land in your downloads.</p></div>
 </div></dialog>
@@ -182,6 +183,7 @@ groups[1].h.append(el('span', { textContent: 'Needs you' }));
 function meta(i) {
   const m = [], add = (t, c) => t && m.push(el('span', { textContent: t, className: c || '' })), reused = i.reused_bytes || 0;
   if (i.text != null) return add(i.to ? 'To ' + i.to : 'From ' + i.from), m;
+  if (i.link) return add(size(i.size)), add(i.away ? 'Offline. It works again when you are back online' : i.times ? `Downloaded ${i.times === 1 ? 'once' : i.times + ' times'}` : 'Works while this app is open'), m;
   if (i.state !== 'failed') add(i.to ? 'To ' + i.to : i.from && 'From ' + i.from);
   if (i.to && i.state === 'active' && !i.done) return add(i.pin ? `Waiting for a yes there. Both show ${i.pin}` : 'Waiting for a yes there'), m;
   if (i.state === 'active') {
@@ -219,7 +221,7 @@ function row(i) {
     r.li.dataset.state = i.state; r.state = key;
     const b = (a, label, icon = a, quiet = '') => { const x = el('button', { className: 'icon ' + quiet, title: label, onclick: () => act(i, a) }, svg(icon)); x.setAttribute('aria-label', `${label}: ${i.name}`); return x };
     const pick = many && el('button', { className: 'icon', title: 'Choose files', onclick: () => choose(i.id, r) }, svg('list')); if (pick) pick.setAttribute('aria-label', 'Choose files: ' + i.name);
-    r.acts.replaceChildren(...(pick ? [pick] : []), ...{ active: [i.url ? b('pause', 'Pause') : b('pause', 'Stop', 'remove')], waiting: state.asleep && !i.now ? [b('resume', 'Start now')] : [b('pause', 'Pause')], paused: [b('resume', 'Resume')], failed: [b('resume', 'Try again', 'retry')], done: i.text != null ? [copier(i)] : i.to && !state.phone ? [] : state.phone ? [b('save', 'Save to this phone', 'active')] : [b('folder', 'Show in folder', 'folder', 'quiet')] }[i.state] || [], ...(state.phone || !i.url && i.state === 'active' ? [] : [b('remove', 'Remove from list', 'remove', 'quiet')]));
+    r.acts.replaceChildren(...(pick ? [pick] : []), ...{ active: [...(i.link ? [copier({ text: i.link, name: i.name })] : []), i.url ? b('pause', 'Pause') : b('pause', 'Stop', 'remove')], waiting: state.asleep && !i.now ? [b('resume', 'Start now')] : [b('pause', 'Pause')], paused: [b('resume', 'Resume')], failed: [b('resume', 'Try again', 'retry')], done: i.text != null ? [copier(i)] : i.to && !state.phone ? [] : state.phone ? [b('save', 'Save to this phone', 'active')] : [b('folder', 'Show in folder', 'folder', 'quiet')] }[i.state] || [], ...(state.phone || !i.url && i.state === 'active' ? [] : [b('remove', 'Remove from list', 'remove', 'quiet')]));
     if (had) r.acts.firstChild.focus();
   }
   r.bar.hidden = !['active', 'paused'].includes(i.state) || !i.total;
@@ -374,12 +376,13 @@ async function give(p) {
   if (!chosen.length && !words()) return $('#words').hidden ? $('#files').click() : $('#words').focus();
   const list = chosen, key = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), stage = async () => { for (const [n, c] of list.entries()) c.uri ? droid.stage(key, n, c.uri) : await put(`stage?key=${key}&n=${n}`, c.file) };
   const body = { to: p ? p.id : 'web', text: words(), key, files: list.map(c => ({ name: c.name, size: c.file.size, modified: c.file.lastModified })) };
-  try { if (p) { await api('send', body); chosen = []; $('#near').close(); poll(); await stage() } else { await stage(); await api('send', body); chosen = []; note('Ready to save on the phone') } poll() } catch (e) { note(e.message) }
+  try { if (p) { const r = await api('send', body); if (r.link) copy(r.link); chosen = []; $('#near').close(); poll(); await stage() } else { await stage(); await api('send', body); chosen = []; note('Ready to save on the phone') } poll() } catch (e) { note(e.message) }
 }
 $('#give').onclick = () => state.phone ? $('#files').click() : openNear();
 $('#near').onclick = e => { const k = e.target.dataset?.pick; if (k === 'text') { $('#words').hidden = !$('#words').hidden; $('#words').focus() } else if (k) $(k === 'dir' ? '#dirs' : '#files').click(); else if (e.target === $('#near') || e.target.closest('[data-close]')) $('#near').close() };
 $('#near').onclose = () => { chosen = []; $('#words').value = ''; $('#words').hidden = true };
 for (const f of ['#files', '#dirs']) $(f).onchange = e => { choice(e.target.files); e.target.value = '' };
+$('#link').onclick = () => give({ id: 'link' });
 $('#web').onclick = () => (state.door ? Promise.resolve() : api('phone', { on: true })).then(() => chosen.length || words() ? give() : poll(), e => note(e.message));
 $('#ask').onclick = e => { const y = e.target.dataset?.yes; if (y != null) { api('answer', { id: +$('#ask').dataset.id, yes: !!y, always: $('#always input').checked }).then(poll); $('#ask').close() } };
 $('#ask').oncancel = () => api('answer', { id: +$('#ask').dataset.id, yes: false });
