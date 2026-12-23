@@ -27,6 +27,7 @@ These work on the list in the app. It starts in the background if it is not open
   superfetcher set                 show the settings
   superfetcher set KEY VALUE       change one: dir, at-once, limit, quality, subs,
                                    night, sort, unpack, after, nearby, phone, name,
+                                   night takes hours too, like 23:00-07:30;
                                    aria2 (lets AriaNg and buttons made for aria2 in)
   superfetcher answer yes|no       to someone nearby (--always: also from now on)
 
@@ -227,7 +228,16 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                 let number = |v: &str| v.parse::<u64>().map_err(|_| Fail { code: USAGE, msg: format!("{k} needs a number") });
                 match *k {
                     "nearby" | "phone" | "aria2" => call("POST", &format!("/api/{k}"), json!({"on": on(v)?}))?,
-                    "subs" | "night" | "sort" | "unpack" => call("POST", "/api/settings", json!({*k: on(v)?}))?,
+                    "night" => {
+                        let zone = std::process::Command::new("date").arg("+%z").output().ok().and_then(|o| {
+                            let z = String::from_utf8(o.stdout).ok()?.trim().parse::<i64>().ok()?;
+                            Some(-(z / 100 * 60 + z % 100))
+                        });
+                        let mut b = match app::hours(v) { Some(_) => json!({"night": true, "hours": v}), None => json!({"night": on(v)?}) };
+                        if let Some(z) = zone { b["zone"] = z.into() }
+                        call("POST", "/api/settings", b)?
+                    }
+                    "subs" | "sort" | "unpack" => call("POST", "/api/settings", json!({*k: on(v)?}))?,
                     "after" => call("POST", "/api/settings", json!({"after": match *v { "nothing" | "stay" => "", "sleep" | "off" => v, _ => return fail(USAGE, "after is nothing, sleep or off") }}))?,
                     "at-once" => call("POST", "/api/settings", json!({"at_once": Some(number(v)?).filter(|n| (1..=10).contains(n)).ok_or(Fail { code: USAGE, msg: "at-once goes from 1 to 10".into() })?}))?,
                     "quality" => call("POST", "/api/settings", json!({"quality": if *v == "best" { 0 } else { number(v.trim_end_matches('p'))? }}))?,
@@ -239,7 +249,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             }
             let v = call("GET", "/api/state", Value::Null)?;
             let s = &v["settings"];
-            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": s["night"], "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "name": v["nearby"]["name"]});
+            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": if s["night"] == true { s["hours"].clone() } else { false.into() }, "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "name": v["nearby"]["name"]});
             let show = |k: &str| match (k, &all[k]) {
                 ("limit", v) if v == 0 => "off".into(),
                 ("limit", v) => format!("{}/s", size(v.as_u64().unwrap_or(0))),

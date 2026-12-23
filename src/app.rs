@@ -82,10 +82,10 @@ impl Queue {
     pub fn busy(&self, id: u64) -> bool {
         self.running.contains_key(&id)
     }
-    /// Holding new downloads back until the night: from one to six, by the clock of whoever turned this on.
+    /// Holding new downloads back until their hours, by the clock of whoever turned this on.
     fn asleep(&self) -> bool {
-        let hour = (now() as i64 - self.settings["zone"].as_i64().unwrap_or(0) * 60).rem_euclid(86400) / 3600;
-        self.settings["night"] == true && !(1..6).contains(&hour)
+        let minute = (now() as i64 / 60 - self.settings["zone"].as_i64().unwrap_or(0)).rem_euclid(1440);
+        self.settings["night"] == true && !self.settings["hours"].as_str().and_then(hours).is_none_or(|h| within(h, minute))
     }
     /// Splits the total speed limit between the downloads that are running.
     pub fn share_limit(&mut self) {
@@ -162,8 +162,8 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     items.retain(|i| i["to"] != "your phone");
     let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "follow": []});
-    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "sort", "unpack", "zone", "aria2", "follow"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "follow": []});
+    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "sort", "unpack", "zone", "aria2", "follow"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
@@ -726,6 +726,9 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                     g.settings[k] = body[k].clone();
                 }
             }
+            if let Some((a, b)) = body["hours"].as_str().and_then(hours) {
+                g.settings["hours"] = format!("{:02}:{:02}-{:02}:{:02}", a / 60, a % 60, b / 60, b % 60).into();
+            }
             if let Some(z) = body["zone"].as_i64().filter(|z| z.abs() <= 14 * 60) {
                 g.settings["zone"] = z.into();
             }
@@ -892,4 +895,28 @@ fn call(port: u16, token: &str, method: &str, path: &str, body: &str) -> Option<
         "401" => None, // another program has our old port
         _ => Some(Err(text)),
     }
+}
+
+/// "23:00-07:30" in minutes of the day.
+pub fn hours(s: &str) -> Option<(i64, i64)> {
+    let one = |t: &str| {
+        let (h, m) = t.trim().split_once(':').unwrap_or((t.trim(), "0"));
+        Some((h.parse::<i64>().ok().filter(|h| (0..24).contains(h))?, m.parse::<i64>().ok().filter(|m| (0..60).contains(m))?)).map(|(h, m)| h * 60 + m)
+    };
+    let (a, b) = s.split_once('-')?;
+    Some((one(a)?, one(b)?)).filter(|(a, b)| a != b)
+}
+/// Such hours may go over midnight.
+fn within((a, b): (i64, i64), minute: i64) -> bool {
+    if a < b { (a..b).contains(&minute) } else { minute >= a || minute < b }
+}
+
+#[cfg(test)]
+#[test]
+fn knows_its_hours() {
+    assert_eq!(hours("23:00-07:30"), Some((1380, 450)));
+    assert_eq!(hours("1-6"), Some((60, 360)));
+    assert!(hours("25-6").is_none() && hours("6-6").is_none() && hours("off").is_none());
+    assert!(within((1380, 450), 0) && within((1380, 450), 1400) && !within((1380, 450), 450));
+    assert!(within((60, 360), 60) && !within((60, 360), 360));
 }
