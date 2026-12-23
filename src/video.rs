@@ -1,6 +1,6 @@
 //! Videos and music from the sites yt-dlp knows. It finds the media; we show
 //! progress, resume, and hand over the finished file.
-use crate::{Opts, deliver, fetch::{LIMIT, STOP}, ui::Ui, util::*};
+use crate::{Opts, deliver, fetch::{LIMIT, STOP}, site, tools, ui::Ui, util::*};
 use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -9,12 +9,6 @@ use std::{
     thread,
     time::Duration,
 };
-
-fn tool() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
-    let own = crate::index::data_dir().map(|d| d.join("bin"));
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).chain(own).map(|d| d.join(name)).find(|p| p.is_file())
-}
 
 /// Sites where the page itself is never what someone wants.
 pub fn known(url: &str) -> bool {
@@ -25,36 +19,62 @@ pub fn known(url: &str) -> bool {
 /// Something a player can open right away, for watching while the best version is on its way:
 /// picture and sound in one file, and what to send along when asking for it.
 pub fn simple(url: &str, audio: bool) -> Option<(String, Vec<(String, String)>)> {
-    let what = if audio { "ba[protocol^=http][protocol!*=dash]/b[protocol^=http][protocol!*=dash]" } else { "b[protocol^=http][protocol!*=dash][vcodec^=avc]/b[protocol^=http][protocol!*=dash]" };
-    let out = Command::new(tool()?).args(["--no-playlist", "--playlist-items", "1", "--no-warnings", "-f", what, "--print", "%(url)s", "--print", "%(http_headers)j", "--", url])
-        .stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut lines = text.lines();
-    let at = lines.next().filter(|l| l.starts_with("http"))?.to_string();
-    let more = lines.next().and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok());
-    let more = more.as_ref().and_then(|m| m.as_object()).into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())));
-    Some((at, more.filter(|h| !h.0.eq_ignore_ascii_case("accept-encoding")).collect()))
+    let info = site::remembered(url).or_else(|| site::look(url, &[], true).ok()?)?;
+    match site::choose(&info, audio, 0, false, false) {
+        site::Way::File(f) => {
+            let more = f["http_headers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())));
+            Some((f["url"].as_str()?.into(), more.filter(|h| !h.0.eq_ignore_ascii_case("accept-encoding")).collect()))
+        }
+        _ => None,
+    }
 }
 
 /// Ok(false): not a video page after all, so treat it as a plain file.
 pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
-    let Some(tool) = tool() else {
-        if cfg!(target_os = "android") && (known(url) || o.audio || stream) {
-            return fail(USAGE, "Videos do not work on Android yet. Send them to your computer");
-        }
+    // Get it if this is surely about a video. For any other page it is not worth the wait.
+    if known(url) || o.audio || stream || tools::ytdlp().is_some() {
+        tools::prepare(&Ui::new("", o.json, o.quiet)).or_else(|f| if tools::ytdlp().is_some() { Ok(()) } else { Err(f) })?;
+    }
+    let Some(tool) = tools::ytdlp() else {
         if known(url) || o.audio || stream {
             return fail(USAGE, "Videos need yt-dlp. Install it from your package manager or https://github.com/yt-dlp/yt-dlp");
         }
         return Ok(false);
     };
+    // One video without extras we do ourselves: that is faster, and it can be watched meanwhile.
+    if !o.subs || !tools::ffmpeg() {
+        let mut kept = site::remembered(url).filter(|_| !o.fresh);
+        for _ in 0..3 {
+            let info = match kept.take() {
+                Some(i) => i,
+                None => match site::look(url, &o.headers, stream)? {
+                    Some(i) => { site::remember(url, &i); i }
+                    None => return Ok(false),
+                },
+            };
+            if info["_type"] == "playlist" && !tools::ffmpeg() {
+                return list(url, o, dir, &info).map(|_| true);
+            }
+            if info["_type"] == "playlist" || info["is_live"] == true {
+                break;
+            }
+            match site::get(url, o, dir, &info) {
+                Ok(true) => return Ok(true),
+                Ok(false) => break,
+                // The addresses only live for some hours, and then new ones are needed.
+                Err(f) if f.msg == crate::fetch::EXPIRED || f.code == NOT_FOUND => site::forget(url),
+                Err(f) => return Err(f),
+            }
+        }
+    }
     let shop = deliver::workshop(dir, &format!("{url}{}", o.audio))?;
     let lock = deliver::hold(&shop)?;
     let files = shop.join("files");
     let mut ui = Ui::new(crate::net::host(url), o.json, o.quiet);
-    let mut first = fetch(&tool, url, o, &files, stream, &mut ui)?;
+    let mut first = fetch(tool, url, o, &files, stream, &mut ui)?;
     if first.missing > 0 && !finished(&files).is_empty() {
         // Often it was only a hiccup. What is already here is not fetched again.
-        let again = fetch(&tool, url, o, &files, stream, &mut ui)?;
+        let again = fetch(tools::ytdlp().unwrap_or_else(|| Command::new("yt-dlp")), url, o, &files, stream, &mut ui)?;
         first = Run { net: first.net + again.net, list: again.list.or(first.list), ..again };
     }
     let mut done = finished(&files);
@@ -64,8 +84,7 @@ pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
             let _ = std::fs::remove_dir_all(&shop);
             return Ok(false);
         }
-        let why = first.said.lines().rev().find_map(|l| l.strip_prefix("ERROR: ")).unwrap_or("The video could not be downloaded");
-        return fail(NETWORK, why.split(". ").next().unwrap_or(why).to_string());
+        return fail(NETWORK, site::why(&first.said));
     }
     drop(lock);
     let got = done.len();
@@ -85,6 +104,50 @@ pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
     }
     deliver::hand_over(&mut ui, o, url, &shop, &made, dir, None, first.net)?;
     Ok(true)
+}
+
+/// Every video of a list, one after the other, in a folder of its own.
+fn list(url: &str, o: &Opts, dir: &Path, info: &serde_json::Value) -> Res<()> {
+    let mut ui = Ui::new(crate::net::host(url), o.json, o.quiet);
+    let to = dir.join(site::title(info));
+    std::fs::create_dir_all(&to)?;
+    ui.rename(&site::title(info));
+    let all: Vec<&serde_json::Value> = info["entries"].as_array().into_iter().flatten().filter(|e| e["url"].is_string()).collect();
+    let (mut why, mut size) = (vec![], 0);
+    let quiet = Opts { json: false, quiet: true, out: None, sort: false, unpack: false, ..o.clone() };
+    for (n, e) in all.iter().enumerate() {
+        let url = e["url"].as_str().unwrap_or("");
+        ui.event(serde_json::json!({"event": "stage", "stage": format!("{} of {}", n + 1, all.len())}));
+        // What an earlier run finished is there under its number.
+        let begins = format!("{:02} - ", n + 1);
+        let here = |to: &Path| std::fs::read_dir(to).into_iter().flatten().flatten().find(|f| f.file_name().to_string_lossy().starts_with(&begins));
+        if here(&to).is_none() {
+            let r = site::look(url, &o.headers, true).and_then(|i| {
+                let Some(mut i) = i else { return fail(NOT_FOUND, "There is no video") };
+                i["title"] = format!("{begins}{}", site::title(&i)).into();
+                if site::get(url, &quiet, &to, &i)? { Ok(()) } else { fail(USAGE, "This one needs ffmpeg") }
+            });
+            match r {
+                Err(f) if f.code == PAUSED => return Err(f),
+                Err(f) => why.push(format!("{}: {}", e["title"].as_str().unwrap_or(url), f.msg)),
+                Ok(()) => {}
+            }
+        }
+        size += here(&to).and_then(|f| f.metadata().ok()).map_or(0, |m| m.len());
+    }
+    ui.event(serde_json::json!({"event": "stage", "stage": ""}));
+    if why.len() == all.len() {
+        let _ = std::fs::remove_dir(&to);
+        return fail(NETWORK, why.first().cloned().unwrap_or("There is nothing in this list".into()));
+    }
+    if !why.is_empty() {
+        let note = format!("{} of {} could not be downloaded", why.len(), all.len());
+        ui.say(&format!("{note}:\n  {}", why.join("\n  ")));
+        ui.event(serde_json::json!({"event": "note", "note": note, "details": why}));
+    }
+    ui.ok(&format!("{}  {}", to.display(), crate::ui::size(size)));
+    ui.event(serde_json::json!({"event": "done", "url": url, "path": to, "size": size, "network_bytes": size, "reused_bytes": 0}));
+    Ok(())
 }
 
 /// Complete files only: no parts, thumbnails or bookkeeping.
@@ -109,8 +172,7 @@ struct Run {
     said: String,
 }
 
-fn fetch(tool: &Path, url: &str, o: &Opts, files: &Path, stream: bool, ui: &mut Ui) -> Res<Run> {
-    let mut c = Command::new(tool);
+fn fetch(mut c: Command, url: &str, o: &Opts, files: &Path, stream: bool, ui: &mut Ui) -> Res<Run> {
     // Without the generic extractor, pages it does not know are refused at once.
     c.args(["--use-extractors", if stream { "default" } else { "default,-generic" }, "--no-playlist", "--ignore-errors", "--no-simulate", "--progress", "--newline", "--color", "never",
         "--embed-metadata", "-o", "%(playlist_index&{:0>2} - |)s%(title).150B.%(ext)s", "--print", "before_dl:@name %(playlist_index&{} of |)s%(playlist_count&{}: |)s%(title)s",

@@ -107,8 +107,6 @@ pub struct Plan {
     pub head: Vec<u8>,
     pub chunks: Vec<Chunk>,
     pub size: u64,
-    /// The first byte of each file that is a fragment.
-    pub starts: Vec<u64>,
     tracks: Vec<Track>,
 }
 
@@ -214,13 +212,14 @@ pub fn plan(tracks: Vec<Track>) -> Option<Plan> {
     x.extend(list);
     head.extend(wrap(b"sidx", &[&x]));
     chunks.iter_mut().for_each(|c| c.at += head.len() as u64);
-    Some(Plan { size: head.len() as u64 + at, starts: tracks.iter().map(|t| t.parts[0].0).collect(), head, chunks, tracks })
+    Some(Plan { size: head.len() as u64 + at, head, chunks, tracks })
 }
 
 impl Plan {
     /// Writes what came for `track` at `pos` of its own file to where it belongs.
     pub fn write(&self, file: &File, track: usize, mut buf: &[u8], mut pos: u64) -> Io<()> {
-        let mut mine = self.chunks.iter().filter(|c| c.track == track && c.from + c.len > pos);
+        let begin = pos;
+        let mut mine = self.chunks.iter().filter(|c| c.track == track && c.from + c.len > begin);
         while !buf.is_empty() {
             let Some(c) = mine.next() else { return Ok(()) };
             if pos < c.from {

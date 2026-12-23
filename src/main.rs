@@ -12,13 +12,16 @@ mod index;
 mod link;
 mod mcp;
 mod metalink;
+mod mp4;
 mod nearby;
 mod net;
 mod play;
 mod race;
 mod remote;
 mod share;
+mod site;
 mod swap;
+mod tools;
 mod torrent;
 mod ui;
 mod util;
@@ -273,6 +276,9 @@ fn parse() -> Res<Opts> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--python") {
+        tools::python_main(&args[1..]);
+    }
     if browser::called(&args) {
         return browser::answer(&args);
     }
@@ -473,6 +479,13 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         fs::create_dir_all(&into)?;
         let file = if torrent::is_magnet(url) { None } else { Some(fs::read(url)?) };
         return torrent::get(url, file, o, &into);
+    }
+    // Pages of the big video sites: nobody wants the page itself, so do not even ask for it.
+    if !o.raw && (video::known(url) || site::note(url).is_some_and(|n| n.exists())) {
+        fs::create_dir_all(&into)?;
+        if video::get(url, o, &into, false)? {
+            return Ok(());
+        }
     }
     // Ask for the published checksum at the same time as the file.
     let api: Option<Lookup> = o.sha256.is_none().then(|| {

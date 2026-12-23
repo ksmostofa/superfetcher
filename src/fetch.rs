@@ -16,7 +16,7 @@ use std::{
 
 /// The server has another file now than when we began.
 pub const CHANGED: &str = "The file changed on the server during the download. Run it again to start over";
-const EXPIRED: &str = "This link no longer works. Paste a new one to continue where it stopped";
+pub const EXPIRED: &str = "This link no longer works. Paste a new one to continue where it stopped";
 
 const MAX_PIECE: u64 = 256 << 20;
 /// The smallest piece worth a connection. On long lines asking early beats asking for much:
@@ -103,6 +103,10 @@ struct State {
     /// Last time the server said it was too busy.
     busy: Instant,
     fatal: Option<Fail>,
+    /// Where somebody is watching. `eye`: this is one of several files that become one, so whoever
+    /// joins them says where; otherwise the wish of the whole program counts.
+    want: Option<u64>,
+    eye: bool,
     /// The thread in `run`, woken the moment everything is here.
     boss: Option<thread::Thread>,
 }
@@ -120,6 +124,8 @@ pub struct Job {
     pub file: File,
     pub size: u64,
     most: usize,
+    /// The file this one becomes a part of, and which part.
+    place: Option<(Arc<crate::mp4::Plan>, usize)>,
     s: Mutex<State>,
 }
 
@@ -141,9 +147,35 @@ impl Job {
             // trip, the slower each connection gets going, and the more of them it takes.
             // On short ones more only gets in the way of a video call. The tuner and past lessons adjust it.
             target: lesson.map_or(if small { 12 } else if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(least).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, capped: false, settled: false, delay: trip, least, eager: true, ceiling: max,
-            next: 0, late: 0., moved: now, busy: now, fatal: None, boss: None,
+            next: 0, late: 0., moved: now, busy: now, fatal: None, boss: None, want: None, eye: false,
         };
-        Arc::new(Job { net, sources, file, size, most: max, s: Mutex::new(s) })
+        Arc::new(Job { net, sources, file, size, most: max, place: None, s: Mutex::new(s) })
+    }
+
+    /// For one of the files that `place` puts together.
+    #[allow(clippy::too_many_arguments)]
+    pub fn joined(net: Arc<Net>, source: Source, file: File, size: u64, done: Ranges, max: usize, trip: f64, place: (Arc<crate::mp4::Plan>, usize)) -> Arc<Self> {
+        let mut j = Self::new(net, vec![source], file, size, done, max, None, trip);
+        if let Some(j) = Arc::get_mut(&mut j) {
+            j.place = Some(place);
+            j.s.get_mut().unwrap().eye = true;
+        }
+        j
+    }
+
+    /// Somebody watches from here on.
+    pub fn look_at(&self, at: u64) {
+        let mut s = self.s.lock().unwrap();
+        s.want = Some(at);
+        s.focus(at);
+    }
+
+    pub fn failed(&self) -> bool {
+        self.s.lock().unwrap().fatal.is_some()
+    }
+
+    pub fn give_up(&self) {
+        self.s.lock().unwrap().fatal.get_or_insert(Fail { code: NETWORK, msg: String::new() });
     }
 
     pub fn done(&self) -> Ranges {
@@ -194,8 +226,9 @@ impl Job {
             {
                 let mut s = self.s.lock().unwrap();
                 tick(s.done.total(), s.net, s.active.len());
-                if let Some(at) = play::wanted() {
-                    if play::fresh() {
+                if let Some(at) = play::wanted().filter(|_| !s.eye) {
+                    if s.want != Some(at) {
+                        s.want = Some(at);
                         s.focus(at);
                     }
                     play::tell(at, s.done.reach(at));
@@ -344,7 +377,11 @@ impl Job {
                 return if pos >= end { Ok(()) } else { Err(Trouble::Retry("The connection closed early".into())) };
             }
             let n = (n as u64).min(end.saturating_sub(pos));
-            write_at(&self.file, &buf[..n as usize], pos).map_err(|e| Trouble::Fatal(Fail {
+            let put = match &self.place {
+                Some((plan, k)) => plan.write(&self.file, *k, &buf[..n as usize], pos),
+                None => write_at(&self.file, &buf[..n as usize], pos),
+            };
+            put.map_err(|e| Trouble::Fatal(Fail {
                 code: DISK,
                 msg: if e.kind() == std::io::ErrorKind::StorageFull { "The disk is full".into() } else { format!("Cannot write: {e}") },
             }))?;
@@ -636,7 +673,7 @@ impl State {
     }
 
     fn take(&mut self) -> Option<(u64, u64, u64)> {
-        if let Some(x) = play::wanted().and_then(|at| self.next_for(at)) {
+        if let Some(x) = self.want.and_then(|at| self.next_for(at)) {
             return Some(x);
         }
         if let Some((a, b)) = self.todo.pop() {
@@ -649,9 +686,9 @@ impl State {
             let waiting: u64 = b - a + self.todo.iter().map(|t| t.1 - t.0).sum::<u64>();
             // Where each connection has its own limit, the last little bit goes to as many as possible.
             let short = if self.capped && waiting < 1 << 20 { 0 } else { (speed * self.wait() * 5.) as u64 };
-            let len = (waiting * 3 / (4 * self.target.max(1) as u64)).max(short).clamp(self.least, MAX_PIECE);
+            let len = (waiting * 3 / (4 * self.target.max(1) as u64)).max(short).clamp(self.least, if self.eye { 8 << 20 } else { MAX_PIECE }); // video sites slow long answers down
             // Few connections and little left: an equal share each, and nobody has to ask twice.
-            let len = if self.ceiling <= 6 { len.max(waiting.div_ceil(self.ceiling as u64).min(1 << 20)) } else { len };
+            let len = if self.ceiling <= 6 && !self.eye { len.max(waiting.div_ceil(self.ceiling as u64).min(1 << 20)) } else { len };
             let len = if self.trial { len.min(short.max(1 << 20) * 2) } else { len };
             // Do not leave a crumb behind.
             let cut = if b - a > len + len / 4 { a + len } else { b };
