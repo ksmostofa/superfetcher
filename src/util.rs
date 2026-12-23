@@ -46,6 +46,10 @@ impl Ranges {
         }
         self.0.splice(i..j, [(lo, hi)]);
     }
+    /// The end of what is here from `at` on; `at` itself if nothing is.
+    pub fn reach(&self, at: u64) -> u64 {
+        self.0.get(self.0.partition_point(|r| r.1 <= at)).filter(|r| r.0 <= at).map_or(at, |r| r.1)
+    }
     pub fn total(&self) -> u64 {
         self.0.iter().map(|r| r.1 - r.0).sum()
     }
@@ -219,6 +223,7 @@ mod tests {
         assert_eq!(r.gaps_in(12, 45), [(40, 45)]);
         assert_eq!(r.gaps_in(12, 30), []);
         assert_eq!(r.total(), 32);
+        assert_eq!([0, 2, 10, 39, 40].map(|n| r.reach(n)), [2, 2, 40, 40, 40]);
     }
     #[test]
     fn decoding() {

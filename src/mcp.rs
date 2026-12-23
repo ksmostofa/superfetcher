@@ -32,6 +32,8 @@ fn tools() -> Value {
                 "proxy": text("http://, socks4:// or socks5:// address to go through")}), (false, true)),
         tool("add", "Add to the list", "Put links in the Superfetcher app's list and return at once. They download in the background, a few at a time, and the person can see them.",
             &["urls"], json!({"urls": {"type": "array", "items": {"type": "string"}}, "audio": yes("Only the sound of videos."), "grab": yes("The urls are pages: add every file they link to."), "only": text("With grab: just names that fit, like *.pdf or *.zip,*.7z")}), (false, false)),
+        tool("play", "Play while downloading", "Play a film or song on this computer while it is still downloading: a link, a magnet link, a page with a video, or something in the list. Opens the person's player (mpv, VLC...) unless address is true; then it returns an address any player can open.",
+            &["what"], json!({"what": text("A URL, or an id from list"), "file": {"type": "integer", "description": "Which file of a torrent, from torrent_files. Left out: the main one."}, "audio": yes("Only the sound of a video."), "address": yes("Do not open a player, just return the address.")}), (false, false)),
         tool("follow", "Follow a feed or page", "Watch an RSS or Atom feed (podcasts, torrents, video channels) or a web page, and download whatever appears on it from now on, while the app is open. Without url, shows what is followed.",
             &[], json!({"url": text("The feed or page"), "only": text("Just names that fit, like *1080p* or *.pdf"), "audio": yes("Only the sound of videos."), "stop": yes("Stop following it.")}), (false, false)),
         tool("list", "Show the list", "Everything in the app's list with its id, state, progress and path, messages that came in, and whoever nearby is asking to send something.", &[], json!({}), (true, false)),
@@ -67,6 +69,7 @@ fn command(tool: &str, a: &Value) -> Result<Vec<String>, String> {
         }
         "add" => { flags(&mut c, &[("audio", "--audio"), ("grab", "--grab"), ("only", "--only")]); c.push("--".into()); c.extend(list("urls")) }
         "follow" => { flags(&mut c, &[("only", "--only"), ("audio", "--audio"), ("stop", "--stop")]); c.push("--".into()); c.extend(s("url")) }
+        "play" => { flags(&mut c, &[("audio", "--audio"), ("address", "--address")]); c.push("--".into()); c.push(need("what")?); c.extend(s("file")) }
         "list" | "nearby" => {}
         "race" => c.push("--quick".into()),
         "control" => {

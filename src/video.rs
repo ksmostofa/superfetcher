@@ -22,6 +22,20 @@ pub fn known(url: &str) -> bool {
     ["youtube.com", "youtu.be", "music.youtube.com", "vimeo.com", "twitch.tv", "soundcloud.com", "tiktok.com", "dailymotion.com", "bilibili.com"].contains(&h)
 }
 
+/// Something a player can open right away, for watching while the best version is on its way:
+/// picture and sound in one file, and what to send along when asking for it.
+pub fn simple(url: &str, audio: bool) -> Option<(String, Vec<(String, String)>)> {
+    let what = if audio { "ba[protocol^=http][protocol!*=dash]/b[protocol^=http][protocol!*=dash]" } else { "b[protocol^=http][protocol!*=dash][vcodec^=avc]/b[protocol^=http][protocol!*=dash]" };
+    let out = Command::new(tool()?).args(["--no-playlist", "--playlist-items", "1", "--no-warnings", "-f", what, "--print", "%(url)s", "--print", "%(http_headers)j", "--", url])
+        .stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines();
+    let at = lines.next().filter(|l| l.starts_with("http"))?.to_string();
+    let more = lines.next().and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok());
+    let more = more.as_ref().and_then(|m| m.as_object()).into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())));
+    Some((at, more.filter(|h| !h.0.eq_ignore_ascii_case("accept-encoding")).collect()))
+}
+
 /// Ok(false): not a video page after all, so treat it as a plain file.
 pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
     let Some(tool) = tool() else {
@@ -146,6 +160,7 @@ fn fetch(tool: &Path, url: &str, o: &Opts, files: &Path, stream: bool, ui: &mut 
             Ok(l) => {
                 if let Some(n) = l.strip_prefix("@name ") {
                     ui.rename(n);
+                    ui.event(serde_json::json!({"event": "page", "page": true}));
                 } else if let Some(n) = l.strip_prefix("@list ").map(str::trim).filter(|n| !n.is_empty()) {
                     list = Some(n.to_string());
                 } else if let Some(p) = l.trim().strip_prefix("@p ") {

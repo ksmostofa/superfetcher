@@ -3,12 +3,15 @@
 use crate::{app, ui::{size, span}, util::*};
 use serde_json::{Value, json};
 
-pub const JOBS: [&str; 13] = ["add", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
+pub const JOBS: [&str; 14] = ["add", "play", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
 const HELP: &str = "\
 These work on the list in the app. It starts in the background if it is not open.
 
   superfetcher add URL...          put links in the list (--audio: only the sound;
                                    --grab: all files the page links to, --only '*.pdf')
+  superfetcher play URL|ID [N]     watch or listen while it downloads, in mpv, VLC or such
+                                   (N: which file of a torrent; --address: only print
+                                   the address, for any player)
   superfetcher list                what is in it, and who wants to send you something
   superfetcher pause ID...         or resume, remove, open, folder. \"all\" works too
   superfetcher files ID [1,3]      the files of a torrent, or get only some
@@ -53,7 +56,7 @@ fn line(i: &Value) -> String {
 }
 
 pub fn cli(job: &str, args: &[String]) -> Res<()> {
-    let (mut stop, mut what, mut json, mut audio, mut always, mut plain, mut text, mut grab, mut only) = (false, vec![], false, false, false, false, None, false, None::<&String>);
+    let (mut address, mut stop, mut what, mut json, mut audio, mut always, mut plain, mut text, mut grab, mut only) = (false, false, vec![], false, false, false, false, None, false, None::<&String>);
     let mut args = args.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -63,6 +66,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             "--audio" => audio = true,
             "--grab" => grab = true,
             "--stop" => stop = true,
+            "--address" => address = true,
             "--only" => only = Some(args.next().ok_or(Fail { code: USAGE, msg: "--only needs a value".into() })?),
             "--text" => text = Some(args.next().ok_or(Fail { code: USAGE, msg: "--text needs a value".into() })?),
             "--always" => always = true,
@@ -85,6 +89,28 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             let v = call("POST", "/api/add", json!({"items": items}))?;
             if v["added"] == 0 { return fail(USAGE, "That is not a link the app can take") }
             say(v.clone(), format!("Added {}", v["added"]));
+        }
+        "play" => {
+            let Some(w) = what.first() else { return fail(USAGE, HELP) };
+            let id = match w.parse::<u64>() {
+                Ok(n) => n,
+                Err(_) => {
+                    let u = if w.contains(':') { w.to_string() } else { format!("https://{w}") };
+                    let v = call("POST", "/api/add", json!({"items": [{"url": u, "audio": audio}]}))?;
+                    v["id"].as_u64().ok_or(Fail { code: USAGE, msg: "That is not a link the app can take".into() })?
+                }
+            };
+            let file = what.get(1).map(|n| n.parse::<u64>().map_err(|_| Fail { code: USAGE, msg: "Give the number of a file, from superfetcher files".into() })).transpose()?;
+            // What it is may show only after a moment, such as for a video page or a magnet link.
+            let begun = std::time::Instant::now();
+            let v = loop {
+                match call("POST", "/api/play", json!({"id": id, "file": file, "outside": !address})) {
+                    Err(f) if f.msg.starts_with("There is nothing") && begun.elapsed().as_secs() < 15 => std::thread::sleep(std::time::Duration::from_millis(300)),
+                    r => break r?,
+                }
+            };
+            let text = if address { v["address"].as_str().unwrap_or("").into() } else { format!("Playing {} in {}", v["name"].as_str().unwrap_or(""), v["player"].as_str().unwrap_or("")) };
+            say(v.clone(), text);
         }
         "follow" => {
             for u in &what {

@@ -1,6 +1,6 @@
 //! Streams (`.m3u8`) without any other program: finds the best picture, gets the pieces several
 //! at a time, unlocks them if the key is offered openly, and joins them. A live one is recorded until it ends.
-use crate::{Opts, deliver, fetch::{STOP, throttle}, net::{Net, clean_name, join, url_name}, ui::Ui, util::*};
+use crate::{Opts, deliver, play, fetch::{STOP, throttle}, net::{Net, clean_name, join, url_name}, ui::Ui, util::*};
 use aws_lc_rs::cipher::{AES_128, DecryptionContext, PaddedBlockDecryptingKey, UnboundCipherKey};
 use std::{
     collections::{HashMap, HashSet},
@@ -225,6 +225,9 @@ pub fn get(net: &Net, url: &str, o: &Opts, dir: &Path) -> Res<bool> {
         out.write_all(&b)?;
         long = b.len() as u64;
     }
+    play::part(&file, &name, None);
+    // It is joined in order, so everything up to the end of it can be watched.
+    let show = |long: u64| if let Some(at) = play::wanted() { play::tell(at, long.max(at)) };
     let (mut seen, mut heard, all) = (HashSet::new(), Instant::now(), l.parts.iter().map(|p| p.seconds).sum::<f64>());
     let (mut been, mut fresh) = (l.parts.iter().take(next).map(|p| p.seconds).sum::<f64>(), l.parts.split_off(next.min(l.parts.len())));
     if live { ui.say("This is live. Recording until it ends, or until you press Ctrl+C.") }
@@ -242,6 +245,7 @@ pub fn get(net: &Net, url: &str, o: &Opts, dir: &Path) -> Res<bool> {
                     let net = g.got.load(SeqCst);
                     // Nobody says how big it will be, but the time that is done tells.
                     let whole = (!live && been > 0. && all > 0.).then(|| (before as f64 / been * all) as u64);
+                    show(before);
                     ui.progress(net.max(before), net, whole.filter(|w| *w > net.max(before)), row.len());
                     thread::sleep(Duration::from_millis(20));
                 }
@@ -270,6 +274,7 @@ pub fn get(net: &Net, url: &str, o: &Opts, dir: &Path) -> Res<bool> {
         }
         let wait = Instant::now();
         while wait.elapsed().as_secs_f64() < (l.every / 2.).clamp(0.5, 5.) && !STOP.load(SeqCst) {
+            show(long);
             thread::sleep(Duration::from_millis(50));
         }
         if let Ok((t, u)) = text(net, &at) {

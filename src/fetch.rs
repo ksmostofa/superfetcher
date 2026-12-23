@@ -4,7 +4,7 @@
 //! runs dry they split the slowest worker's remainder, and near the end they
 //! duplicate it, so one bad connection cannot hold up the finish. Connections
 //! are added only while they raise throughput.
-use crate::{index::Lesson, net::*, util::*};
+use crate::{index::Lesson, net::*, play, util::*};
 use std::{
     collections::HashMap,
     fs::File,
@@ -24,6 +24,8 @@ const MAX_PIECE: u64 = 256 << 20;
 fn least(trip: f64) -> u64 {
     if trip > 0.1 { 96 << 10 } else { 256 << 10 }
 }
+/// The most one connection takes on while somebody is watching.
+const SHORT: u64 = 4 << 20;
 const STALL: Duration = Duration::from_secs(12);
 /// How long to keep trying with nothing arriving, e.g. while Wi-Fi reconnects.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -192,6 +194,12 @@ impl Job {
             {
                 let mut s = self.s.lock().unwrap();
                 tick(s.done.total(), s.net, s.active.len());
+                if let Some(at) = play::wanted() {
+                    if play::fresh() {
+                        s.focus(at);
+                    }
+                    play::tell(at, s.done.reach(at));
+                }
                 if s.done.total() >= self.size {
                     return Ok(());
                 }
@@ -578,7 +586,59 @@ impl State {
         }
     }
 
+    /// Somebody wants to watch from `at` on. Whoever is busy elsewhere finishes only a little of that.
+    fn focus(&mut self, at: u64) {
+        let front = self.done.reach(at);
+        if front > at + (64 << 20) {
+            return; // there is plenty already; new pieces go to the right place anyway
+        }
+        for a in self.active.values_mut() {
+            let soon = (a.speed() * 0.3) as u64;
+            let near = a.end > front && a.pos < front + (16 << 20);
+            let cut = if near && a.pos < front && front - a.pos > soon.max(256 << 10) { front } else { a.pos + if near { SHORT } else { soon.clamp(16 << 10, 1 << 20) } };
+            if cut < a.end {
+                self.todo.push((cut, a.end));
+                a.end = cut;
+            }
+        }
+        self.todo.sort_by(|x, y| y.cmp(x));
+    }
+
+    /// The next piece for somebody who is watching: in order from there on, and short, so that
+    /// the front moves on evenly. None once everything after it is taken care of.
+    fn next_for(&mut self, at: u64) -> Option<(u64, u64, u64)> {
+        let front = self.done.reach(at);
+        // Everything waits for whoever is at the front. If that one is slow, get it a second time.
+        let usual = self.active.values().map(Active::speed).sum::<f64>() / self.active.len().max(1) as f64;
+        let late = self.active.iter().find(|(_, a)| a.pos <= front && a.end > front && !a.copied
+            && a.start.elapsed().as_secs_f64() > (self.wait() * 5.).max(1.) && (a.speed() < usual / 3. || a.moved.elapsed() > Duration::from_secs(1)));
+        if let Some(id) = late.map(|x| *x.0).filter(|_| self.active.len() > 1) {
+            let a = self.active.get_mut(&id)?;
+            a.copied = true;
+            let (pos, end) = (a.pos, a.end);
+            let id = self.begin(pos, end);
+            self.active.get_mut(&id)?.copied = true;
+            return Some((id, pos, end));
+        }
+        let n = self.todo.iter().rposition(|t| t.1 > front)?;
+        let (a, b) = self.todo.remove(n);
+        let from = a.max(front);
+        if a < from {
+            self.todo.insert(n, (a, from));
+        }
+        let speed = self.active.values().map(Active::speed).fold(0., f64::max);
+        let len = ((speed * self.wait() * 5.) as u64).clamp(SHORT / 8, SHORT);
+        let cut = if b - from > len + len / 4 { from + len } else { b };
+        if cut < b {
+            self.todo.insert(n, (cut, b));
+        }
+        Some((self.begin(from, cut), from, cut))
+    }
+
     fn take(&mut self) -> Option<(u64, u64, u64)> {
+        if let Some(x) = play::wanted().and_then(|at| self.next_for(at)) {
+            return Some(x);
+        }
         if let Some((a, b)) = self.todo.pop() {
             // Hand out big pieces first and smaller ones as the work runs out, so
             // everyone finishes together and little needs splitting: cutting a

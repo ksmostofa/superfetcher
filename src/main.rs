@@ -14,6 +14,7 @@ mod mcp;
 mod metalink;
 mod nearby;
 mod net;
+mod play;
 mod race;
 mod remote;
 mod share;
@@ -51,6 +52,7 @@ links, .torrent files and Metalink files. photo[01-20].jpg means twenty links.
   superfetcher receive             get files from one
   superfetcher add URL...          put links in the app's list; see also list, pause,
                                    resume, remove, set, follow (superfetcher list --help)
+  superfetcher play URL            watch or listen while it downloads
   superfetcher app                 open the app (--no-open only prints its address)
   superfetcher setup               add it to your app menu and browser
   superfetcher race                race the downloaders on this computer (--quick, --trouble, --json)
@@ -328,6 +330,9 @@ fn main() {
             for line in std::io::stdin().lines().map_while(Result::ok) {
                 if let Some(n) = line.strip_prefix("limit ").and_then(|n| n.parse().ok()) {
                     LIMIT.store(n, SeqCst);
+                }
+                if let Some(w) = line.strip_prefix("want ") {
+                    play::wish(w);
                 }
                 if let Some(w) = line.strip_prefix("only ") {
                     *torrent::ONLY.lock().unwrap() = Some(w.into());
@@ -683,6 +688,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                 }
             }
         }
+        play::part(&part, &shown, Some(size));
         let served = first.url.clone();
         let mut sources = vec![Source { origin: url.into(), url: Mutex::new(first.url.clone()), tag: tag.clone() }];
         if !o.mirrors.is_empty() {
@@ -837,6 +843,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     } else {
         // No ranges here: one connection, start to end, no resume.
         file.set_len(0)?;
+        play::part(&part, &shown, total);
         let n = stream(first.res.into_body().into_reader(), &file, &mut ui, total);
         match n {
             Ok(n) if total.is_none_or(|t| t == n) => {
@@ -955,6 +962,9 @@ fn stream(mut body: impl Read + Send + 'static, file: &File, ui: &mut Ui, total:
         }
         if moved.elapsed() > Duration::from_secs(60) {
             return fail(NETWORK, "The server stopped sending");
+        }
+        if let Some(at) = play::wanted() {
+            play::tell(at, n.max(at));
         }
         if ui.mode != Mode::Quiet {
             ui.progress(n, n, total, 1);

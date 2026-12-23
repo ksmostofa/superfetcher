@@ -1,8 +1,9 @@
 //! Magnet links and .torrent files, through the librqbit engine. It shares
 //! while it downloads and stops when it is done.
-use crate::{Opts, deliver, fetch::{LIMIT, STOP}, ui::Ui, util::*};
-use librqbit::{AddTorrent, AddTorrentOptions, Session, SessionOptions, limits::LimitsConfig};
-use std::{collections::HashSet, fs, num::NonZeroU32, path::{Path, PathBuf}, sync::{Mutex, atomic::Ordering::SeqCst}, time::{Duration, Instant}};
+use crate::{Opts, deliver, play, fetch::{LIMIT, STOP}, ui::Ui, util::*};
+use librqbit::{ManagedTorrent, AddTorrent, AddTorrentOptions, Session, SessionOptions, limits::LimitsConfig};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use std::{collections::HashSet, fs, num::NonZeroU32, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::Ordering::SeqCst}, time::{Duration, Instant}};
 
 /// Which files to get, when that changes while it runs.
 pub static ONLY: Mutex<Option<String>> = Mutex::new(None);
@@ -72,6 +73,19 @@ fn plain(e: impl std::fmt::Display) -> Fail {
     Fail { code: NETWORK, msg: format!("The torrent could not be opened: {e}") }
 }
 
+/// Reads one file from `at` on, as a player would. The engine gets first what is read next.
+async fn watch(h: Arc<ManagedTorrent>, n: usize, at: u64) -> Option<()> {
+    let (mut f, mut pos, mut buf) = (h.stream(n).await.ok()?, at, vec![0; 1 << 20]);
+    f.seek(std::io::SeekFrom::Start(at)).await.ok()?;
+    loop {
+        play::tell(at, pos);
+        match f.read(&mut buf).await.ok()? {
+            0 => return Some(()),
+            n => pos += n as u64,
+        }
+    }
+}
+
 /// Drops folders with nothing in them. `remove_dir` refuses all others.
 fn prune(dir: &Path) {
     for d in fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
@@ -136,6 +150,7 @@ async fn run(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> 
         }
         wish = Some(s);
     }
+    let mut eyes: Option<tokio::task::JoinHandle<Option<()>>> = None;
     let (mut limit, mut moved, mut last) = (LIMIT.load(SeqCst), Instant::now(), 0);
     loop {
         let s = h.stats();
@@ -148,6 +163,18 @@ async fn run(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> 
         if let Some(w) = change.map(|w| chosen(&w, &all)).filter(|w| !w.is_empty()) {
             wish = Some(w);
         }
+        if let Some(at) = play::wanted().filter(|_| play::fresh()) {
+            if let Some(e) = eyes.take() {
+                e.abort();
+                let _ = e.await;
+            }
+            let own = (play::WHICH.load(SeqCst) as usize).checked_sub(1).filter(|n| *n < all.len());
+            if let Some(n) = own.or_else(|| play::main_one(all.iter().map(|f| (f.0.to_str().unwrap_or(""), f.1)))) {
+                let (path, len) = &all[n];
+                play::part(&files.join(path), &path.file_name().unwrap_or_default().to_string_lossy(), Some(*len));
+                eyes = Some(tokio::spawn(watch(h.clone(), n, at.min(*len))));
+            }
+        }
         let mut told = false;
         if let Some(w) = wish.take_if(|w| picked.as_ref() != Some(w)) {
             // It refuses while it is still starting. Then ask again in a moment.
@@ -158,6 +185,10 @@ async fn run(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> 
             }
         }
         if s.finished && !told {
+            if let Some(e) = eyes.take() {
+                e.abort();
+                let _ = e.await;
+            }
             session.stop().await;
             drop((lock, h, session));
             // Pieces do not end where files do, so parts of the others came along.

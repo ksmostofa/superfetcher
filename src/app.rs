@@ -41,6 +41,8 @@ pub struct Queue {
     pub moving: HashMap<u64, Arc<Transfer>>,
     pub outs: HashMap<u64, swap::Out>,
     pub staged: HashMap<String, Arc<AtomicU64>>,
+    /// What is being watched (play.rs).
+    pub shows: Vec<Arc<crate::play::Show>>,
     /// Whether we answer programs made for aria2 (aria.rs).
     pub aria: bool,
 }
@@ -72,6 +74,13 @@ impl Queue {
     }
     pub fn item(&mut self, id: u64) -> Option<&mut Value> {
         self.items.iter_mut().find(|i| i["id"] == id)
+    }
+    /// One line to a running download. False if it is not running.
+    pub fn tell(&mut self, id: u64, line: &str) -> bool {
+        self.running.get_mut(&id).and_then(|c| c.stdin.as_mut()).is_some_and(|i| writeln!(i, "{line}").is_ok())
+    }
+    pub fn busy(&self, id: u64) -> bool {
+        self.running.contains_key(&id)
     }
     /// Holding new downloads back until the night: from one to six, by the clock of whoever turned this on.
     fn asleep(&self) -> bool {
@@ -161,7 +170,7 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     let q: Shared = Arc::new(Mutex::new(Queue {
         items, running: HashMap::new(), settings, next: saved["next"].as_u64().unwrap_or(1), file, phone: None, tickets: vec![],
-        near: None, moving: HashMap::new(), outs: HashMap::new(), staged: HashMap::new(), aria: false,
+        near: None, moving: HashMap::new(), outs: HashMap::new(), staged: HashMap::new(), shows: vec![], aria: false,
     }));
     if let Some(b) = swap::outbox() {
         let _ = fs::remove_dir_all(b); // left from last time
@@ -247,8 +256,13 @@ fn schedule(q: &Shared) {
     let limit = g.settings["at_once"].as_u64().unwrap_or(3) as usize;
     let (quality, subs) = (g.settings["quality"].as_u64().unwrap_or(0), g.settings["subs"] == true);
     let (open, both) = (!g.asleep(), g.settings.clone());
-    while g.running.len() < limit {
-        let Some(i) = g.items.iter_mut().find(|i| i["state"] == "waiting" && (open || i["now"] == true)) else { return };
+    loop {
+        // Whoever is waiting to watch something does not stand in line.
+        let full = g.running.len() >= limit;
+        let next = |i: &Value| i["state"] == "waiting" && if full { i["play"] == true } else { open || i["now"] == true };
+        let Some(n) = g.items.iter().position(|i| next(i) && i["play"] == true).or_else(|| g.items.iter().position(next)) else { return };
+        let i = &mut g.items[n];
+        i["play"] = Value::Null;
         let id = i["id"].as_u64().unwrap_or(0);
         let me = std::env::current_exe();
         let child = me.and_then(|me| {
@@ -295,6 +309,7 @@ fn schedule(q: &Shared) {
                 i["error"] = Value::Null;
                 let out = c.stdout.take().unwrap();
                 g.running.insert(id, c);
+                g.shows.iter().filter(|s| s.id == id).for_each(|s| s.again());
                 g.share_limit();
                 let q = q.clone();
                 thread::spawn(move || follow(&q, id, out));
@@ -327,10 +342,14 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
     for line in BufReader::new(out).lines().map_while(Result::ok) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         let mut g = q.lock().unwrap();
+        if v["event"] == "have" {
+            g.shows.iter().filter(|s| s.id == id).for_each(|s| s.hear(&v));
+            continue;
+        }
         let Some(i) = g.item(id) else { continue };
         let kind = v["event"].as_str().unwrap_or("").to_string();
         for k in ["name", "done", "total", "bytes_per_second", "seconds_left", "connections", "network_bytes", "reused_bytes",
-            "seconds", "path", "size", "sha256", "verified_against", "note", "files", "folder"] {
+            "seconds", "path", "size", "sha256", "verified_against", "note", "files", "folder", "page"] {
             if !v[k].is_null() {
                 i[k] = v[k].clone();
             }
@@ -349,6 +368,8 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
             if let Some(n) = v["path"].as_str().and_then(|p| Path::new(p).file_name()).and_then(|n| n.to_str()) {
                 i["name"] = n.into();
             }
+            let i = i.clone();
+            g.shows.iter().filter(|s| s.id == id).for_each(|s| s.done(&i));
         } else if kind == "error" && v["code"] != PAUSED {
             i["state"] = "failed".into();
             i["error"] = v["message"].clone();
@@ -448,7 +469,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
     r.read_line(&mut line).ok()?;
     let mut w = line.split(' ');
     let (method, path) = (w.next()?.to_string(), w.next()?.to_string());
-    let (mut len, mut host, mut auth, mut range) = (0usize, String::new(), false, None);
+    let (mut len, mut host, mut auth, mut range, mut wide) = (0usize, String::new(), false, None, None);
     loop {
         line.clear();
         if r.read_line(&mut line).ok()? <= 2 {
@@ -458,7 +479,10 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         match (k.to_ascii_lowercase().as_str(), v.trim()) {
             ("content-length", v) => len = v.parse().ok()?,
             ("host", v) => host = v.into(),
-            ("range", v) => range = v.strip_prefix("bytes=").and_then(|r| r.split('-').next()?.parse().ok()),
+            ("range", v) => {
+                range = v.strip_prefix("bytes=").and_then(|r| r.split('-').next()?.parse().ok());
+                wide = Some(v.to_string());
+            }
             ("x-token", v) => auth = same(v, token),
             _ => {}
         }
@@ -467,7 +491,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         let head = format!(
             "HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
              X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n\
-             Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'\r\n\r\n",
+             Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self'; font-src 'self'\r\n\r\n",
             body.len()
         );
         (&c).write_all(head.as_bytes()).and_then(|_| (&c).write_all(body)).ok()
@@ -510,6 +534,13 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                 None => send("404 Not Found", "text/plain", "This link was for one download. Tap Save again"),
             };
         }
+        ("GET" | "HEAD", p) if p.starts_with("/play/") => {
+            let show = crate::play::find(&q.lock().unwrap(), p);
+            return match show {
+                Some(s) => s.serve(q, &c, method == "HEAD", wide.as_deref()),
+                None => send("404 Not Found", "text/plain", "Press play again"),
+            };
+        }
         _ if !auth => return send("401 Unauthorized", "text/plain", "Open the address that superfetcher printed"),
         _ => {}
     }
@@ -518,6 +549,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         let action = body["action"].as_str().unwrap_or("");
         let fine = match path.as_str() {
             "/api/state" | "/api/add" | "/api/save" | "/api/text" => true,
+            "/api/play" => body["outside"] != true,
             "/api/race" => method == "GET", // a phone may watch
             "/api/act" => ["pause", "resume"].contains(&action),
             _ => false,
@@ -558,10 +590,10 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         }
         ("POST", "/api/add") => {
             let mut g = q.lock().unwrap();
-            let mut n = 0;
+            let (mut n, mut id) = (0, None);
             for u in body["urls"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                 for u in crate::batch(u).iter().filter(|u| fits(u)) {
-                    g.add(u);
+                    id = Some(g.add(u));
                     n += 1;
                 }
             }
@@ -573,7 +605,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                     n += many.len();
                     continue;
                 }
-                g.add(u);
+                id = Some(g.add(u));
                 if let Some(x) = g.items.iter_mut().rfind(|x| x["url"] == u) {
                     x["headers"] = i["headers"].clone();
                     x["audio"] = i["audio"].clone();
@@ -584,7 +616,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                 n += 1;
             }
             g.save();
-            send("200 OK", "application/json", &json!({"added": n}).to_string())
+            send("200 OK", "application/json", &json!({"added": n, "id": id}).to_string())
         }
         ("POST", "/api/save") => {
             let mut g = q.lock().unwrap();
@@ -599,6 +631,19 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             g.tickets.push((k.clone(), path));
             send("200 OK", "application/json", &json!({"at": format!("/file/{k}")}).to_string())
         }
+        ("POST", "/api/play") => match crate::play::start(q, body["id"].as_u64().unwrap_or(0), body["file"].as_u64()) {
+            Ok(mut v) => {
+                v["address"] = format!("http://{host}{}", v["at"].as_str().unwrap_or("")).into();
+                if body["outside"] == true {
+                    match crate::play::outside(v["address"].as_str().unwrap_or("")) {
+                        Some(p) => v["player"] = p.into(),
+                        None => return send("400 Bad Request", "text/plain", "No player found on this computer. Install mpv or VLC"),
+                    }
+                }
+                send("200 OK", "application/json", &v.to_string())
+            }
+            Err(f) => send("400 Bad Request", "text/plain", &f.msg),
+        },
         ("POST", "/api/phone") => {
             if body["on"] != true {
                 let mut g = q.lock().unwrap();
@@ -746,6 +791,8 @@ pub fn act(g: &mut Queue, id: Option<u64>, action: &str) {
         ("resume", "waiting") => g.item(id).unwrap()["now"] = true.into(),
         ("remove", _) => {
             hush(g);
+            g.shows.iter().filter(|s| s.id == id).for_each(|s| s.end());
+            g.shows.retain(|s| s.id != id);
             g.items.retain(|i| i["id"] != id);
         }
         ("open" | "folder", "done") => {
