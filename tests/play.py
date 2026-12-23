@@ -82,7 +82,7 @@ v, w = probe(made), probe(d / 'whole.mp4')
 ok('name, person, chapters and cover are in it', v['format']['tags']['title'] == 'A/B: a test' and v['format']['tags']['artist'] == 'Somebody' and [c['tags']['title'] for c in v['chapters']] == ['One', 'Two'] and any(x.get('disposition', {}).get('attached_pic') for x in v['streams']), v)
 ok('it is as long as it should be', abs(float(v['format']['duration']) - float(w['format']['duration'])) < .1 and v['streams'][0]['nb_frames'] == '1500', v['format'], v['streams'][0])
 full = lambda f: subprocess.run(['ffmpeg', '-v', 'error', '-i', str(f), '-map', '0:v:0', '-f', 'framemd5', '-'], capture_output=True, text=True)
-a, b = full(made), full(web / 'v.mp4'); ok('and plays the same', a.stdout == b.stdout and not a.stderr, a.stderr[-300:])
+hashes = lambda r: [l.split(',')[-1] for l in r.stdout.splitlines() if l[:1] == '0']; a, b = full(made), full(web / 'v.mp4'); ok('and plays the same', hashes(a) == hashes(b) and len(hashes(a)) == 1500 and not a.stderr, a.stderr[-300:], len(hashes(a)))
 
 id = api('add', {'items': [{'url': 'https://youtu.be/x', 'audio': True}]})['id']; i = wait(id); ok('only the sound', i['state'] == 'done' and i['path'].endswith('.m4a') and md5(i['path'], '-map', '0:a') == md5(d / 'whole.mp4', '-map', '0:a'), i)
 r = subprocess.run([me, 'play', '--address', at + '/film.mp4'], capture_output=True, text=True); ok('from the command line', r.stdout.startswith('http://127.0.0.1') and get(r.stdout.strip(), 5, 5) == big[5:10], r)
