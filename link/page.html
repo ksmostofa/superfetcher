@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Files for you</title>
+<style>
+:root { color-scheme: light dark; --bg: light-dark(#fbfbfc, #131417); --card: light-dark(#fff, #1b1d21); --ink: light-dark(#17181b, #ececef); --soft: light-dark(#55585f, #a6a9b0); --line: light-dark(#0000001f, #ffffff26); --accent: light-dark(#1f55e0, #7da2ff); --on: light-dark(#fff, #0d1533) }
+* { box-sizing: border-box; margin: 0 }
+body { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); color: var(--ink); font: 450 15px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: -.01em }
+main { width: 100%; max-width: 400px; display: grid; gap: 16px }
+.logo { width: 64px; height: 64px }
+h1 { font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere }
+p, li, small { color: var(--soft) } a { color: inherit }
+ul { list-style: none; padding: 0; max-height: 40dvh; overflow: auto; border-block: 1px solid var(--line) }
+li { display: flex; gap: 12px; justify-content: space-between; padding: 9px 0; font-size: 14px } li + li { border-top: 1px solid var(--line) }
+li span:first-child { overflow-wrap: anywhere; color: var(--ink) } li span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums }
+pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); max-height: 50dvh; overflow: auto }
+button { font: inherit; font-weight: 560; height: 46px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on); cursor: pointer } button:hover { filter: brightness(1.07) } button.quiet { background: none; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 9px; overflow: hidden; background: var(--line) } ::-webkit-progress-bar { background: var(--line) } ::-webkit-progress-value { background: var(--accent) } ::-moz-progress-bar { background: var(--accent) }
+small { font-size: 13px } [hidden] { display: none }
+</style>
+<main>
+  <svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><path fill="#fff" d="M23.2 91.6C11.9 91.1 3.4 87.0 0.9 80.8C-2.3 73.2 3.3 65.1 14.8 60.8C15.7 60.5 16.4 60.2 16.5 60.1C16.5 60.1 16.5 59.5 16.4 58.8C15.5 54.2 16.7 49.3 19.8 45.0C21.1 43.2 21.1 43.2 20.5 43.2C19.1 43.2 17.1 42.2 16.0 41.1C13.9 38.9 13.4 36.1 14.7 32.4C15.0 31.4 15.6 29.1 16.0 27.3C17.4 21.7 18.3 19.6 20.1 17.3C22.0 14.9 23.7 13.9 28.2 12.3C29.8 11.8 32.1 10.9 33.4 10.4C39.3 7.9 42.3 7.6 45.8 9.5C46.5 9.9 46.5 9.9 47.9 9.6C56.3 7.9 65.6 9.1 72.9 12.7C74.0 13.3 74.0 13.3 75.4 13.1C79.0 12.7 81.8 13.7 86.4 17.2C89.2 19.3 89.6 19.6 91.2 20.6C96.8 23.9 99.1 26.8 99.8 31.7C100.3 34.9 100.1 36.7 98.1 47.0C97.1 51.8 94.7 54.7 91.1 55.3C90.0 55.5 90.1 55.3 89.9 57.7C88.5 70.1 79.3 81.1 65.7 86.8C58.5 89.8 50.4 90.8 44.3 89.4C43.4 89.2 43.4 89.2 41.2 89.7C35.2 91.3 29.2 91.9 23.2 91.6Z"/><path fill="#0b0b0d" d="M22.5 88.1C13.5 87.5 6.7 84.5 4.4 80.1C1.1 73.7 7.0 66.8 19.0 63.0C20.1 62.7 20.9 62.4 21.0 62.3C21.1 62.3 20.9 61.8 20.7 61.3C18.7 56.7 19.4 51.5 22.6 47.1C24.8 44.0 25.9 42.3 26.6 40.5C26.9 39.6 27.7 37.1 27.6 37.0C27.6 37.0 27.3 37.2 26.9 37.4C22.1 40.9 17.5 40.2 17.5 35.9C17.5 35.1 17.7 34.5 18.2 32.8C18.6 31.7 19.2 29.5 19.5 27.9C20.5 23.5 21.3 21.5 22.8 19.5C24.1 17.8 25.5 17.0 29.5 15.6C31.0 15.1 33.4 14.2 34.9 13.6C38.7 12.0 39.1 11.9 40.9 11.9C42.7 11.9 43.5 12.1 44.9 13.1C45.5 13.5 45.9 13.7 46.1 13.7C46.2 13.6 47.1 13.4 47.9 13.2C50.6 12.6 52.5 12.4 55.7 12.4C61.8 12.4 66.7 13.6 71.8 16.2C73.6 17.1 73.6 17.1 74.7 16.9C77.8 16.1 80.2 16.9 84.5 20.1C87.2 22.2 88.2 22.9 90.5 24.3C93.6 26.1 95.3 28.2 96.1 31.1C96.6 32.8 96.5 36.6 95.8 39.9C94.3 48.1 94.2 48.4 93.5 49.7C92.2 51.9 89.6 52.6 86.8 51.4C86.6 51.3 86.6 51.5 86.6 53.4C86.6 61.9 83.7 68.7 77.5 74.9C71.4 80.9 63.5 84.9 54.9 86.2C52.1 86.6 47.1 86.4 44.3 85.7C43.3 85.5 43.1 85.5 42.6 85.7C37.6 87.4 28.8 88.5 22.5 88.1ZM32.1 84.2C44.8 82.7 55.4 76.9 55.4 71.5C55.4 70.6 55.1 69.5 54.9 69.5C54.9 69.5 54.4 69.6 53.8 69.8C52.5 70.3 50.8 70.6 49.7 70.8C48.8 70.9 48.8 70.9 48.3 71.7C44.1 79.6 16.9 82.2 13.4 75.0C11.8 71.8 15.7 68.5 23.4 66.4C24.9 66.0 24.9 66.1 23.9 65.3C23.0 64.6 23.0 64.6 21.8 64.9C17.3 66.1 12.3 68.5 9.8 70.7C4.4 75.5 6.1 80.3 14.3 82.9C15.1 83.2 16.5 83.6 17.5 83.7C19.0 84.0 19.9 84.2 22.8 84.4C24.0 84.6 30.3 84.4 32.1 84.2ZM56.6 78.6C61.2 77.2 67.1 74.0 70.9 70.8C77.5 65.2 80.6 58.7 80.8 49.9C80.9 47.0 80.9 47.0 80.1 46.0C76.2 40.7 73.0 31.2 72.0 21.8C71.8 19.7 71.9 19.9 69.6 18.7C66.8 17.4 64.1 16.5 60.8 15.9C58.5 15.5 52.6 15.6 50.2 16.0C43.0 17.3 38.1 20.7 34.7 26.6C33.9 28.0 33.9 28.1 34.5 27.8C36.2 26.9 38.8 26.7 40.3 27.5C44.4 29.4 44.8 36.2 41.1 41.6C37.9 46.2 31.4 48.7 27.5 46.7C27.0 46.4 27.0 46.4 26.0 47.7C23.0 51.8 22.2 55.0 23.2 58.6C24.5 63.4 28.5 65.4 33.6 63.8C35.1 63.3 35.0 63.5 35.1 61.3C35.2 59.5 35.2 59.5 34.5 59.1C32.1 57.5 30.6 54.5 31.2 52.2C31.8 50.1 34.3 49.0 38.0 49.4C42.8 49.9 45.5 51.7 45.3 54.3C45.2 56.7 42.6 59.0 39.2 59.8C37.9 60.1 37.8 60.4 38.0 62.3C38.2 63.6 38.5 64.1 40.2 65.3C45.6 69.2 52.7 68.5 57.9 63.6C59.3 62.3 59.7 62.2 60.5 62.6C61.6 63.1 61.5 64.5 60.3 66.5C59.7 67.4 58.8 68.7 58.4 69.1C58.1 69.3 58.1 69.3 58.4 70.3C59.0 72.7 58.2 75.5 56.1 78.0C55.5 78.6 55.3 79.0 55.4 79.0C55.6 78.9 56.1 78.8 56.6 78.6ZM31.3 77.0C37.8 76.3 44.2 74.0 46.1 71.5C46.4 71.2 46.6 70.9 46.5 70.9C46.5 70.9 45.9 70.7 45.2 70.6C42.2 70.1 39.6 68.9 37.2 66.8C36.4 66.1 36.4 66.1 35.6 66.4C32.4 67.6 29.7 67.8 27.0 67.0C26.0 66.7 26.0 66.7 25.0 66.9C20.4 68.0 16.2 70.3 15.2 72.2C13.4 75.8 21.1 78.1 31.3 77.0ZM60.2 46.7C57.1 45.8 57.9 39.5 61.2 39.5C63.9 39.4 64.9 43.8 62.7 46.0C61.9 46.7 61.1 47.0 60.2 46.7Z"/><path style="fill:var(--disc)" d="M22.8 84.7C19.9 84.4 19.0 84.3 17.5 84.0C12.2 83.0 8.0 80.6 6.8 77.9C4.7 73.4 11.6 67.3 21.8 64.7C23.0 64.3 23.0 64.3 24.0 65.1C25.3 66.1 25.3 66.2 23.4 66.7C18.0 68.1 14.2 70.3 13.5 72.4C12.3 76.0 16.3 78.4 24.3 78.9C34.0 79.6 45.7 76.0 48.1 71.7C48.6 70.6 48.7 70.6 49.7 70.5C50.9 70.4 52.5 70.0 53.8 69.5C55.0 69.1 55.2 69.2 55.5 70.1C57.2 75.3 47.9 81.8 35.5 84.0C32.1 84.6 25.3 85.0 22.8 84.7ZM24.2 77.5C18.6 77.2 14.7 75.5 14.7 73.3C14.7 71.0 19.3 68.0 25.0 66.6C26.0 66.4 26.0 66.4 27.0 66.7C29.7 67.5 32.4 67.3 35.6 66.2C36.4 65.8 36.4 65.8 37.2 66.5C39.6 68.6 42.2 69.8 45.2 70.3C46.9 70.6 47.0 70.7 46.4 71.6C43.5 75.3 33.1 78.0 24.2 77.5Z"/></svg>
+  <h1 id="title" role="status">Looking for your files</h1>
+  <pre id="text" hidden></pre>
+  <ul id="list" hidden></ul>
+  <progress id="bar" max="1" value="0" aria-label="Progress" hidden></progress>
+  <p id="say" role="status" hidden></p>
+  <button id="go" hidden>Download</button>
+  <small id="how" hidden>Comes from their computer, locked on the way. Nothing is kept in between. <a href="https://superfetcher.pages.dev/">Superfetcher</a></small>
+</main>
+<script src="/pull.js"></script>
+<script>
+const $ = s => document.getElementById(s), id = location.pathname.slice(1), secret = location.hash.slice(1);
+const size = n => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++ } return (i && n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + u[i] };
+const show = (what, text) => { $(what).hidden = !text; if (typeof text === 'string') $(what).textContent = text };
+const title = t => $('title').textContent = document.title = t;
+let card, key, stop, worker;
+// In Safari a page cannot hand a stream to the downloads, so there the file is collected first.
+const apple = /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
+async function helper() {
+  if (apple || !navigator.serviceWorker) return null;
+  try {
+    await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) await Promise.race([new Promise(ok => navigator.serviceWorker.addEventListener('controllerchange', ok, { once: true })), rest(2000)]);
+    return navigator.serviceWorker.controller;
+  } catch { return null }
+}
+async function start() {
+  if (!/^[\w-]{22}$/.test(secret)) return title('This link is not complete'), show('say', 'Copy all of it, with the part after the #.');
+  try {
+    key = await keyOf(secret);
+    card = JSON.parse(new TextDecoder().decode(await piece(id, key, 'card')));
+  } catch (e) {
+    title(e.code ? 'Nobody is there' : 'That did not work');
+    show('say', e.code ? 'The computer that shares this is off, or stopped sharing. Try again when it is back.' : e.message);
+    show('go', 'Try again'); $('go').onclick = () => location.reload();
+    return;
+  }
+  const files = card.files, total = files.reduce((n, f) => n + f.size, 0);
+  if (card.text != null) {
+    title(`${card.from} sent you a message`); show('text', card.text); show('go', 'Copy');
+    $('go').onclick = () => navigator.clipboard.writeText(card.text).then(() => show('go', 'Copied'));
+    return;
+  }
+  title(files.length === 1 ? files[0].name.split('/').pop() : `${files.length} files`);
+  show('say', `${size(total)} from ${card.from}`); show('how', true); show('go', 'Download');
+  if (files.length > 1) { show('list', true); $('list').replaceChildren(...files.slice(0, 200).map(f => { const li = document.createElement('li'); for (const t of [f.name, size(f.size)]) li.append(Object.assign(document.createElement('span'), { textContent: t })); return li })) }
+  $('go').onclick = () => get(total);
+  worker = helper();
+}
+async function get(total) {
+  let done = 0, last = 0, speed = 0, away = '', over = false;
+  const job = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
+  show('bar', true); show('go', 'Stop'); $('go').className = 'quiet';
+  const end = (t, again) => { if (over) return; over = true; clearInterval(tick); $('bar').hidden = !!again; show('say', t); show('go', again ? 'Try again' : 'Download again'); $('go').onclick = () => get(total) };
+  const tick = setInterval(() => {
+    speed = speed ? speed * .8 + (done - last) * .4 : (done - last) * 2; last = done;
+    $('bar').value = total ? done / total : 1;
+    const left = speed > 0 ? (total - done) / speed : 0;
+    show('say', away || `${size(done)} of ${size(total)}` + (speed > 0 ? `, ${size(speed)}/s` + (left > 1 ? `, ${left > 90 ? Math.round(left / 60) + ' min' : Math.ceil(left) + ' sec'} left` : '') : ''));
+    port?.sw.postMessage({}); // keeps it awake
+  }, 500);
+  const told = { bytes: n => done += n, away: m => away = m, done: () => { $('bar').value = 1; end('Done. It is in your downloads.') }, failed: m => end(m, true) };
+  let port;
+  const sw = await worker;
+  if (sw) {
+    const c = new MessageChannel();
+    port = { sw };
+    const ready = new Promise(ok => c.port1.onmessage = e => { if (e.data.ready) ok(); for (const k in e.data) told[k]?.(e.data[k]) });
+    sw.postMessage({ job, id, key: secret, card }, [c.port2]);
+    $('go').onclick = () => { c.port1.postMessage('stop'); end('Stopped', true) };
+    await ready;
+    const f = Object.assign(document.createElement('iframe'), { hidden: true, src: '/save/' + job });
+    document.body.append(f);
+    return;
+  }
+  stop = { on: false }; $('go').onclick = () => { stop.on = true; end('Stopped', true) };
+  const { done: finished, ...quiet } = told, w = whole(id, key, card, quiet, stop);
+  try {
+    const url = URL.createObjectURL(await new Response(w.stream).blob());
+    Object.assign(document.createElement('a'), { href: url, download: w.name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 6e5);
+    finished();
+  } catch (e) { end(e.message, true) }
+}
+addEventListener('hashchange', () => location.reload());
+start();
+</script>

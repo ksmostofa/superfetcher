@@ -5,6 +5,7 @@ mod deliver;
 mod fetch;
 mod ftp;
 mod index;
+mod link;
 mod mcp;
 mod metalink;
 mod nearby;
@@ -400,6 +401,10 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         Some(p) => p.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf(),
         None => o.dir.clone(),
     };
+    if link::is(url) {
+        fs::create_dir_all(&into)?;
+        return link::get(url, o, &into);
+    }
     if ftp::is_ftp(url) {
         fs::create_dir_all(&into)?;
         return ftp::get(url, o, &into);

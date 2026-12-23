@@ -1,5 +1,5 @@
 //! `superfetcher send`, `receive` and `nearby`: the command line of nearby.rs.
-use crate::{fetch::STOP, nearby::*, ui::{Ui, size, span}, util::*};
+use crate::{fetch::STOP, link, nearby::*, ui::{Ui, size, span}, util::*};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, IsTerminal, Write},
@@ -13,6 +13,7 @@ use std::{
 const HELP: &str = "\
   superfetcher send FILE...        send files or folders to a device nearby
   superfetcher send --text TEXT    send a message, a link, a password
+  superfetcher send --link FILE... make a link that opens in any browser, anywhere
   superfetcher receive             wait for files from devices nearby
   superfetcher nearby              list the devices nearby
 
@@ -20,7 +21,7 @@ const HELP: &str = "\
       --scan             an Android phone gets it: scan the code it shows
       --pin PIN          if they ask for one
   -d, --dir DIR          where received files go (default: here)
-      --once             stop after the first one
+      --once             stop after the first one (also with --link)
       --yes              take everything without asking; only on networks you trust
       --name NAME        what this device is called
       --json             one JSON object per line
@@ -28,7 +29,10 @@ const HELP: &str = "\
 
 Works with LocalSend (localsend.org) on phones and computers, and with Quick
 Share, which Android has built in. Both devices must be on the same network. Run it again and a broken transfer between two
-Superfetchers goes on where it stopped.";
+Superfetchers goes on where it stopped.
+
+A link works as long as this runs. The files stay here. A relay passes them on
+to whoever opens it, locked, and only the link has the key.";
 
 #[derive(Default)]
 struct Opts {
@@ -39,6 +43,7 @@ struct Opts {
     yes: bool,
     once: bool,
     scan: bool,
+    link: bool,
     text: Option<String>,
     name: Option<String>,
     json: bool,
@@ -57,6 +62,7 @@ fn parse(args: &[String]) -> Res<Opts> {
             "--yes" => o.yes = true,
             "--once" => o.once = true,
             "--scan" => o.scan = true,
+            "--link" => o.link = true,
             "--text" => o.text = Some(value()?),
             "--json" => o.json = true,
             "-q" | "--quiet" => o.quiet = true,
@@ -165,6 +171,54 @@ fn choose(me: &Arc<Me>) -> Res<Peer> {
     }
 }
 
+fn linked(o: &Opts, files: Vec<Going>) -> Res<()> {
+    let label = if let [f] = &files[..] { f.name.clone() } else { format!("{} files", files.len()) };
+    let s = link::Share::new(&o.name.clone().unwrap_or_else(device_name), files)?;
+    let (t, url) = (s.sent.clone(), s.url.clone());
+    let ui = Arc::new(Mutex::new(Ui::new(&label, o.json, o.quiet)));
+    let (u2, t2, json, once, quiet) = (ui.clone(), t.clone(), o.json, o.once, o.quiet);
+    let code = if json || quiet || !std::io::stderr().is_terminal() { String::new() } else { drawn(&url)? };
+    let shown = std::sync::atomic::AtomicBool::new(false);
+    let job = thread::spawn(move || s.run(move |n| {
+        let mut ui = u2.lock().unwrap();
+        let end = match n {
+            link::News::Online(true) if !shown.swap(true, SeqCst) => {
+                if json {
+                    println!("{}", json!({"event": "link", "url": url, "size": t2.total}));
+                } else {
+                    eprint!("{code}");
+                    println!("{url}");
+                    ui.say(&format!("{label}, {}. Open the link in any browser. It works until you press Ctrl+C.", size(t2.total)));
+                }
+                false
+            }
+            link::News::Online(on) => {
+                ui.say(if on { "Back online." } else { "Offline. The link works again when this computer is back online." });
+                false
+            }
+            link::News::Looked => {
+                ui.event(json!({"event": "opened"}));
+                if !json { ui.say("Somebody opened the link.") }
+                t2.total == 0
+            }
+            link::News::Taken(times) => {
+                ui.event(json!({"event": "taken", "times": times}));
+                if !json { ui.say(&format!("Downloaded. {}", if times == 1 { "Once so far.".into() } else { format!("{times} times so far.") })) }
+                true
+            }
+        };
+        if once && end { STOP.store(true, SeqCst) }
+    }));
+    while !job.is_finished() {
+        let done = t.done.load(SeqCst);
+        if done > 0 { ui.lock().unwrap().progress(done, done, Some(t.total), 1) }
+        if STOP.load(SeqCst) { t.stop.store(true, SeqCst) }
+        thread::sleep(Duration::from_millis(50));
+    }
+    ui.lock().unwrap().clear();
+    job.join().unwrap_or_else(|_| fail(NETWORK, "Something went wrong"))
+}
+
 /// A code for a camera, two rows in one line of text. Dark on light, whatever the terminal's colours are.
 fn drawn(text: &str) -> Res<String> {
     let c = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Low).map_err(oops)?;
@@ -217,6 +271,9 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             let mut files = if o.what.is_empty() { vec![] } else { gather(&o.what)? };
             if let Some(t) = &o.text {
                 files.push(Going::text(t)?);
+            }
+            if o.link {
+                return linked(&o, files);
             }
             let (count, total) = (files.len(), files.iter().map(|f| f.size).sum::<u64>());
             let me = quiet_me(o.name.as_deref())?;

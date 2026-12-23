@@ -162,7 +162,7 @@ fn identity() -> Res<(CertificateDer<'static>, PrivatePkcs8KeyDer<'static>)> {
     Ok((cert.der().clone(), key.serialize_der().into()))
 }
 
-fn provider() -> Arc<CryptoProvider> {
+pub fn provider() -> Arc<CryptoProvider> {
     Arc::new(aws_lc_rs::default_provider())
 }
 
@@ -847,8 +847,21 @@ impl Going {
     pub fn staged(path: PathBuf, name: &str, size: u64, modified: u64, here: Arc<AtomicU64>) -> Self {
         Going { path, name: name.into(), size, modified: date(modified), here: Some(here), text: None }
     }
+    pub fn modified(&self) -> &str {
+        &self.modified
+    }
+    /// The words, if this is a message.
+    pub fn words(&self) -> Option<&str> {
+        self.text.as_ref().map(|n| n.0.as_str())
+    }
+    /// Is this another file than the one that was chosen?
+    pub fn changed(&self, f: &fs::File) -> bool {
+        self.here.is_none() && self.text.is_none() && f.metadata().is_ok_and(|m| {
+            m.len() != self.size || m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).is_some_and(|d| date(d.as_secs()) != self.modified)
+        })
+    }
     /// Waits until `to` is here.
-    fn wait(&self, to: u64, t: &Transfer) -> Res<()> {
+    pub fn wait(&self, to: u64, t: &Transfer) -> Res<()> {
         while let Some(h) = self.here.as_ref().map(|h| h.load(SeqCst)).filter(|h| *h < to || *h == u64::MAX) {
             if h == u64::MAX {
                 return fail(DISK, format!("{} could not be read", self.name));

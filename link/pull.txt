@@ -1,0 +1,101 @@
+// Gets pieces, several at a time, opens them, and puts them in order. Used by the page and by sw.js.
+const LANES = 6;
+const unurl = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const keyOf = s => crypto.subtle.importKey('raw', unurl(s), 'AES-GCM', false, ['decrypt']);
+const rest = ms => new Promise(ok => setTimeout(ok, ms));
+
+// told: { bytes(n), away(message or '') }, stop: { on: false }
+async function piece(id, key, what, told = {}, stop = {}) {
+  for (let tries = 0, since = 0; ; tries++) {
+    if (stop.on) throw new Error('Stopped');
+    let got = 0;
+    try {
+      const r = await fetch(`/get/${id}/${what}`, { cache: 'no-store' });
+      if (!r.ok) throw Object.assign(new Error(await r.text()), { code: r.status });
+      const parts = [], from = r.body.getReader();
+      for (let x; !(x = await from.read()).done;) { parts.push(x.value); got += x.value.length; told.bytes?.(x.value.length); if (stop.on) { from.cancel(); throw new Error('Stopped') } }
+      const all = new Uint8Array(await new Blob(parts).arrayBuffer());
+      const open = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.subarray(0, 12), additionalData: new TextEncoder().encode(what) }, key, all.subarray(12)));
+      told.away?.('');
+      return open;
+    } catch (e) {
+      told.bytes?.(-got);
+      since ||= Date.now();
+      if (stop.on || e.code === 410 || Date.now() - since > (what === 'card' ? 3e3 : 6e5)) throw e;
+      if (e.name === 'OperationError' && tries > 2) throw new Error('This link is not complete. Copy all of it, with the part after the #');
+      told.away?.(e.code ? 'The other computer is away. This goes on when it is back.' : 'The connection was lost. This goes on when it is back.');
+      await rest(Math.min(4000, 300 * 2 ** tries));
+    }
+  }
+}
+
+async function* bytesOf(card, n, get) {
+  const count = Math.ceil(card.files[n].size / card.piece), row = [];
+  for (let next = 0; next < count || row.length;) {
+    while (row.length < LANES && next < count) { const p = get(`${n}.${next++}`); p.catch(() => {}); row.push(p) }
+    yield await row.shift();
+  }
+}
+
+// ---- Several files become one ZIP, made on the way. Nothing is squeezed, so its size is known at the start.
+const TABLE = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? n >>> 1 ^ 0xEDB88320 : n >>> 1; return n });
+const crc = (c, b) => { for (let i = 0; i < b.length; i++) c = c >>> 8 ^ TABLE[(c ^ b[i]) & 255]; return c };
+const BIG = 0xFFFFFFFF;
+function fields(...list) {
+  const v = new DataView(new ArrayBuffer(list.reduce((n, [w]) => n + w, 0)));
+  let at = 0;
+  for (const [w, x] of list) { w === 2 ? v.setUint16(at, x, true) : w === 4 ? v.setUint32(at, x, true) : v.setBigUint64(at, BigInt(x), true); at += w }
+  return new Uint8Array(v.buffer);
+}
+function plan(card) {
+  let at = 0;
+  const all = card.files.map(f => {
+    const d = new Date(f.modified), name = new TextEncoder().encode(f.name), big = f.size >= BIG;
+    const when = d.getFullYear() >= 1980 ? [d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, d.getFullYear() - 1980 << 9 | d.getMonth() + 1 << 5 | d.getDate()] : [0, 33];
+    const e = { ...f, name, big, when, at };
+    at += 30 + name.length + (big ? 20 : 0) + f.size + (big ? 24 : 16);
+    return e;
+  });
+  const extra = e => (e.big ? 16 : 0) + (e.at >= BIG ? 8 : 0);
+  const list = all.reduce((n, e) => n + 46 + e.name.length + (extra(e) && extra(e) + 4), 0);
+  const far = at >= BIG || all.length > 65534 || list >= BIG;
+  return { all, extra, at, list, far, size: at + list + (far ? 76 : 0) + 22 };
+}
+async function* zipOf(card, get) {
+  const { all, extra, at, list, far } = plan(card);
+  for (const [n, e] of all.entries()) {
+    const shown = e.big ? BIG : e.size;
+    yield fields([4, 0x04034b50], [2, e.big ? 45 : 20], [2, 0x808], [2, 0], [2, e.when[0]], [2, e.when[1]], [4, 0], [4, shown], [4, shown], [2, e.name.length], [2, e.big ? 20 : 0]);
+    yield e.name;
+    if (e.big) yield fields([2, 1], [2, 16], [8, e.size], [8, e.size]);
+    let c = -1;
+    for await (const b of bytesOf(card, n, get)) { c = crc(c, b); yield b }
+    e.crc = ~c >>> 0;
+    const w = e.big ? 8 : 4;
+    yield fields([4, 0x08074b50], [4, e.crc], [w, e.size], [w, e.size]);
+  }
+  for (const e of all) {
+    const x = extra(e), shown = e.big ? BIG : e.size;
+    yield fields([4, 0x02014b50], [2, 0x31e], [2, x ? 45 : 20], [2, 0x808], [2, 0], [2, e.when[0]], [2, e.when[1]], [4, e.crc], [4, shown], [4, shown], [2, e.name.length], [2, x && x + 4], [2, 0], [2, 0], [2, 0], [4, 0o100644 * 65536], [4, Math.min(e.at, BIG)]);
+    yield e.name;
+    if (x) yield fields([2, 1], [2, x], ...(e.big ? [[8, e.size], [8, e.size]] : []), ...(e.at >= BIG ? [[8, e.at]] : []));
+  }
+  if (far) yield fields([4, 0x06064b50], [8, 44], [2, 45], [2, 45], [4, 0], [4, 0], [8, all.length], [8, all.length], [8, list], [8, at], [4, 0x07064b50], [4, 0], [8, at + list], [4, 1]);
+  const many = far ? 65535 : all.length;
+  yield fields([4, 0x06054b50], [2, 0], [2, 0], [2, many], [2, many], [4, far ? BIG : list], [4, far ? BIG : at], [2, 0]);
+}
+
+// What gets saved: one file as it is, or all of them in one ZIP.
+function whole(id, key, card, told, stop) {
+  const get = what => piece(id, key, what, told, stop), one = card.files.length === 1;
+  const top = card.files[0].name.split('/')[0], folder = card.files.every(f => f.name.startsWith(top + '/'));
+  const from = one ? bytesOf(card, 0, get) : zipOf(card, get);
+  return {
+    name: one ? card.files[0].name.split('/').pop() : (folder ? top : card.files.length + ' files') + '.zip',
+    size: one ? card.files[0].size : plan(card).size,
+    stream: new ReadableStream({
+      async pull(c) { try { const x = await from.next(); x.done ? (told.done?.(), c.close()) : c.enqueue(x.value) } catch (e) { told.failed?.(e.message); c.error(e) } },
+      cancel() { stop.on = true; told.failed?.('Stopped') },
+    }, { highWaterMark: 1 }),
+  };
+}

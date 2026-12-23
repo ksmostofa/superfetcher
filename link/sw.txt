@@ -1,0 +1,19 @@
+// Lets the browser save what the page is getting as an ordinary download, straight to the disk.
+importScripts('/pull.js');
+const jobs = new Map();
+addEventListener('install', () => skipWaiting());
+addEventListener('activate', e => e.waitUntil(clients.claim()));
+addEventListener('message', async e => {
+  const { job, id, key, card } = e.data, to = e.ports[0];
+  if (!job) return; // only here to keep us awake
+  const stop = { on: false };
+  jobs.set(job, whole(id, await keyOf(key), card, { bytes: n => to.postMessage({ bytes: n }), away: m => to.postMessage({ away: m }), done: () => to.postMessage({ done: true }), failed: m => to.postMessage({ failed: m }) }, stop));
+  to.onmessage = () => stop.on = true;
+  to.postMessage({ ready: true });
+});
+addEventListener('fetch', e => {
+  const m = new URL(e.request.url).pathname.match(/^\/save\/(\w+)$/), w = m && jobs.get(m[1]);
+  if (!w) return;
+  jobs.delete(m[1]);
+  e.respondWith(new Response(w.stream, { headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': w.size, 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(w.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16)) } }));
+});

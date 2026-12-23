@@ -1,0 +1,7 @@
+# The relay for links. Fits in Cloudflare's free plan, which stops at its limits instead of sending a bill.
+name = "fetchlink"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+rules = [{ type = "Text", globs = ["**/*.html", "**/*.txt"], fallthrough = true }]
+durable_objects.bindings = [{ name = "ROOMS", class_name = "Room" }]
+migrations = [{ tag = "v1", new_sqlite_classes = ["Room"] }]
