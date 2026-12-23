@@ -410,11 +410,13 @@ fn join(url: &str, o: &Opts, dir: &Path, info: &Value, formats: &[Value]) -> Res
         while let Some(c) = plan.chunks.get(n) {
             let from = c.from + to - c.at;
             let end = done[c.track].reach(from).min(c.from + c.len);
-            if done[c.track].reach(c.from) < c.from + c.len {
-                // Not all of it: only the picture is of use then, and it has the right number already.
+            let all = done[c.track].reach(c.from) >= c.from + c.len;
+            // Not all of it: only the picture is of use then, and it has the right number already.
+            // Whoever jumped into the middle of it does not wait for what lies before.
+            if end < c.from + c.len || !all && c.track > 0 {
                 return Ok((if c.track == 0 { c.at + end - c.from } else { to }, Some(c.track)));
             }
-            if !numbered[n] {
+            if all && !numbered[n] {
                 plan.number(&file, c)?;
                 numbered[n] = true;
             }
@@ -435,7 +437,7 @@ fn join(url: &str, o: &Opts, dir: &Path, info: &Value, formats: &[Value]) -> Res
                     let first = plan.chunk(at);
                     for (k, j) in jobs.iter().enumerate() {
                         let next = plan.chunks[first.min(plan.chunks.len())..].iter().find(|c| c.track == k);
-                        j.look_at(next.map_or(j.size, |c| c.from + if c.at < at { at - c.at } else { 0 }));
+                        j.look_at(next.map_or(j.size, |c| c.from + if c.at < at && k == 0 { at - c.at } else { 0 }));
                     }
                 }
                 let (to, slow) = reach(at)?;
