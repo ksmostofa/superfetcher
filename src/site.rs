@@ -433,6 +433,9 @@ fn join(url: &str, o: &Opts, dir: &Path, info: &Value, formats: &[Value]) -> Res
         while !runs.iter().all(|r| r.is_finished()) {
             if let Some(at) = play::wanted() {
                 if eye != Some(at) {
+                    if eye.is_none() {
+                        play::pieces(plan.pieces(&formats.iter().map(|f| f["vcodec"].as_str().filter(|c| *c != "none").or(f["acodec"].as_str()).unwrap_or("")).collect::<Vec<_>>()));
+                    }
                     eye = Some(at);
                     let first = plan.chunk(at);
                     for (k, j) in jobs.iter().enumerate() {

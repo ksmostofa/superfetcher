@@ -55,6 +55,11 @@ pub fn part(path: &Path, name: &str, size: Option<u64>) {
     *PART.lock().unwrap() = Some(Part { path: std::path::absolute(path).unwrap_or(path.into()), name: name.into(), size, said: None });
 }
 
+/// Where in the growing file the pieces of picture and sound will be.
+pub fn pieces(p: Option<Value>) {
+    if let Some(p) = p { println!("{}", json!({"event": "pieces", "pieces": p})) }
+}
+
 /// Everything from `at` to `to` is in the file.
 pub fn tell(at: u64, to: u64) {
     let mut g = PART.lock().unwrap();
@@ -117,6 +122,10 @@ struct Seen {
     known: bool,
     size: Option<u64>,
     have: Ranges,
+    /// Picture and sound one by one, for our own page.
+    pieces: Option<Value>,
+    /// When somebody last asked for something.
+    used: Option<Instant>,
     /// Everything there will ever be is here.
     over: bool,
     gone: bool,
@@ -154,6 +163,10 @@ impl Show {
         if s.over || s.away.is_some() {
             return;
         }
+        if v["event"] == "pieces" {
+            s.pieces = Some(v["pieces"].clone());
+            return;
+        }
         let path = Path::new(v["part"].as_str().unwrap_or(""));
         if !s.known || s.path != path {
             s.have = Ranges::default();
@@ -168,6 +181,7 @@ impl Show {
     pub fn again(&self) {
         let mut s = self.s.lock().unwrap();
         if !s.over && s.away.is_none() {
+            s.pieces = None;
             (s.known, s.open, s.want, s.have, s.stuck) = (false, None, None, Ranges::default(), false);
         }
     }
@@ -186,6 +200,11 @@ impl Show {
     pub fn fail(&self) {
         self.s.lock().unwrap().stuck = true;
         self.news.notify_all();
+    }
+    /// Nobody watches it any more, and what it holds open is no longer a file.
+    pub fn stale(&self) -> bool {
+        let s = self.s.lock().unwrap();
+        s.over && s.used.is_none_or(|u| u.elapsed() > Duration::from_secs(600)) && !s.path.exists()
     }
     pub fn end(&self) {
         self.s.lock().unwrap().gone = true;
@@ -241,11 +260,17 @@ impl Show {
     }
 
     /// Answers one request of a player.
-    pub fn serve(&self, q: &Shared, c: &TcpStream, head: bool, range: Option<&str>) -> Option<()> {
+    pub fn serve(&self, q: &Shared, c: &TcpStream, head: bool, range: Option<&str>, pieces: bool) -> Option<()> {
         static TURN: AtomicU64 = AtomicU64::new(1);
         let turn = TURN.fetch_add(1, SeqCst);
         let _ = c.set_write_timeout(None); // paused is not gone
         let mut w = c;
+        self.s.lock().unwrap().used = Some(Instant::now());
+        if pieces {
+            if self.s.lock().unwrap().away.is_none() { self.ready(q, 0, turn, c)?; }
+            let all = self.s.lock().unwrap().pieces.clone().unwrap_or(Value::Null).to_string();
+            return write!(w, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{all}", all.len()).ok();
+        }
         // bytes=A-B, bytes=A- or, for the end, bytes=-N.
         let (a, b) = range.and_then(|r| r.trim().strip_prefix("bytes=")?.split(',').next()?.split_once('-')).map_or((None, None), |(a, b)| (a.parse::<u64>().ok(), b.parse::<u64>().ok()));
         let away = self.s.lock().unwrap().away.clone();
@@ -291,7 +316,11 @@ impl Show {
                 break;
             }
             let n = ((to - at) as usize).min(buf.len());
-            self.s.lock().unwrap().read(&mut buf[..n], at).ok()?;
+            {
+                let mut s = self.s.lock().unwrap();
+                s.used = Some(Instant::now());
+                s.read(&mut buf[..n], at).ok()?;
+            }
             w.write_all(&buf[..n]).ok()?;
             at += n as u64;
         }
@@ -337,6 +366,7 @@ pub fn start(q: &Shared, id: u64, file: Option<u64>) -> Res<Value> {
         (i["state"], i["now"], i["play"]) = ("waiting".into(), true.into(), true.into());
     }
     let (url, audio, headers) = (i["url"].as_str().unwrap_or("").to_string(), i["audio"] == true, i["headers"].clone());
+    if done { g.shows.retain(|s| s.id != id || s.s.lock().unwrap().path.exists()) }
     let old = g.shows.iter().find(|s| s.id == id && s.file == file && { let s = s.s.lock().unwrap(); !s.gone && s.away.is_some() == page }).cloned();
     let show = match old {
         Some(s) => {

@@ -346,7 +346,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
     for line in BufReader::new(out).lines().map_while(Result::ok) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         let mut g = q.lock().unwrap();
-        if v["event"] == "have" {
+        if v["event"] == "have" || v["event"] == "pieces" {
             g.shows.iter().filter(|s| s.id == id).for_each(|s| s.hear(&v));
             continue;
         }
@@ -496,7 +496,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         let head = format!(
             "HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
              X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n\
-             Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self'; font-src 'self'\r\n\r\n",
+             Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; font-src 'self'\r\n\r\n",
             body.len()
         );
         (&c).write_all(head.as_bytes()).and_then(|_| (&c).write_all(body)).ok()
@@ -542,7 +542,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         ("GET" | "HEAD", p) if p.starts_with("/play/") => {
             let show = crate::play::find(&q.lock().unwrap(), p);
             return match show {
-                Some(s) => s.serve(q, &c, method == "HEAD", wide.as_deref()),
+                Some(s) => s.serve(q, &c, method == "HEAD", wide.as_deref(), p.ends_with("?pieces")),
                 None => send("404 Not Found", "text/plain", "Press play again"),
             };
         }
@@ -567,6 +567,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
     match (method.as_str(), path.as_str()) {
         ("GET", "/api/state") => {
             let mut g = q.lock().unwrap();
+            g.shows.retain(|s| !s.stale());
             let near = if phone { Value::Null } else { swap::view(&mut g) };
             let shown: Vec<Value> = g.items.iter().map(|i| {
                 let mut i = i.clone();

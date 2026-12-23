@@ -261,20 +261,78 @@ function row(i) {
 const plays = /\.(mp4|m4v|mov|webm|mkv|ts|m2ts|avi|wmv|flv|mpe?g|ogv|3gp|mp3|m4[ab]|aac|flac|wav|og[ga]|opus|wma)$/i;
 const playable = i => !!i.url && i.text == null && !i.link && (i.state !== 'done' || state.phone) && (i.files?.length > 1 ? i.files.some(f => plays.test(f.name)) : plays.test(i.name || '') || i.page && i.state === 'active');
 let showing = null;
-async function watch(id, file) {
+async function watch(id, file, from) {
   try { showing = { id, file, ...await api('play', { id, file }) } } catch (e) { return note(e.message) }
   const v = $('#player video'), p = $('#player p');
   $('#player .top span').textContent = showing.name; $('#player').classList.toggle('sound', showing.kind.startsWith('audio')); p.hidden = true; v.hidden = false;
   if (!$('#player').open) $('#player').showModal();
-  // Some browsers say no to a type and play it all the same, so let them try.
-  v.src = showing.at; v.play().catch(() => {});
   poll();
+  const mine = showing, apart = window.ManagedMediaSource || window.MediaSource;
+  if (from) v.addEventListener('loadedmetadata', () => v.currentTime = from, { once: true });
+  // Picture and sound that are still being put together: give them to the browser one by one, so it can jump.
+  const parts = apart && await fetch(showing.at + '?pieces').then(r => r.json()).catch(() => null);
+  if (mine !== showing || !$('#player').open) return;
+  if (parts && parts.every(t => apart.isTypeSupported(t.mime))) feed(v, new apart(), parts, mine);
+  // Some browsers say no to a type and play it all the same, so let them try.
+  else v.src = showing.at;
+  v.play().catch(() => {});
+}
+function feed(v, whole, tracks, mine) {
+  const alive = () => mine === showing && $('#player').open, on = (x, e) => new Promise(r => x.addEventListener(e, r, { once: true })), nap = ms => new Promise(r => setTimeout(r, ms));
+  let from = Date.now();
+  v.disableRemotePlayback = true; v.src = URL.createObjectURL(whole);
+  whole.onsourceopen = () => {
+    whole.onsourceopen = null; URL.revokeObjectURL(v.src);
+    whole.duration = Math.max(...tracks.map(t => t.parts.at(-1)[3])) / 1000;
+    const all = tracks.map(t => ({ parts: t.parts, got: new Set(), b: whole.addSourceBuffer(t.mime), init: t.init }));
+    // All of the track from here to the end is with the browser.
+    const full = t => { const n = t.parts.findIndex(p => p[3] > v.currentTime * 1000); return n < 0 || t.parts.slice(n).every((p, k) => t.got.has(n + k)) };
+    const has = (t, n) => { const m = (t.parts[n][2] + t.parts[n][3]) / 2000, r = t.b.buffered; for (let i = 0; i < r.length; i++) if (r.start(i) <= m && r.end(i) >= m) return true; t.got.delete(n) };
+    const run = async t => {
+      const put = async x => {
+        for (;;) {
+          while (t.b.updating) await on(t.b, 'updateend');
+          if (!alive()) return;
+          try { t.b.appendBuffer(x); return await on(t.b, 'updateend') } catch (e) {
+            if (e.name !== 'QuotaExceededError') throw e;
+            // Its memory is full: what was seen long ago can go.
+            const old = v.currentTime - 15;
+            if (t.b.buffered.length && t.b.buffered.start(0) < old) { t.b.remove(0, old); t.parts.forEach((p, n) => p[2] < old * 1000 && t.got.delete(n)) } else await nap(500);
+          }
+        }
+      };
+      await put(Uint8Array.from(atob(t.init), c => c.charCodeAt()));
+      while (alive()) {
+        const at = v.currentTime * 1000, n = t.parts.findIndex((p, n) => p[3] > at && !(t.got.has(n) && has(t, n)));
+        if (n < 0 || t.parts[n][2] > at + 40000) {
+          if (whole.readyState === 'open' && all.every(t => full(t) && !t.b.updating)) whole.endOfStream();
+          await nap(200); continue;
+        }
+        const [a, long, begin, end] = t.parts[n], stop = new AbortController(), away = () => { const at = v.currentTime * 1000; if (at < begin - 40000 || at >= end) stop.abort() };
+        v.addEventListener('seeking', away);
+        try {
+          const r = await fetch(mine.at, { headers: { Range: `bytes=${a}-${a + long - 1}` }, signal: stop.signal }), body = r.body.getReader();
+          if (r.status !== 206) throw new Error();
+          for (;;) { const { done, value } = await body.read(); if (done) break; await put(value) }
+          t.got.add(n); from = Date.now();
+        } catch (e) {
+          if (!alive()) return;
+          // Half a piece is of no use, so the next one starts clean.
+          while (t.b.updating) await on(t.b, 'updateend');
+          if (whole.readyState === 'open') t.b.abort();
+          // It moved to its last place, or the app was away for a moment: begin again from here.
+          if (!stop.signal.aborted) { if (Date.now() - from > 30000) return; await nap(700); const i = state.items.find(i => i.id === mine.id); if (alive() && (!i || i.state === 'done')) { from = 0; return watch(mine.id, mine.file, v.currentTime) } }
+        } finally { v.removeEventListener('seeking', away) }
+      }
+    };
+    all.forEach(t => run(t).catch(() => { if (alive()) v.src = mine.at }));
+  };
 }
 const elsewhere = () => window.droid?.play ? droid.play(new URL(showing.at, location).href, showing.kind) : api('play', { id: showing.id, file: showing.file, outside: true }).then(r => { note(T('Opened in {0}', r.player)); $('#player').close() }, e => note(e.message));
 $('#outside').onclick = elsewhere;
 $('#player video').onerror = () => { if (!$('#player video').getAttribute('src')) return; const p = $('#player p'); $('#player video').hidden = true; p.hidden = false; p.replaceChildren(T('This browser cannot play this kind of file.'), el('br'), ...(state.phone ? [] : [el('button', { className: 'btn', textContent: T('Open in another player'), onclick: elsewhere })])) };
 $('#player').onclick = e => { if (e.target === $('#player') || e.target.closest('[data-close]')) $('#player').close() };
-$('#player').onclose = () => { const v = $('#player video'); v.pause(); v.removeAttribute('src'); v.load() };
+$('#player').onclose = () => { showing = { ...showing }; const v = $('#player video'); v.pause(); v.removeAttribute('src'); v.load() };
 // The files of a torrent. Untick what you do not want; it changes at once.
 function choose(id, r) {
   const i = state.items.find(x => x.id === id), on = i.only && new Set(i.only.split(',').map(Number));

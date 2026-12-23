@@ -37,6 +37,14 @@ fn wrap(kind: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
     v
 }
 
+/// The exact name of the most common codec for pictures, from the file itself.
+fn codec(moov: &[u8]) -> Option<String> {
+    let all = find(moov, &[b"trak", b"mdia", b"minf", b"stbl", b"stsd"])?;
+    let (kind, inside, _) = boxes(all.get(8..)?).into_iter().next()?;
+    let c = find(inside.get(78..).filter(|_| matches!(&kind, b"avc1" | b"avc3"))?, &[b"avcC"])?;
+    Some(format!("{}.{:02x}{:02x}{:02x}", String::from_utf8_lossy(&kind), c.get(1)?, c.get(2)?, c.get(3)?))
+}
+
 /// One of the files, as far as its index tells.
 #[derive(Debug, Clone)]
 pub struct Track {
@@ -250,6 +258,30 @@ impl Plan {
     pub fn chunk(&self, at: u64) -> usize {
         self.chunks.partition_point(|c| c.at + c.len <= at)
     }
+    /// For the player of our own page, which gives picture and sound to the browser one by one, as
+    /// the pages of video sites do. Browsers get lost when they jump in the common file: the
+    /// library in them (FFmpeg) reads a fragment only once, and forgets the sound in it.
+    /// `kinds`: what yt-dlp calls each codec.
+    pub fn pieces(&self, kinds: &[&str]) -> Option<serde_json::Value> {
+        let (film, scale) = mvhd(&self.tracks)?;
+        let all = self.tracks.iter().enumerate().map(|(k, t)| {
+            let video = find(&t.moov, &[b"trak", b"mdia", b"minf", b"vmhd"]).is_some();
+            let mut x = find(&t.moov, &[b"mvex", b"trex"])?.to_vec();
+            x.get_mut(4..8)?.copy_from_slice(&(k as u32 + 1).to_be_bytes());
+            let moov = wrap(b"moov", &[&film, &trak(t, k as u32 + 1, scale, None)?, &wrap(b"mvex", &[&wrap(b"trex", &[&x])])]);
+            let init = [wrap(b"ftyp", &[b"isom\0\0\x02\0isomiso2iso6mp41"]), moov].concat();
+            let codec = codec(&t.moov).or_else(|| kinds.get(k).filter(|c| c.contains('.')).map(|c| c.to_string()))?;
+            let mut time = t.first as f64 / t.scale as f64;
+            let parts: Vec<_> = self.chunks.iter().filter(|c| c.track == k).zip(&t.parts).map(|(c, p)| {
+                let begin = time;
+                time += p.2 as f64 / t.scale as f64;
+                serde_json::json!([c.at, c.len, (begin * 1000.).round() as u64, (time * 1000.).round() as u64])
+            }).collect();
+            Some(serde_json::json!({"mime": format!("{}/mp4; codecs=\"{codec}\"", if video { "video" } else { "audio" }), "init": crate::util::base64(&init), "parts": parts}))
+        }).collect::<Option<Vec<_>>>()?;
+        Some(all.into())
+    }
+
     /// Every file calls its only track number one. In the common file each needs its own number.
     pub fn number(&self, file: &File, c: &Chunk) -> Io<()> {
         let mut b = vec![0; c.len.min(4096) as usize];
