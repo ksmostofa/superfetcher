@@ -8,9 +8,11 @@ SLOW = 400_000  # bytes per second for each connection
 LINE, gate, free = 1e9, threading.Lock(), [0.]  # and for all of them together
 
 
-def pace(n):
+def pace(n, due):
+    # By the clock: a Mac sleeps longer than it is asked to, and the next piece makes up for that
     with gate: now = time.time(); free[0] = max(free[0], now) + n / LINE; late = free[0] - now
-    time.sleep(max(n / SLOW, late))
+    due = max(due, now - .2) + n / SLOW
+    time.sleep(max(due - now, late, 0)); return due
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -22,8 +24,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if r: a, z = int(r[1]), min(int(r[2] or z), z - 1) + 1
         self.send_response(206 if r else 200); self.send_header('Content-Length', str(z - a)); self.send_header('ETag', f'"{p.name}"')
         if r: self.send_header('Content-Range', f'bytes {a}-{z - 1}/{len(b)}')
-        self.end_headers()
-        while a < z: n = min(z - a, 8_000); self.wfile.write(b[a:a + n]); a += n; pace(n)
+        self.end_headers(); due = time.time()
+        while a < z: n = min(z - a, 8_000); self.wfile.write(b[a:a + n]); a += n; due = pace(n, due)
     def log_message(self, *a): pass
 
 
