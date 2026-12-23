@@ -16,9 +16,7 @@ use std::{
 /// What the site has at this address, in yt-dlp's words. Err: why not. Ok(None): it does not know the site.
 pub fn look(url: &str, headers: &[(String, String)], any: bool) -> Res<Option<Value>> {
     let Some(mut c) = tools::ytdlp() else { return Ok(None) };
-    if let Some(b) = login() {
-        c.args(["--cookies-from-browser", &b]);
-    }
+    pass(&mut c, url, login().as_deref());
     c.args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--use-extractors", if any { "default" } else { "default,-generic" }]);
     for (k, v) in headers {
         c.args(["--add-headers", &format!("{k}:{v}")]);
@@ -50,9 +48,24 @@ pub const BROWSERS: [(&str, &str, &str, &str); 7] = [
     ("safari", "-", "Library/Safari", "-"),
 ];
 
+/// Lets a tool in where the person is logged in: with their browser, or with what the window for
+/// it in the Android app left behind (Main.java).
+pub fn pass(c: &mut std::process::Command, url: &str, browser: Option<&str>) {
+    if let Some(b) = browser {
+        c.args(["--cookies-from-browser", b]);
+    } else if cfg!(target_os = "android") {
+        let h = host(url).to_lowercase();
+        let base = h.rsplitn(3, '.').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(".");
+        let f = crate::app::home().join("logins").join(base + ".txt");
+        if f.is_file() {
+            c.arg("--cookies").arg(f);
+        }
+    }
+}
+
 /// Browsers on this computer.
 pub fn browsers() -> Vec<&'static str> {
-    if cfg!(target_os = "android") { return vec![] }
+    if cfg!(target_os = "android") { return vec!["here"] }
     // The one used last first. Many a folder is only a leftover.
     fn used(dir: &Path, deep: u32) -> Option<std::time::SystemTime> {
         fs::read_dir(dir).ok()?.flatten().filter_map(|e| {
@@ -90,9 +103,7 @@ fn answer(c: &mut std::process::Command) -> Res<(Vec<u8>, String)> {
 fn photos(url: &str, login: Option<&str>) -> Res<Option<Vec<Value>>> {
     let Some(mut c) = tools::gallery() else { return Ok(None) };
     c.args(["--config-ignore", "-j", "--range", "1-200"]);
-    if let Some(b) = login {
-        c.args(["--cookies-from-browser", b]);
-    }
+    pass(&mut c, url, login);
     let (out, said) = answer(c.args(["--", url]))?;
     if said.contains("Unsupported URL") || said.contains("No suitable extractor") {
         return Ok(None);
@@ -127,9 +138,7 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
         tools::prepare(&Ui::new("", false, true)).or_else(|f| if tools::ytdlp().is_some() { Ok(()) } else { Err(f) })?;
         let Some(mut c) = tools::ytdlp() else { return Ok(None) };
         c.args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--use-extractors", "default,-generic"]);
-        if let Some(b) = login {
-            c.args(["--cookies-from-browser", b]);
-        }
+        pass(&mut c, url, login);
         let (out, said) = answer(c.args(["--", url]))?;
         match serde_json::from_slice::<Value>(&out) {
             Ok(v) if v.is_object() => { remember(url, &v); Ok(Some(v)) }

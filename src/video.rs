@@ -196,9 +196,7 @@ fn fetch(mut c: Command, url: &str, o: &Opts, files: &Path, stream: bool, ui: &m
     if limit > 0 {
         c.args(["--limit-rate", &limit.to_string()]);
     }
-    if let Some(b) = crate::site::login() {
-        c.args(["--cookies-from-browser", &b]);
-    }
+    crate::site::pass(&mut c, url, crate::site::login().as_deref());
     for (k, v) in &o.headers {
         c.args(["--add-headers", &format!("{k}:{v}")]);
     }

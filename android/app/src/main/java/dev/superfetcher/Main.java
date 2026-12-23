@@ -95,6 +95,56 @@ public class Main extends Activity {
         if (old == null) take(getIntent());
     }
 
+    /** The site itself in a window of its own, to log in there. What it then knows this phone by stays in this app,
+        for finding what only people who are logged in can see. This window cannot talk to the engine. */
+    @SuppressLint("SetJavaScriptEnabled")
+    private void door(Uri at, String close) {
+        String host = at.getHost();
+        if (host == null || !"https".equals(at.getScheme())) return;
+        String[] names = host.toLowerCase(Locale.ROOT).split("\\.");
+        if (names.length < 2) return;
+        String base = names[names.length - 2] + "." + names[names.length - 1];
+        Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_DayNight);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        WebView w = new WebView(this);
+        w.getSettings().setJavaScriptEnabled(true);
+        w.getSettings().setDomStorageEnabled(true);
+        w.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return !"https".equals(r.getUrl().getScheme()); }
+        });
+        android.widget.Button b = new android.widget.Button(this);
+        b.setText(close);
+        b.setOnClickListener(v -> d.dismiss());
+        android.widget.LinearLayout all = new android.widget.LinearLayout(this);
+        all.setOrientation(android.widget.LinearLayout.VERTICAL);
+        all.addView(w, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
+        all.addView(b, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        all.setFitsSystemWindows(true);
+        d.setContentView(all);
+        d.setOnKeyListener((x, key, e) -> {
+            if (key != KeyEvent.KEYCODE_BACK || e.getAction() != KeyEvent.ACTION_UP || !w.canGoBack()) return false;
+            w.goBack();
+            return true;
+        });
+        d.setOnDismissListener(x -> {
+            String said = CookieManager.getInstance().getCookie("https://www." + base + "/");
+            StringBuilder list = new StringBuilder("# Netscape HTTP Cookie File\n");
+            long until = System.currentTimeMillis() / 1000 + 180L * 86400;
+            for (String c : said == null ? new String[0] : said.split("; ")) {
+                int n = c.indexOf('=');
+                if (n > 0) list.append('.').append(base).append("\tTRUE\t/\tTRUE\t").append(until).append('\t').append(c, 0, n).append('\t').append(c.substring(n + 1)).append('\n');
+            }
+            java.io.File dir = new java.io.File(getFilesDir(), "logins");
+            dir.mkdirs();
+            try (java.io.FileWriter f = new java.io.FileWriter(new java.io.File(dir, base + ".txt"))) { f.write(list.toString()); } catch (java.io.IOException e) { say(String.valueOf(e.getMessage())); }
+            w.destroy();
+            tell("loggedIn()");
+        });
+        w.loadUrl("https://www." + base + "/");
+        d.show();
+        d.getWindow().setLayout(-1, -1);
+    }
+
     private void small() {
         if (film == null) return;
         ((ViewGroup) getWindow().getDecorView()).removeView(film);
@@ -228,6 +278,7 @@ public class Main extends Activity {
                 }
             });
         }
+        @JavascriptInterface public void login(String url, String close) { runOnUiThread(() -> door(Uri.parse(url), close)); }
         /** The page was painted in this color. */
         @JavascriptInterface public void paper(String color, boolean night) {
             runOnUiThread(() -> { try { bars(android.graphics.Color.parseColor(color), night); } catch (IllegalArgumentException e) { /* leave it */ } });

@@ -404,8 +404,9 @@ function offer(v, login) {
     show(); box.className = '';
     const b = (label, extra, items, main) => { const x = el('button', { className: 'btn' + (main ? ' main' : ''), onclick: () => add(items) }, label, extra ? el('small', { textContent: extra }) : null); ways.append(x) };
     if (r.error || !r.known) {
-      sub.textContent = r.logins?.length ? T('Only for people who are logged in. Use your own login from this browser? It stays on this computer.') : r.error || T('Nothing to download there');
-      for (const n of r.logins || []) ways.append(el('button', { className: 'btn', textContent: n[0].toUpperCase() + n.slice(1), onclick: () => offer(v, n) }));
+      const log = state.phone ? [] : r.logins || [];
+      sub.textContent = log.length ? log[0] === 'here' ? T('Only for people who are logged in. Log in here once? It stays on this phone.') : T('Only for people who are logged in. Use your own login from this browser? It stays on this computer.') : r.error || T('Nothing to download there');
+      for (const n of log) if (n === 'here') { window.loggedIn = () => { offered = ''; offer(v) }; ways.append(el('button', { className: 'btn main', textContent: T('Log in'), onclick: () => droid.login(at, T('Close')) })) } else ways.append(el('button', { className: 'btn', textContent: n[0].toUpperCase() + n.slice(1), onclick: () => offer(v, n) }));
       return;
     }
     if (r.thumb) { pic.classList.add('has'); pic.style.backgroundImage = `url("${r.thumb}")` }
