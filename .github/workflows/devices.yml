@@ -30,13 +30,18 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable && cargo build --profile quick --locked
       - run: pip install selenium && xvfb-run python3 tests/browsers.py
-      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends sway wl-clipboard && sh tests/clipboard.sh target/quick/superfetcher
+      - run: python3 tests/page.py target/quick/superfetcher .
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends sway wl-clipboard dbus libglib2.0-bin && sh tests/clipboard.sh target/quick/superfetcher
+      - run: sh tests/tray.sh target/quick/superfetcher
   mac:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable && cargo build --profile quick --locked
       - run: sh tests/links.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-screens, path: 'screen*.png' }
   windows:
     runs-on: windows-latest
     steps:
@@ -44,3 +49,6 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable && cargo build --profile quick --locked
       - run: ./tests/windows.ps1
         shell: powershell
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-screens, path: 'screen*.png' }

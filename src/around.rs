@@ -194,6 +194,21 @@ pub fn card(url: &str) -> Option<Value> {
     named(&String::from_utf8_lossy(&b?), &at)
 }
 
+/// The title of an ordinary web page, or None when the address leads to a file.
+pub fn title(url: &str) -> Option<String> {
+    let (at, b) = Net::new(vec![], &[]).small(url, None, 1 << 20, Duration::from_secs(6))?;
+    heading(&String::from_utf8_lossy(&b?), &at)
+}
+
+fn heading(page: &str, at: &str) -> Option<String> {
+    let start = page.trim_start_matches('\u{feff}').trim_start().chars().take(15).collect::<String>().to_ascii_lowercase();
+    if !start.starts_with("<!doctype html") && !start.starts_with("<html") { return None }
+    let low = page.to_ascii_lowercase();
+    let from = low.find("<title").and_then(|n| Some(n + low[n..].find('>')? + 1));
+    let said = from.and_then(|n| Some(plain(page[n..n + low[n..].find("</title")?].trim()))).filter(|t| !t.is_empty());
+    Some(said.unwrap_or_else(|| host(at).into()))
+}
+
 /// Whether a post there could be read at all; if so, what is missing is really missing.
 pub fn read(url: &str) -> bool {
     !at(url, "reddit.com") || reddit(url).is_some()
@@ -245,4 +260,12 @@ fn reads_posts() {
     assert_eq!(at("<video class=v controls><source src=\"e.webm\"></video>").unwrap(), "https://a.b/c/e.webm");
     assert!(at("<video autoplay muted src=\"back.mp4\"></video><a href=\"x.mp4\">x</a><meta name=\"é\">").is_none());
     assert!(tube("https://youtu.be/x", "Sign in to confirm you’re not a bot").len() == 2 && tube("https://youtu.be/x", "Private video").is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn tells_pages_from_files() {
+    assert_eq!(heading("\n<!DOCTYPE html><html><title lang=en>Cats &amp; dogs\n</title>", "https://a.b/c").as_deref(), Some("Cats & dogs"));
+    assert_eq!(heading("<html><body>hi", "https://a.b/c").as_deref(), Some("a.b"));
+    assert!(heading("PK\u{3}\u{4}<html>", "https://a.b/c").is_none() && heading("é", "x").is_none());
 }

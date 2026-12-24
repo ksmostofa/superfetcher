@@ -278,7 +278,7 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
     let pictures = stills.as_ref().ok().and_then(|s| s.clone()).unwrap_or_default();
     let Some(info) = info.as_ref().ok().and_then(|i| i.clone()).filter(|i| filled(i) || i["formats"].as_array().is_some_and(|f| !f.is_empty())).or_else(|| (!pictures.is_empty()).then(|| json!({}))) else {
         return match (info, stills) {
-            (Ok(_), Ok(_)) => Ok(json!({"known": false})),
+            (Ok(_), Ok(_)) => Ok(json!({"known": false, "page": around::title(url)})),
             // A post with photos: that it has no video is not the reason.
             (Err(a), Err(f)) if a.msg.to_lowercase().contains("no video") => complain(f),
             (Err(a), Ok(_)) if a.msg.to_lowercase().contains("no video") => Ok(json!({"known": true, "error": "Nothing to download there", "logins": if login.is_none() { browsers() } else { vec![] }})),

@@ -19,4 +19,22 @@ if ($LASTEXITCODE) { throw 'The clipboard could not be watched' }
 Set-Clipboard 'only words'; Start-Sleep 2; Set-Clipboard 'http://127.0.0.1:8125/copied.bin'
 foreach ($i in 1..30) { if (Test-Path "$HOME\Downloads\copied.bin") { break }; Start-Sleep 1 }
 if ((Get-FileHash "$HOME\Downloads\copied.bin").Hash -ne (Get-FileHash "$d\linked.bin").Hash) { throw 'What was copied did not come' }
+
+# The icon near the clock: Windows takes it, and Quit in its menu ends the program.
+Stop-Process -Name superfetcher -Force; Start-Sleep 1; Remove-Item Env:SUPERFETCHER_SILENT
+$p = Start-Process target\quick\superfetcher.exe -ArgumentList 'app','--no-open' -PassThru -WindowStyle Hidden; Start-Sleep 5
+& target\quick\superfetcher.exe set tray on
+if ($LASTEXITCODE) { throw 'Windows did not take the icon' }
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class Win { [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b); }
+"@
+$w = [Win]::FindWindowW('SuperfetcherTray', $null); if ($w -eq [IntPtr]::Zero) { throw 'No window for the icon' }
+$null = [Win]::PostMessageW($w, 0x8001, [IntPtr]1, [IntPtr]0x205); Start-Sleep 2
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $s.Width, $s.Height
+try { [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$PWD\screen-windows.png") } catch { "No picture: $_" }
+$null = [Win]::PostMessageW($w, 0x111, [IntPtr]5, [IntPtr]0)
+if (-not $p.WaitForExit(15000)) { throw 'Quit did not end it' }
 'passed'

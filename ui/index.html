@@ -95,6 +95,9 @@ dialog::backdrop { background: #0007 }
 .peer { display: flex; align-items: center; gap: var(--s3); width: 100%; text-align: start; padding: 10px var(--s2); margin: 0 calc(-1 * var(--s2)); width: calc(100% + 2 * var(--s2)); border-radius: var(--r-md); transition: background var(--fast) } .peer:hover { background: var(--hover) } .peer svg { width: 20px; height: 20px; color: var(--ink-3) } .peer small { display: block }
 .peer:focus-visible { box-shadow: var(--focus) } #peers { margin: 0; border-top: 1px solid var(--line); padding-top: var(--s1) } #peers li { display: block; padding: 0; min-height: 0 } #peers li:hover { background: none } #alone { color: var(--ink-3); font-size: var(--text-sm); padding: var(--s2) 0 var(--s3) } #alone b { color: var(--ink); font-size: var(--text-md); font-weight: var(--weight) }
 #ask { width: min(400px, calc(100vw - 32px)) } #ask .sheet { padding-top: var(--s5) } #ask p { color: var(--ink-2); margin-top: var(--s1); overflow-wrap: anywhere } #always { display: flex; gap: var(--s2); align-items: center; margin-top: var(--s3); color: var(--ink-2); font-size: var(--text-sm) } #always input { accent-color: var(--accent) }
+#rules form { display: flex; gap: var(--s2); margin-bottom: var(--s4) } #rules form input { flex: 1; min-width: 0; height: var(--control); padding: 0 var(--s3); border: 0; border-radius: var(--r-md); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2) } #rules form input:focus-visible { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft) }
+.law { border-top: 1px solid var(--line); padding: var(--s1) 0 } .law summary { display: flex; align-items: center; gap: var(--s3); min-height: var(--row); cursor: pointer; list-style: none; border-radius: var(--r-md) } .law summary::-webkit-details-marker { display: none } .law summary > span { flex: 1; min-width: 0; overflow-wrap: anywhere } .law summary small { display: block }
+.law .field { border: 0; padding: 5px 0 } .law .field:last-child { padding-bottom: var(--s3) } .law select, .law .field > input { width: 220px; color: inherit; font: inherit } @media (max-width: 560px) { .law select, .law .field > input { width: 100% } } .law .span { display: flex; align-items: center; gap: var(--s1) } .law .span input { color: inherit; font: inherit } [dir=rtl] .law :is(summary b, .field > input) { direction: ltr } .law b { font-weight: var(--weight-strong) }
 /* On a phone, what only the computer can do is not shown. */
 .phone [data-pc], .phone .pc { display: none }
 .themes { display: grid; grid-template-columns: repeat(7, 26px); gap: 9px }
@@ -145,12 +148,19 @@ dialog::backdrop { background: #0007 }
   <div class="field" id="rest" data-pc><span>When everything is done</span><div class="seg" id="after"></div></div>
   <div class="field" data-pc><span>Best video quality</span><div class="seg" id="quality"></div></div>
   <div class="field" data-pc><span>Subtitles in videos</span><div class="seg" id="subs"></div></div>
+  <div class="field" id="ruled" data-pc><span>Rules for sites and kinds of file<br><small id="ruling"></small></span><button class="btn">Change</button></div>
+  <div class="field" id="tray" data-pc><span>Icon near the clock</span><div class="seg"><button>Off</button><button>On</button></div></div>
   <div class="field" id="phone" data-pc><span>Use on your phone</span><div class="seg"><button>Off</button><button>On</button></div><div class="scan" hidden><svg aria-label="Code to scan with your phone"></svg><p>Scan this with your phone’s camera, on the same Wi-Fi. Then add links and save finished files from there. Only turn it on in networks you trust.</p></div></div>
   <div class="field" id="nearby" data-pc><span>Visible to devices nearby<br><small id="myname"></small></span><div class="seg"><button>Off</button><button>On</button></div></div>
   <label class="field"><span>Language</span><select id="lang"></select></label>
   <div class="field"><span>Appearance</span><div class="seg" id="mode"></div></div>
   <div class="field"><span>Theme<br><small id="tname"></small></span><div class="themes" id="themes"></div></div>
   <small id="sum" data-pc></small>
+</div></dialog>
+<dialog id="rules"><div class="sheet" tabindex="-1" autofocus>
+  <div><h2>Rules for sites and kinds of file</h2><button class="icon" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <form><input spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="A site like example.com, or names like *.iso" aria-label="A site like example.com, or names like *.iso"><button class="btn main">Add</button></form>
+  <div id="laws"></div>
 </div></dialog>
 <dialog id="near"><div class="sheet" tabindex="-1" autofocus>
   <div><h2>Send</h2><button class="icon" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -185,7 +195,7 @@ const api = async (path, body) => {
 };
 let timer; const note = t => { $('#note').textContent = t; $('#note').classList.add('on'); clearTimeout(timer); timer = setTimeout(() => $('#note').classList.remove('on'), 2600) };
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e };
-const icons = { first: 'M12 20V9M7 13l5-5 5 5M5 4h14', play: 'M4 5h16v14H4zM10 9v6l5-3z', list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01', active: 'M12 4v11M7 11l5 5 5-5M5 20h14', pause: 'M9 6v12M15 6v12', resume: 'M8 5.5v13l10-6.5z', retry: 'M19 12a7 7 0 1 1-2-5M19 4v4h-4', remove: 'M6 6l12 12M18 6L6 18', folder: 'M4 18V7a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z', open: 'M13 5h6v6M19 5l-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4' };
+const icons = { web: 'M3 5h18v14H3zM3 9h18M6 7h.01M8.500 7h.01', first: 'M12 20V9M7 13l5-5 5 5M5 4h14', play: 'M4 5h16v14H4zM10 9v6l5-3z', list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01', active: 'M12 4v11M7 11l5 5 5-5M5 20h14', pause: 'M9 6v12M15 6v12', resume: 'M8 5.5v13l10-6.5z', retry: 'M19 12a7 7 0 1 1-2-5M19 4v4h-4', remove: 'M6 6l12 12M18 6L6 18', folder: 'M4 18V7a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z', open: 'M13 5h6v6M19 5l-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4' };
 const svg = d => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', icons[d]); s.append(p); return s };
 
 const size = n => { n = +n || 0; for (const [u, d] of [['GB', 1e9], ['MB', 1e6], ['KB', 1e3]]) if (n >= d) return (n / d < 10 ? (n / d).toFixed(1) : Math.round(n / d)) + ' ' + u; return n + ' B' };
@@ -244,15 +254,16 @@ const rows = new Map();
 // Drag what is waiting to where it should come.
 let carried = null, over = null;
 const onto = li => { over?.classList.remove('over'); over = li; li?.classList.add('over') };
-function carry(li, id) {
-  li.ondragstart = e => { carried = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text', '') };
+function carry(r, id) {
+  const li = r.li;
+  li.ondragstart = e => { carried = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text', r.name.title) };
   li.ondragover = e => { if (carried == null || !li.draggable) return; e.preventDefault(); onto(carried === id ? null : li) };
   li.ondrop = e => { if (carried == null || !li.draggable) return; e.preventDefault(); if (carried !== id) api('act', { id: carried, action: 'move', to: id }).then(poll, e => note(e.message)) };
   li.ondragend = () => { carried = null; onto(null) };
 }
 function row(i) {
   let r = rows.get(i.id);
-  if (!r) { r = { li: el('li'), name: el('div', { className: 'name' }), meta: el('div', { className: 'meta' }), acts: el('div', { className: 'acts' }), bar: el('div', { className: 'bar' }, el('i')), files: el('ul', { className: 'files', hidden: true }) }; r.li.append(el('div', { style: 'min-width:0' }, r.name, r.meta), r.acts, r.bar, r.files); rows.set(i.id, r); carry(r.li, i.id) }
+  if (!r) { r = { li: el('li'), name: el('div', { className: 'name' }), meta: el('div', { className: 'meta' }), acts: el('div', { className: 'acts' }), bar: el('div', { className: 'bar' }, el('i')), files: el('ul', { className: 'files', hidden: true }) }; r.li.append(el('div', { style: 'min-width:0' }, r.name, r.meta), r.acts, r.bar, r.files); rows.set(i.id, r); carry(r, i.id) }
   r.name.textContent = i.name; r.name.title = i.url;
   if (i.text != null) r.name.title = i.text;
   else if (i.state === 'done' && !i.to) { r.name.role = 'button'; r.name.tabIndex = 0; r.name.style.cursor = 'pointer'; r.name.title = T('Open'); r.name.onclick = () => act(i, 'open'); r.name.onkeydown = e => e.key === 'Enter' && act(i, 'open') } r.meta.replaceChildren(...meta(i));
@@ -457,7 +468,7 @@ $('#rcopy').onclick = () => {
 let lost = false, next, busy = false;
 async function poll() {
   clearTimeout(next);
-  try { state = await api('state'); lost = false; draw() }
+  try { state = await api('state'); lost = false; draw(); if (!state.phone && !window.droid && state.settings.lang && state.settings.lang !== root.lang) api('settings', { lang: root.lang }) }
   catch (e) { if (!lost) note(/address/.test(e.message) ? e.message : T('Superfetcher is not running. Start it again to continue.')); lost = true }
   if (!demo) next = setTimeout(poll, lost ? 2000 : document.hidden ? 3000 : $('#near').open ? 600 : state.items.some(i => ['active', 'waiting'].includes(i.state)) ? 500 : 1500);
 }
@@ -474,7 +485,7 @@ const logos = [["YouTube","youtube\\.com|youtu\\.be","M23.498 6.186a3.016 3.016 
 const fileish = /\.(zip|7z|rar|gz|xz|zst|bz2|tar|iso|img|exe|msi|dmg|pkg|deb|rpm|apk|appimage|pdf|epub|docx?|xlsx?|pptx?|txt|csv|json|jpe?g|png|gif|webp|svg|mp3|m4a|flac|wav|mp4|mkv|webm|mov|avi|torrent|m3u8|mpd|bin|jar|whl)([?#]|$)/i;
 let offered = '', looking = 0;
 function offer(v, login) {
-  const one = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?\/\S+$/i.test(v) && !fileish.test(v), who = one && logos.find(l => l.at.test(v)), box = $('#offer');
+  const one = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?\/\S*$/i.test(v) && !fileish.test(v) && (/[^/]\/[^/\s]/.test(v) || !logos.some(l => l.at.test(v))), who = one && logos.find(l => l.at.test(v)), box = $('#offer');
   if (v === offered && !login) return;
   offered = v; const turn = ++looking;
   if (!one) return box.hidden = true;
@@ -488,9 +499,14 @@ function offer(v, login) {
     if (turn !== looking) return;
     let r; try { r = await api('look', { url: at, login }) } catch (e) { r = { error: e.message } }
     if (turn !== looking) return;
-    if (!r.known && !who) return; // an ordinary page or file: Enter downloads it
+    if (!r.known && !who && (!r.page || state.phone)) return; // an ordinary file: Enter downloads it
     show(); box.className = '';
     const b = (label, extra, items, main) => { const x = el('button', { className: 'btn' + (main ? ' main' : ''), onclick: () => add(items) }, label, extra ? el('small', { textContent: extra }) : null); ways.append(x) };
+    if (r.page && !r.known && !who) {
+      t.textContent = r.page; sub.textContent = host; pic.replaceChildren(svg('web')); pic.firstChild.style = 'fill:none;stroke:currentColor;stroke-width:1.4;color:var(--ink-3)';
+      b(T('Download'), '', [{}], true);
+      return b(T('Save the whole website'), '', [{ site: true }]);
+    }
     if (r.error || !r.known) {
       const log = state.phone ? [] : r.logins || [];
       sub.textContent = log.length ? log[0] === 'here' ? T('Only for people who are logged in. Log in here once? It stays on this phone.') : T('Only for people who are logged in. Use your own login from this browser? It stays on this computer.') : r.error || T('Nothing to download there');
@@ -634,7 +650,42 @@ const nextUp = () => {
 };
 const weekday = (d, long) => new Date(Date.UTC(2024, 0, d)).toLocaleDateString(document.documentElement.lang || undefined, { weekday: long ? 'long' : 'narrow', timeZone: 'UTC' }); // 1 January 2024 was a Monday
 for (let d = 1; d < 8; d++) { const b = el('button', { type: 'button', onclick: () => { const on = new Set(state.settings.days || '1234567'); on.has('' + d) ? on.delete('' + d) : on.add('' + d); if (on.size) api('settings', { days: [...on].join(''), zone: new Date().getTimezoneOffset() }).then(poll).then(once) } }); $('#days').append(b) }
-const once = () => { const sum = state.settings.sum || {}; $('#sum').hidden = !sum.files; $('#sum').textContent = [T('Files: {0}', sum.files), size(sum.bytes), sum.saved && T('{0} you didn’t download again', size(sum.saved))].filter(Boolean).join(' · '); [...$('#days').children].forEach((b, n) => { b.textContent = weekday(n + 1); b.title = weekday(n + 1, true); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', (state.settings.days || '1234567').includes(n + 1)) }); $('#hours').hidden = !state.settings.night; if (!$('#hours').contains(document.activeElement)) (state.settings.hours || '01:00-06:00').split('-').forEach((t, n) => document.querySelectorAll('#hours input')[n].value = t);  document.querySelectorAll('#share button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.share || 'off'))); [...$('#copied .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.settings.clipboard)); document.querySelectorAll('#after button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.after || ''))); [['#atonce', 'at_once'], ['#limit', 'limit'], ['#quality', 'quality'], ['#subs', 'subs'], ['#night', 'night'], ['#sort', 'sort'], ['#unpack', 'unpack']].forEach(([s, k]) => document.querySelectorAll(s + ' button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === +(state.settings[k] || 0)))) };
+const once = () => { $('#ruling').textContent = (state.settings.rules || []).map(r => r.at).join(', '); [...$('#tray .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === (state.settings.tray !== false))); const sum = state.settings.sum || {}; $('#sum').hidden = !sum.files; $('#sum').textContent = [T('Files: {0}', sum.files), size(sum.bytes), sum.saved && T('{0} you didn’t download again', size(sum.saved))].filter(Boolean).join(' · '); [...$('#days').children].forEach((b, n) => { b.textContent = weekday(n + 1); b.title = weekday(n + 1, true); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', (state.settings.days || '1234567').includes(n + 1)) }); $('#hours').hidden = !state.settings.night; if (!$('#hours').contains(document.activeElement)) (state.settings.hours || '01:00-06:00').split('-').forEach((t, n) => document.querySelectorAll('#hours input')[n].value = t);  document.querySelectorAll('#share button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.share || 'off'))); [...$('#copied .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.settings.clipboard)); document.querySelectorAll('#after button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.after || ''))); [['#atonce', 'at_once'], ['#limit', 'limit'], ['#quality', 'quality'], ['#subs', 'subs'], ['#night', 'night'], ['#sort', 'sort'], ['#unpack', 'unpack']].forEach(([s, k]) => document.querySelectorAll(s + ' button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === +(state.settings[k] || 0)))) };
+$('#tray .seg').onclick = e => e.target.matches('button') && api('tray', { on: e.target === $('#tray .seg').lastChild }).then(poll, e => note(e.message)).then(once); $('#tray').hidden = !!window.droid;
+// Rules: what goes for one site or one kind of file. A new one is only here until it says something.
+const drafts = new Set(), unfolded = new Set();
+const brief = r => [r.dir, r['at-once'] && T('Downloads at the same time') + ': ' + r['at-once'], r.limit && size(r.limit) + '/s', r.quality && r.quality + 'p', r.hours && r.hours.split('-').map(hourly).join(' – '), r.login && r.login[0].toUpperCase() + r.login.slice(1)].filter(Boolean).join(' · ');
+function laws() {
+  const all = state.settings.rules || []; all.forEach(r => drafts.delete(r.at));
+  $('#ruling').textContent = all.map(r => r.at).join(', ');
+  $('#laws').replaceChildren(...[...drafts].reverse().map(at => ({ at })).concat(all).map(r => {
+    const set = (key, value) => api('rule', { at: r.at, key, value: '' + value, zone: new Date().getTimezoneOffset() }).then(() => { if (!all.includes(r)) drafts.add(r.at); return poll() }, e => note(e.message)).then(laws);
+    const field = (name, input) => el('label', { className: 'field' }, el('span', { textContent: T(name) }), input);
+    const pick = (key, list) => { const now = r[key] || 'default', s = el('select', { onchange: () => set(key, s.value) }); for (const [v, t] of [['default', T('As usual')], ...list, ...(now === 'default' || list.some(x => x[0] == now) ? [] : [[now, key === 'limit' ? size(now) + '/s' : now]])]) s.append(el('option', { value: v, textContent: t, selected: v == now })); return s };
+    const [from, to] = [0, 1].map(n => el('input', { type: 'time', value: r.hours?.split('-')[n] || '' })), hours = el('div', { className: 'span' }, from, '–', to);
+    from.setAttribute('aria-label', T('From')); to.setAttribute('aria-label', T('To'));
+    from.onchange = to.onchange = () => { if (from.value && to.value && from.value !== to.value) set('hours', (r.days ? r.days + ' ' : '') + from.value + '-' + to.value); else if (!from.value && !to.value && r.hours) set('hours', 'default') };
+    const gone = el('button', { className: 'icon', type: 'button', onclick: e => { e.preventDefault(); drafts.delete(r.at) ? laws() : api('rule', { at: r.at }).then(poll, e => note(e.message)).then(laws) } }, svg('remove')); gone.title = T('Remove from list'); gone.setAttribute('aria-label', gone.title);
+    const d = el('details', { className: 'law', open: unfolded.has(r.at) }, el('summary', {}, el('span', {}, el('b', { textContent: r.at }), el('small', { textContent: brief(r) })), gone),
+      field('Folder', el('input', { value: r.dir || '', placeholder: state.settings.dir || '', spellcheck: false, onchange: e => set('dir', e.target.value.trim() || 'default') })),
+      field('Downloads at the same time', pick('at-once', [1, 2, 3, 5, 10].map(n => [n, n]))),
+      field('Speed limit', pick('limit', [5e5, 1e6, 2e6, 5e6, 1e7].map(n => [n, size(n) + '/s']))),
+      field('Best video quality', pick('quality', [[2160, '4K'], [1080, '1080p'], [720, '720p'], [480, '480p']])),
+      el('div', { className: 'field' }, el('span', { textContent: T('Hours') }), hours));
+    d.ontoggle = () => d.open ? unfolded.add(r.at) : unfolded.delete(r.at);
+    return d;
+  }));
+}
+$('#ruled button').onclick = () => { $('#settings').close(); laws(); $('#rules').showModal() };
+$('#rules').onclick = e => { if (e.target === $('#rules') || e.target.closest('[data-close]')) $('#rules').close() };
+$('#rules form').onsubmit = e => {
+  e.preventDefault(); const box = $('#rules form input'); let at = box.value.trim().toLowerCase();
+  if (/^https?:\/\//.test(at)) try { at = new URL(at).hostname } catch {}
+  at = at.replace(/^www\./, '').replace(/\/+$/, '').replace(/^\.(?=[a-z0-9]+$)/, '*.');
+  if (!at || /[\s/]/.test(at) || !/[.*?]/.test(at)) return note(T('A site like example.com, or names like *.iso'));
+  if (!(state.settings.rules || []).some(r => r.at === at)) drafts.add(at);
+  unfolded.clear(); unfolded.add(at); box.value = ''; laws();
+};
 $('#phone .seg').onclick = e => e.target.matches('button') && api('phone', { on: e.target === $('#phone .seg').lastChild }).then(poll, e => note(e.message));
 $('#gear').onclick = () => { $('#dir').value = state.settings.dir || ''; once(); $('#settings').showModal() };
 $('#dir').onchange = () => api('settings', { dir: $('#dir').value }).then(() => { note(T('Saved')); poll() }, e => { note(e.message); $('#dir').value = state.settings.dir });

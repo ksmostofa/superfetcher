@@ -11,6 +11,8 @@
 | `race.rs` | The race between downloaders on this computer |
 | `torrent.rs`, `video.rs`, `ftp.rs` | Torrents (librqbit), videos (yt-dlp), FTP (curl) |
 | `give.rs`, `clip.rs` | Sharing torrents afterwards, and links from the clipboard |
+| `rules.rs`, `mirror.rs` | What goes for one site or kind of file, and saving whole websites |
+| `tray.rs` | The icon near the clock |
 | `metalink.rs` | Lists of files with mirrors and checksums |
 | `deliver.rs` | Hands over what those three made, once it is complete |
 | `browser.rs` | `superfetcher setup`, and the link with `extension/` |
@@ -46,6 +48,7 @@ changing them means a new version number. Keep its results with
 * **Android:** `android/` is a small app around the same program. `android/build.sh` builds it,
   `tests/android.sh` tries it on a phone or emulator that `adb` can see.
 * **Browsers:** `tests/browsers.py` clicks real links in Firefox and Chrome with the button installed.
+* **The page:** `tests/page.py` uses it by hand in Chrome. `tests/tray.sh` asks for the icon the way a Linux desktop does.
 * **Mac and Windows:** `tests/links.sh` and `tests/windows.ps1`.
 * **Packages:** `packages.yaml` makes the Debian, RPM, Arch and Alpine packages. `release.yml` installs
   each one in a container of its own system. It publishes only when a tag `v...` is pushed.

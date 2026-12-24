@@ -184,8 +184,8 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     items.retain(|i| i["to"] != "your phone");
     let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "days": ALL, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "share": "off", "clipboard": false, "rules": [], "follow": [], "sum": {"files": 0, "bytes": 0, "saved": 0, "since": now()}});
-    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "days", "sort", "unpack", "zone", "aria2", "share", "clipboard", "rules", "follow", "sum"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "days": ALL, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "share": "off", "clipboard": false, "tray": true, "lang": "en", "rules": [], "follow": [], "sum": {"files": 0, "bytes": 0, "saved": 0, "since": now()}});
+    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "days", "sort", "unpack", "zone", "aria2", "share", "clipboard", "tray", "lang", "rules", "follow", "sum"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
@@ -226,17 +226,7 @@ pub fn run(args: &[String]) -> Res<()> {
         }
     });
     let q3 = q.clone();
-    let _ = ctrlc::set_handler(move || {
-        // Children pause when their stdin closes with us; give them a moment to save.
-        let mut q = q3.lock().unwrap();
-        q.save();
-        let mut all: Vec<Child> = q.running.drain().map(|c| c.1).collect();
-        all.extend(q.giving.drain().map(|c| c.1));
-        crate::clip::stop();
-        all.iter_mut().for_each(|c| drop(c.stdin.take()));
-        all.iter_mut().for_each(|c| drop(c.wait()));
-        std::process::exit(0);
-    });
+    let _ = ctrlc::set_handler(move || quit(&q3));
 
     let url = format!("http://127.0.0.1:{port}/#{token}");
     println!("{url}");
@@ -246,11 +236,43 @@ pub fn run(args: &[String]) -> Res<()> {
     if !quiet {
         window(&url);
     }
-    for c in listener.incoming().flatten() {
-        let (q, token) = (q.clone(), token.clone());
-        thread::spawn(move || serve(&q, c, &[format!("127.0.0.1:{port}"), format!("localhost:{port}")], &token, false));
+    crate::tray::begin(&q, &url);
+    let listen = move || {
+        for c in listener.incoming().flatten() {
+            let (q, token) = (q.clone(), token.clone());
+            thread::spawn(move || serve(&q, c, &[format!("127.0.0.1:{port}"), format!("localhost:{port}")], &token, false));
+        }
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let t = thread::spawn(listen);
+        crate::tray::stay();
+        let _ = t.join();
     }
+    #[cfg(not(target_os = "macos"))]
+    listen();
     Ok(())
+}
+
+pub fn quit(q: &Shared) {
+    // Children pause when their stdin closes with us; give them a moment to save.
+    let mut q = q.lock().unwrap();
+    q.save();
+    let mut all: Vec<Child> = q.running.drain().map(|c| c.1).collect();
+    all.extend(q.giving.drain().map(|c| c.1));
+    crate::clip::stop();
+    crate::tray::stop();
+    all.iter_mut().for_each(|c| drop(c.stdin.take()));
+    all.iter_mut().for_each(|c| drop(c.wait()));
+    std::process::exit(0);
+}
+
+/// One of our texts in the language the page is read in.
+pub fn word(settings: &Value, text: &str) -> String {
+    static ALL: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| serde_json::from_str(WORDS).unwrap_or_default());
+    let n = all["en"].as_array().and_then(|e| e.iter().position(|w| w == text));
+    n.and_then(|n| all[settings["lang"].as_str().unwrap_or("en")][n].as_str()).unwrap_or(text).into()
 }
 
 /// Kinds of link the app takes. Local files are left out on purpose.
@@ -755,6 +777,10 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             Ok(()) => send("200 OK", "application/json", "{}"),
             Err(f) => send("400 Bad Request", "text/plain", &f.msg),
         },
+        ("POST", "/api/tray") => match crate::tray::turn(q, body["on"] == true) {
+            Ok(()) => send("200 OK", "application/json", "{}"),
+            Err(f) => send("400 Bad Request", "text/plain", &f.msg),
+        },
         ("POST", "/api/answer") => {
             swap::answer(&mut q.lock().unwrap(), body["id"].as_u64().unwrap_or(0), body["yes"] == true, body["always"] == true);
             send("200 OK", "application/json", "{}")
@@ -797,6 +823,9 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             let name = body["name"].as_str().map(|n| n.trim().chars().take(40).collect::<String>()).filter(|n| !n.is_empty());
             if let Some(n) = &name {
                 g.settings["name"] = n.as_str().into();
+            }
+            if let Some(l) = body["lang"].as_str().filter(|l| l.len() < 10) {
+                g.settings["lang"] = l.into();
             }
             if let Some(a) = body["after"].as_str().filter(|a| ["", "sleep", "off"].contains(a)) {
                 g.settings["after"] = a.into();
@@ -937,7 +966,9 @@ pub fn act(g: &mut Queue, id: Option<u64>, action: &str) {
             g.item(id).unwrap()["state"] = "paused".into();
             hush(g);
         }
+        ("pause", "paused") => g.item(id).unwrap()["again"] = Value::Null,
         // Not until the paused run has let go, or its end would be taken for this one's.
+        ("resume", "paused") if g.running.contains_key(&id) => g.item(id).unwrap()["again"] = true.into(),
         ("resume", "paused" | "failed") if !g.running.contains_key(&id) => g.item(id).unwrap()["state"] = "waiting".into(),
         ("resume", "waiting") => g.item(id).unwrap()["now"] = true.into(),
         ("pause", "done") => crate::give::stop(g, id),
@@ -983,6 +1014,8 @@ pub fn notify(title: &str, text: &str) {
     } else if cfg!(target_os = "linux") {
         Command::new("notify-send").args(["-a", "Superfetcher", "-i", "superfetcher", "--", title, text]).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
     } else {
+        #[cfg(windows)]
+        crate::tray::tell(title, text);
         return;
     };
     if let Ok(mut c) = c {
@@ -991,7 +1024,7 @@ pub fn notify(title: &str, text: &str) {
 }
 
 /// Its own window where a Chrome-family browser is installed, otherwise a normal tab.
-fn window(url: &str) {
+pub fn window(url: &str) {
     let names: &[&str] = if cfg!(windows) {
         &["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"]
     } else if cfg!(target_os = "macos") {
@@ -1010,7 +1043,7 @@ fn window(url: &str) {
     open(url);
 }
 
-fn open(what: &str) {
+pub fn open(what: &str) {
     let mut c = if cfg!(target_os = "macos") {
         Command::new("open")
     } else if cfg!(windows) {

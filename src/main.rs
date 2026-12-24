@@ -28,6 +28,7 @@ mod share;
 mod site;
 mod swap;
 mod tools;
+mod tray;
 mod torrent;
 mod ui;
 mod util;
@@ -369,6 +370,8 @@ fn main() {
                 }
             }
             STOP.store(true, SeqCst);
+            // Nothing has come yet, so there is nothing to save, and a silent server could keep us here for a minute.
+            if ASKING.load(SeqCst) { exit(PAUSED) }
         });
     }
     let net = Arc::new(Net::new(o.headers.clone(), &o.urls));
@@ -429,6 +432,9 @@ fn offline(e: &str) -> bool {
     codes.iter().any(|c| e.contains(&format!("(os error {c})")))
 }
 
+/// Waiting for the first answer.
+static ASKING: AtomicBool = AtomicBool::new(false);
+
 fn probe(net: &Net, url: &str, ask: u64) -> Res<Opened> {
     let (mut last, mut n, begun) = (String::new(), 0, Instant::now());
     while n < 5 {
@@ -439,7 +445,10 @@ fn probe(net: &Net, url: &str, ask: u64) -> Res<Opened> {
             return fail(PAUSED, "Paused");
         }
         n += 1;
-        match net.open(url, Some((0, ask)), None) {
+        ASKING.store(true, SeqCst);
+        let answer = net.open(url, Some((0, ask)), None);
+        ASKING.store(false, SeqCst);
+        match answer {
             // This device has no network at all right now. That often passes: a phone in a lift, a laptop waking up.
             Err(e) if offline(&e) && begun.elapsed() < Duration::from_secs(60) => (last, n) = (e, 1),
             Err(e) => last = e,

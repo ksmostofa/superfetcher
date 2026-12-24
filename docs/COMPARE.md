@@ -57,8 +57,7 @@ Speed is on [another page](../README.md#speed), measured.
 
 - An iPhone app: LocalSend and Feem. With us an iPhone scans a code and uses its browser.
 - ED2K links: Rayburst and Gopeed.
-- Queues with names and a window of their own: IDM and MDM. We have rules for each site or kind of file instead, on the command line. Add-ons: FDM and Gopeed.
-- A tray icon: Rayburst, MDM and LocalSend.
+- Queues with names and a window of their own: IDM and MDM. We have rules for each site or kind of file instead. Add-ons: FDM and Gopeed.
 - Paid "debrid" accounts and solving captchas on file hosts: JDownloader and MDM, in part. We are not planning it.
 - Themes that look like Windows 7, screen reader tests: MDM.
 - Being in the app stores and the browser stores. We are not there yet.
