@@ -30,7 +30,7 @@ using System; using System.Runtime.InteropServices;
 public class Win { [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b); }
 "@
-$w = [Win]::FindWindowW('SuperfetcherTray', $null); if ($w -eq [IntPtr]::Zero) { throw 'No window for the icon' }
+$w = [Win]::FindWindowW('SuperfetcherTray', 'SuperfetcherTray'); if ($w -eq [IntPtr]::Zero) { throw 'No window for the icon' }
 $null = [Win]::PostMessageW($w, 0x8001, [IntPtr]1, [IntPtr]0x205); Start-Sleep 2
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $s.Width, $s.Height
