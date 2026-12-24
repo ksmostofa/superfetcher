@@ -716,7 +716,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         }
     }
 
-    let mut hashed = None;
+    let (mut hashed, mut replaced) = (None, false);
     let mut used = 0; // bytes from the network
     let mut reused = Ranges::default();
     let size = if let (Some((_, size)), true) = (ranged, total != Some(0)) {
@@ -819,7 +819,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                     let (start, had, mut took) = (Instant::now(), safe.total(), 0.);
                     loop {
                         let begun = Instant::now();
-                        while begun.elapsed() < Duration::from_millis(250) && !over.load(SeqCst) {
+                        while begun.elapsed() < Duration::from_millis(100) && !over.load(SeqCst) {
                             thread::sleep(Duration::from_millis(20));
                         }
                         let last = over.load(SeqCst);
@@ -863,6 +863,7 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
                 *closed.lock().unwrap() = true; // no need to wait for a save that no longer matters
             }
             over.store(true, SeqCst);
+            replaced = job.replaced();
             if let Err(f) = r {
                 let _ = save.join();
                 // What we have belongs to a file that is gone. Nobody can do more about it than start over.
@@ -933,6 +934,12 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
     {
         let _ = fs::remove_file(&part);
         let _ = fs::remove_file(&notes);
+        if replaced {
+            // The checksum is that of the new file, so that is the one to get.
+            ui.say("The file changed on the server, so this starts over with the new one.");
+            drop((file, ui));
+            return get(net, url, o);
+        }
         return fail(CORRUPT, format!("Wrong checksum, so the file was discarded\n  expected {want}\n  received {got}"));
     }
     let _ = fs::remove_file(&notes);
@@ -1015,9 +1022,13 @@ fn stream(mut body: impl Read + Send + 'static, file: &File, ui: &mut Ui, total:
             seen.fetch_add(n as u64, SeqCst);
         }
     });
-    let (mut last, mut moved) = (0, Instant::now());
+    let (mut last, mut moved, mut begun) = (0, Instant::now(), 0);
     while !t.is_finished() {
         let n = count.load(SeqCst);
+        if n - begun > 4 << 20 {
+            begun = n;
+            start_writing(file);
+        }
         if n != last {
             (last, moved) = (n, Instant::now());
         }

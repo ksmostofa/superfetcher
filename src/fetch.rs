@@ -26,6 +26,8 @@ fn least(trip: f64) -> u64 {
 }
 /// The most one connection takes on while somebody is watching.
 const SHORT: u64 = 4 << 20;
+/// Seconds for a round trip to a server that is close.
+const NEAR: f64 = 0.04;
 const STALL: Duration = Duration::from_secs(12);
 /// How long to keep trying with nothing arriving, e.g. while Wi-Fi reconnects.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -71,6 +73,7 @@ struct Active {
 }
 
 struct State {
+    size: u64,
     todo: Vec<(u64, u64)>, // highest offset first, so pop() is the lowest
     active: HashMap<u64, Active>,
     done: Ranges,
@@ -103,6 +106,8 @@ struct State {
     /// Last time the server said it was too busy.
     busy: Instant,
     fatal: Option<Fail>,
+    /// The server has another file by now. The connections that are open still bring the one we began.
+    replaced: bool,
     /// Where somebody is watching. `eye`: this is one of several files that become one, so whoever
     /// joins them says where; otherwise the wish of the whole program counts.
     want: Option<u64>,
@@ -144,12 +149,13 @@ impl Job {
         todo.reverse();
         let now = Instant::now();
         let s = State {
+            size,
             todo, active: HashMap::new(), done, net: 0, rate: 0., workers: 0,
             // Measured, not guessed, in bench/ with 8, 16, 24 and 32. The longer the round
             // trip, the slower each connection gets going, and the more of them it takes.
             // On short ones more only gets in the way of a video call. The tuner and past lessons adjust it.
             target: lesson.map_or(if small { 12 } else if trip < 0.035 { 8 } else if trip < 0.1 { 16 } else { 32 }, |l| l.good).min(size.div_ceil(least).max(1) as usize).min(max), recent: 0., peak: 0., trial: false, capped: false, settled: false, delay: trip, least, eager: true, ceiling: max,
-            next: 0, late: 0., moved: now, busy: now, fatal: None, boss: None, want: None, eye: false, calm: false,
+            next: 0, late: 0., moved: now, busy: now, fatal: None, replaced: false, boss: None, want: None, eye: false, calm: false,
         };
         Arc::new(Job { net, sources, file, size, most: max, place: None, s: Mutex::new(s) })
     }
@@ -178,6 +184,11 @@ impl Job {
 
     pub fn failed(&self) -> bool {
         self.s.lock().unwrap().fatal.is_some()
+    }
+
+    /// Complete, but the server has a newer one by now.
+    pub fn replaced(&self) -> bool {
+        self.s.lock().unwrap().replaced
     }
 
     pub fn give_up(&self) {
@@ -254,6 +265,9 @@ impl Job {
                 for id in dead {
                     s.release(id);
                     s.workers -= 1;
+                }
+                if s.replaced && s.fatal.is_none() && (s.active.is_empty() || !s.todo.is_empty()) {
+                    s.fatal = Some(Fail { code: NETWORK, msg: CHANGED.into() });
                 }
                 if s.moved.elapsed() > PATIENCE && s.fatal.is_none() {
                     s.fatal = Some(Fail { code: NETWORK, msg: "Nothing has arrived for a minute".into() });
@@ -443,6 +457,12 @@ impl Job {
                     s.workers -= 1;
                     return false;
                 }
+                // Everything that is missing is on its way already: finish what we began.
+                Err(Trouble::Fatal(f)) if f.msg == CHANGED && s.covered() => {
+                    s.replaced = true;
+                    s.workers -= 1;
+                    return false;
+                }
                 Err(Trouble::Fatal(f)) => {
                     s.fatal = Some(f);
                     s.workers -= 1;
@@ -455,6 +475,12 @@ impl Job {
                     s.target = s.ceiling;
                     s.busy = Instant::now();
                     pause.max(Duration::from_millis(200))
+                }
+                // Nobody else can bring the rest of the old file.
+                Err(_) if s.replaced && !s.covered() => {
+                    s.fatal = Some(Fail { code: NETWORK, msg: CHANGED.into() });
+                    s.workers -= 1;
+                    return false;
                 }
                 Err(Trouble::Retry(msg)) => {
                     *failures += 1;
@@ -541,6 +567,10 @@ impl Tuner {
                 self.before = Some((s.target, rate));
                 s.target = (s.target * 2).min(s.ceiling);
                 s.trial = true;
+                // Nothing left to give them. Cutting others short has its price, which only a long download earns back.
+                if s.todo.is_empty() && (size - s.done.total()) as f64 > rate * 15. {
+                    s.halve();
+                }
             }
             _ => {
                 s.settled |= self.kept;
@@ -569,6 +599,9 @@ impl State {
     /// How many may work now. A connection that is about to finish does not count: asking
     /// for the next piece then fills the round trip that would pass in silence.
     fn room(&self) -> usize {
+        if self.replaced {
+            return 0; // new requests would only get the new file
+        }
         if self.calm {
             return self.target.min(2);
         }
@@ -585,6 +618,13 @@ impl State {
         }
         let ending = self.active.values().filter(|a| a.pos > a.from && ((a.end - a.pos) as f64) < a.speed() * self.wait()).count();
         (self.target + ending).min(self.ceiling.max(self.target))
+    }
+
+    /// Every missing byte has a connection that is bringing it, not just one that has asked.
+    fn covered(&self) -> bool {
+        let mut all = self.done.clone();
+        self.active.values().filter(|a| a.pos > a.from).for_each(|a| all.add(a.pos, a.end));
+        all.total() >= self.size
     }
 
     fn wait(&self) -> f64 {
@@ -615,10 +655,14 @@ impl State {
     fn spread(&mut self) {
         self.target = (self.target * 2).min(16).max(self.target).min(self.ceiling);
         self.least = 64 << 10;
-        let trip = self.wait();
-        if !self.todo.is_empty() {
-            return; // there is enough for the new ones already
+        if self.todo.is_empty() { // otherwise there is enough for the new ones already
+            self.halve();
         }
+    }
+
+    /// Everyone hands over half of what they have left.
+    fn halve(&mut self) {
+        let trip = self.wait();
         for a in self.active.values_mut().filter(|a| a.end - a.pos > 128 << 10) {
             // The new one needs about three round trips to get going.
             let mid = a.pos + (a.end - a.pos) / 2 + (a.speed() * trip * 1.5) as u64;
@@ -724,6 +768,10 @@ impl State {
             // Few connections and little left: an equal share each, and nobody has to ask twice.
             let len = if self.ceiling <= 6 && !self.eye { len.max(waiting.div_ceil(self.ceiling as u64).min(1 << 20)) } else { len };
             let len = if self.trial { len.min(short.max(1 << 20) * 2) } else { len };
+            // Close to the server all connections run alike, so at the start everything is given out at once.
+            // Then nobody has to ask again, and what happens to the server or the file meanwhile hurts less.
+            let new = (self.target as u64).saturating_sub(self.next);
+            let len = if new > 0 && self.wait() < NEAR && !self.eye { len.max(waiting / new) } else { len };
             // Do not leave a crumb behind.
             let cut = if b - a > len + len / 4 { a + len } else { b };
             if cut < b {
