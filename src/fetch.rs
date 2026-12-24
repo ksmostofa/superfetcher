@@ -261,7 +261,8 @@ impl Job {
                 }
                 // A silent connection: give its range to someone else. Its thread
                 // notices when (if ever) the socket wakes up.
-                let dead: Vec<u64> = s.active.iter().filter(|a| a.1.moved.elapsed() > STALL).map(|a| *a.0).collect();
+                let patience = s.patience();
+                let dead: Vec<u64> = s.active.iter().filter(|a| a.1.moved.elapsed() > patience).map(|a| *a.0).collect();
                 for id in dead {
                     s.release(id);
                     s.workers -= 1;
@@ -618,6 +619,15 @@ impl State {
         }
         let ending = self.active.values().filter(|a| a.pos > a.from && ((a.end - a.pos) as f64) < a.speed() * self.wait()).count();
         (self.target + ending).min(self.ceiling.max(self.target))
+    }
+
+    /// How long a connection may be silent before somebody else gets its work. While the others get
+    /// theirs, it is not the line. Its place on the server stays taken for a while, though, so
+    /// where those are counted it takes longer to be sure.
+    fn patience(&self) -> Duration {
+        if self.moved.elapsed() > Duration::from_millis(200) || self.ceiling <= 8 || self.capped || LIMIT.load(SeqCst) > 0 { return STALL }
+        let each = self.recent / self.active.len().max(1) as f64;
+        Duration::from_secs_f64((self.wait() * 10.).max(1.).max(10. * 32768. / each.max(1.))).min(STALL)
     }
 
     /// Every missing byte has a connection that is bringing it, not just one that has asked.
