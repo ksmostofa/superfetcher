@@ -16,12 +16,14 @@ mod inside;
 mod link;
 mod mcp;
 mod metalink;
+mod mirror;
 mod mp4;
 mod nearby;
 mod net;
 mod play;
 mod race;
 mod remote;
+mod rules;
 mod share;
 mod site;
 mod swap;
@@ -80,6 +82,7 @@ photo[01-20].jpg means twenty links.
       --grab             all files a page links to; with --only '*.pdf' just those
       --sort             into a folder for each kind: Videos, Music, Documents...
       --unpack           unpack archives when they are here
+      --site             save the whole website for reading offline: all pages below URL
       --raw              save the page or .torrent itself, not the video or files
   -c, --connections N    most connections to use (default 32, or 64 over satellite)
       --limit SPEED      most to use per second, like 500K or 2M
@@ -111,6 +114,8 @@ pub struct Opts {
     raw: bool,
     /// The address is a page; what it links to is wanted.
     grab: bool,
+    /// The whole website, for reading it offline.
+    site: bool,
     /// A folder for each kind of file.
     sort: bool,
     unpack: bool,
@@ -244,6 +249,7 @@ fn parse() -> Res<Opts> {
             "--proxy" => proxy(&value()?)?,
             "--raw" => o.raw = true,
             "--grab" => o.grab = true,
+            "--site" => o.site = true,
             "--sort" => o.sort = true,
             "--unpack" => o.unpack = true,
             "--fresh" => o.fresh = true,
@@ -491,6 +497,10 @@ fn get(net: &Arc<Net>, url: &str, o: &Opts) -> Res<()> {
         Some(p) => p.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf(),
         None => o.dir.clone(),
     };
+    if o.site {
+        fs::create_dir_all(&into)?;
+        return mirror::get(net, url, o, &into);
+    }
     if link::is(url) {
         fs::create_dir_all(&into)?;
         return link::get(url, o, &into);

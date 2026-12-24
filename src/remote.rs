@@ -3,7 +3,7 @@
 use crate::{app, ui::{size, span}, util::*};
 use serde_json::{Value, json};
 
-pub const JOBS: [&str; 20] = ["first", "last", "up", "down", "stats", "add", "look", "play", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
+pub const JOBS: [&str; 21] = ["rule", "first", "last", "up", "down", "stats", "add", "look", "play", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
 const HELP: &str = "\
 These work on the list in the app. It starts in the background if it is not open.
 
@@ -11,6 +11,7 @@ These work on the list in the app. It starts in the background if it is not open
                                    (--login firefox: with your login from that browser)
   superfetcher add URL...          put links in the list (--audio: only the sound;
                                    --quality 720; --photos: all photos of a post; --cover;
+                                   --site: the whole website, for reading offline;
                                    --grab: all files the page links to, --only '*.pdf',
                                    which also works for what is in a ZIP)
   superfetcher play URL|ID [N]     watch or listen while it downloads, in mpv, VLC or such
@@ -25,6 +26,10 @@ These work on the list in the app. It starts in the background if it is not open
   superfetcher follow URL          a feed (podcast, torrents, channel) or a page: get what
                                    is new on it from now on (--only '*1080p*', --audio,
                                    --stop). Without URL: what is followed
+  superfetcher rule SITE KEY VALUE its own dir, at-once, limit, connections, quality,
+                                   login or hours, for a site or names like '*.iso'
+                                   (VALUE default: as the rest; rule SITE off: no rule).
+                                   Without SITE: all rules
   superfetcher clear               take finished downloads off the list; files stay
   superfetcher stats               how much you have downloaded so far
   superfetcher set                 show the settings
@@ -66,9 +71,21 @@ fn line(i: &Value) -> String {
     format!("{:>4}  {:<8} {}{}", i["id"], i["state"].as_str().unwrap_or(""), i["name"].as_str().unwrap_or(""), if more.is_empty() { more } else { format!("  ({more})") })
 }
 
+/// How far this computer's clock is from the world's, in minutes, the way browsers say it.
+fn zone() -> Option<i64> {
+    let o = std::process::Command::new("date").arg("+%z").output().ok()?;
+    let z = String::from_utf8(o.stdout).ok()?.trim().parse::<i64>().ok()?;
+    Some(-(z / 100 * 60 + z % 100))
+}
+
+/// "67" as "sat,sun"
+fn names(days: &str) -> String {
+    ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].into_iter().zip('1'..).filter(|d| days.contains(d.1)).map(|d| d.0).collect::<Vec<_>>().join(",")
+}
+
 pub fn cli(job: &str, args: &[String]) -> Res<()> {
     let (mut address, mut stop, mut what, mut json, mut audio, mut always, mut plain, mut text, mut grab, mut only) = (false, false, vec![], false, false, false, false, None, false, None::<&String>);
-    let (mut quality, mut login, mut photos, mut cover) = (None, None, false, false);
+    let (mut quality, mut login, mut photos, mut cover, mut site) = (None, None, false, false, false);
     let mut args = args.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -77,6 +94,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             "--json" => json = true,
             "--audio" => audio = true,
             "--grab" => grab = true,
+            "--site" => site = true,
             "--photos" => photos = true,
             "--cover" => cover = true,
             "--quality" => quality = Some(args.next().and_then(|q| q.trim_end_matches('p').parse::<u64>().ok()).ok_or(Fail { code: USAGE, msg: "A quality looks like 1080 or 720".into() })?),
@@ -141,7 +159,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             } else {
                 what.iter().flat_map(|u| crate::batch(u)).collect()
             };
-            let items: Vec<Value> = found.iter().map(|u| json!({"url": whole(u), "audio": audio, "quality": quality, "login": login, "only": only.filter(|_| !grab)})).collect();
+            let items: Vec<Value> = found.iter().map(|u| json!({"url": whole(u), "audio": audio, "quality": quality, "login": login, "site": site, "only": only.filter(|_| !grab)})).collect();
             let v = call("POST", "/api/add", json!({"items": items}))?;
             if v["added"] == 0 { return fail(USAGE, "That is not a link the app can take") }
             say(v.clone(), format!("Added {}", v["added"]));
@@ -178,6 +196,31 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             let all = v["settings"]["follow"].as_array().cloned().unwrap_or_default();
             let text: Vec<String> = all.iter().map(|f| format!("{}{}{}", f["url"].as_str().unwrap_or(""), f["only"].as_str().map_or(String::new(), |o| format!("  ({o})")), f["error"].as_str().map_or(String::new(), |e| format!("  {e}")))).collect();
             say(json!({"follow": all}), if !what.is_empty() { String::new() } else if text.is_empty() { "Nothing is followed".into() } else { text.join("\n") });
+        }
+        "rule" => {
+            let given = |from: usize| what[from..].join(" ");
+            let body = match what.len() {
+                0 => None,
+                2 if what[1] == "off" => Some(json!({"at": what[0]})),
+                n if n > 2 => {
+                    let v = given(2);
+                    let v = if what[1] == "dir" && v != "default" && !v.starts_with('~') { std::path::absolute(&v)?.to_string_lossy().into_owned() } else { v };
+                    Some(json!({"at": what[0], "key": what[1], "value": v, "zone": (what[1] == "hours").then(zone).flatten()}))
+                }
+                _ => return fail(USAGE, format!("Say what goes for {}: one of {}, and its value", what[0], crate::rules::KEYS.join(", "))),
+            };
+            if let Some(b) = body { call("POST", "/api/rule", b)?; }
+            let v = call("GET", "/api/state", Value::Null)?;
+            let all = v["settings"]["rules"].as_array().cloned().unwrap_or_default();
+            let text: Vec<String> = all.iter().map(|r| {
+                let has = crate::rules::KEYS.iter().filter(|k| !r[**k].is_null()).map(|k| match *k {
+                    "limit" => format!("limit {}/s", size(r[*k].as_u64().unwrap_or(0))),
+                    "hours" => format!("hours {}{}", r["days"].as_str().map_or(String::new(), |d| names(d) + " "), r[*k].as_str().unwrap_or("")),
+                    k => format!("{k} {}", r[k].as_str().map_or(r[k].to_string(), String::from)),
+                });
+                format!("{}  {}", r["at"].as_str().unwrap_or(""), has.collect::<Vec<_>>().join(", "))
+            }).collect();
+            say(json!({"rules": all}), if text.is_empty() { "There are no rules".into() } else { text.join("\n") });
         }
         "link" => {
             if what.is_empty() && text.is_none() { return fail(USAGE, HELP) }
@@ -252,10 +295,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                 match *k {
                     "nearby" | "phone" | "aria2" | "clipboard" => call("POST", &format!("/api/{k}"), json!({"on": on(v)?}))?,
                     "night" => {
-                        let zone = std::process::Command::new("date").arg("+%z").output().ok().and_then(|o| {
-                            let z = String::from_utf8(o.stdout).ok()?.trim().parse::<i64>().ok()?;
-                            Some(-(z / 100 * 60 + z % 100))
-                        });
+                        let zone = zone();
                         // "mon-fri 23:00-07:30", or either half of it
                         let v: &str = v;
                         let (d, h) = match v.trim().rsplit_once(' ') { Some((d, h)) => (Some(d), Some(h)), None if app::hours(v).is_some() => (None, Some(v)), None if app::days(v).is_some() => (Some(v), None), None => (None, None) };
@@ -282,8 +322,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             let s = &v["settings"];
             // As it can be typed back in
             let on = s["days"].as_str().unwrap_or("");
-            let names: Vec<&str> = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].into_iter().zip('1'..).filter(|d| on.contains(d.1)).map(|d| d.0).collect();
-            let when = if (1..7).contains(&names.len()) { format!("{} {}", names.join(","), s["hours"].as_str().unwrap_or("")) } else { s["hours"].as_str().unwrap_or("").into() };
+            let when = if (1..7).contains(&on.len()) { format!("{} {}", names(on), s["hours"].as_str().unwrap_or("")) } else { s["hours"].as_str().unwrap_or("").into() };
             let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": if s["night"] == true { json!(when) } else { json!(false) }, "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "clipboard": s["clipboard"], "share": s["share"], "name": v["nearby"]["name"]});
             let show = |k: &str| match (k, &all[k]) {
                 ("limit", v) if v == 0 => "off".into(),

@@ -162,6 +162,30 @@ fn what_waits_can_change_places() {
     let _ = fs::remove_dir_all(dir);
 }
 
+#[test]
+fn a_site_can_have_its_own_rules() {
+    let (base, dir) = (files(), temp("rules"));
+    let app = App::start(dir.clone());
+    app.call("POST", "/api/settings", json!({"dir": app.dir.join("out"), "at_once": 5}));
+    let own = app.dir.join("own");
+    for (k, v) in [("at-once", "1"), ("limit", "3M"), ("dir", own.to_str().unwrap())] {
+        app.call("POST", "/api/rule", json!({"at": "127.0.0.1", "key": k, "value": v}));
+    }
+    app.call("POST", "/api/rule", json!({"at": "*.later", "key": "hours", "value": "mon 00:00-00:01"}));
+    app.call("POST", "/api/rule", json!({"at": "*.later", "key": "hours", "value": "default"}));
+    app.call("POST", "/api/add", json!({"urls": [format!("{base}/a.bin"), format!("{base}/b.bin")]}));
+    app.wait(0, "active");
+    thread::sleep(Duration::from_millis(500));
+    let s = app.call("GET", "/api/state", Value::Null);
+    assert_eq!((s["items"][1]["state"].as_str(), s["settings"]["rules"].as_array().unwrap().len()), (Some("waiting"), 1), "one at a time there: {s}");
+    let begun = Instant::now();
+    let done = app.wait(1, "done");
+    assert!(done["path"].as_str().unwrap().starts_with(own.to_str().unwrap()), "in its own folder: {done}");
+    assert!(begun.elapsed() > Duration::from_secs(2), "and no faster than allowed");
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}
+
 /// With stand-ins for xclip and pbpaste, so that nobody's own clipboard is touched.
 #[test]
 #[cfg(unix)]

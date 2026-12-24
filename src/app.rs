@@ -87,16 +87,27 @@ impl Queue {
     pub fn busy(&self, id: u64) -> bool {
         self.running.contains_key(&id)
     }
+    /// Minutes since 1970 on the clock of whoever set the hours.
+    fn minute(&self) -> i64 {
+        now() as i64 / 60 - self.settings["zone"].as_i64().unwrap_or(0)
+    }
+    /// The addresses of what is running.
+    fn active(&self) -> Vec<String> {
+        self.items.iter().filter(|i| i["id"].as_u64().is_some_and(|id| self.running.contains_key(&id))).filter_map(|i| i["url"].as_str().map(String::from)).collect()
+    }
     /// Holding new downloads back until their hours, by the clock of whoever turned this on.
     fn asleep(&self) -> bool {
-        let minute = now() as i64 / 60 - self.settings["zone"].as_i64().unwrap_or(0);
+        let minute = self.minute();
         self.settings["night"] == true && !self.settings["hours"].as_str().and_then(hours).is_none_or(|h| within(h, self.settings["days"].as_str().unwrap_or(ALL), minute))
     }
     /// Splits the total speed limit between the downloads that are running.
     pub fn share_limit(&mut self) {
         let total = self.settings["limit"].as_u64().unwrap_or(0);
         let each = if total == 0 { 0 } else { (total / self.running.len().max(1) as u64).max(1) };
-        for c in self.running.values_mut() {
+        let active = self.active();
+        for (id, c) in &mut self.running {
+            let url = self.items.iter().find(|i| i["id"] == *id).and_then(|i| i["url"].as_str()).unwrap_or("");
+            let each = crate::rules::speed(&self.settings, url, &active, each);
             if let Some(i) = &mut c.stdin {
                 let _ = writeln!(i, "limit {each}");
             }
@@ -121,8 +132,9 @@ impl Queue {
         }
         let id = self.next;
         self.next += 1;
+        let dir = crate::rules::find(&self.settings, url).map(|r| r["dir"].clone()).filter(|d| d.is_string()).unwrap_or(self.settings["dir"].clone());
         self.items.push(json!({"id": id, "url": url, "name": if crate::torrent::is_magnet(url) { crate::torrent::magnet_name(url) } else { crate::net::url_name(url) }, "state": "waiting",
-            "dir": self.settings["dir"], "added": now()}));
+            "dir": dir, "added": now()}));
         id
     }
 }
@@ -172,8 +184,8 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     items.retain(|i| i["to"] != "your phone");
     let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "days": ALL, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "share": "off", "clipboard": false, "follow": [], "sum": {"files": 0, "bytes": 0, "saved": 0, "since": now()}});
-    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "days", "sort", "unpack", "zone", "aria2", "share", "clipboard", "follow", "sum"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "days": ALL, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "share": "off", "clipboard": false, "rules": [], "follow": [], "sum": {"files": 0, "bytes": 0, "saved": 0, "since": now()}});
+    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "days", "sort", "unpack", "zone", "aria2", "share", "clipboard", "rules", "follow", "sum"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
@@ -281,21 +293,29 @@ fn schedule(q: &Shared) {
     loop {
         // Whoever is waiting to watch something does not stand in line.
         let full = g.running.len() >= limit;
-        let next = |i: &Value| i["state"] == "waiting" && if full { i["play"] == true } else { open || i["now"] == true };
+        let (active, minute) = (g.active(), g.minute());
+        let next = |i: &Value| i["state"] == "waiting" && if full { i["play"] == true } else { i["play"] == true || crate::rules::may(&both, i["url"].as_str().unwrap_or(""), &active, open, i["now"] == true, minute) };
         let Some(n) = g.items.iter().position(|i| next(i) && i["play"] == true).or_else(|| g.items.iter().position(next)) else { return };
         let i = &mut g.items[n];
         i["play"] = Value::Null;
+        let rule = crate::rules::find(&both, i["url"].as_str().unwrap_or("")).cloned().unwrap_or_default();
         let id = i["id"].as_u64().unwrap_or(0);
         let me = std::env::current_exe();
         let child = me.and_then(|me| {
             let mut c = Command::new(me);
             c.args(["--json", "--child", "-d", i["dir"].as_str().unwrap_or(".")]);
+            if i["site"] == true {
+                c.arg("--site");
+            }
             if i["audio"] == true {
                 c.arg("--audio");
             }
-            let quality = i["quality"].as_u64().unwrap_or(quality);
+            let quality = i["quality"].as_u64().or(rule["quality"].as_u64()).unwrap_or(quality);
             if quality > 0 {
                 c.args(["--quality", &quality.to_string()]);
+            }
+            if let Some(n) = rule["connections"].as_u64() {
+                c.args(["-c", &n.to_string()]);
             }
             for k in ["sort", "unpack"] {
                 if both[k] == true { c.arg(format!("--{k}")); }
@@ -324,7 +344,7 @@ fn schedule(q: &Shared) {
             if i["headers"].is_object() {
                 c.env("SUPERFETCHER_HEADERS", i["headers"].to_string());
             }
-            if let Some(b) = i["login"].as_str() {
+            if let Some(b) = i["login"].as_str().or(rule["login"].as_str()) {
                 c.env("SUPERFETCHER_LOGIN", b);
             }
             c.args(["--", i["url"].as_str().unwrap_or("")])
@@ -618,7 +638,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             let mut settings = g.settings.clone();
             settings["follow"] = if phone { Value::Null } else { crate::follow::shown(&g.settings) };
             if phone {
-                settings.as_object_mut().map(|o| (o.remove("aria2"), o.remove("known")));
+                settings.as_object_mut().map(|o| (o.remove("aria2"), o.remove("known"), o.remove("rules")));
             }
             let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": settings, "asleep": g.asleep(), "nearby": near, "version": env!("CARGO_PKG_VERSION")});
             drop(g);
@@ -657,6 +677,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                 if let Some(x) = g.items.iter_mut().rfind(|x| x["url"] == u) {
                     x["headers"] = i["headers"].clone();
                     x["audio"] = i["audio"].clone();
+                    x["site"] = i["site"].clone();
                     x["quality"] = i["quality"].as_u64().filter(|q| *q < 10_000).into();
                     x["out"] = i["out"].as_str().map(crate::net::clean_name).into();
                     x["login"] = i["login"].as_str().filter(|_| !phone).into();
@@ -749,6 +770,18 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             Ok(v) => send("200 OK", "application/json", &v.to_string()),
             Err(f) => send("400 Bad Request", "text/plain", &f.msg),
         },
+        ("POST", "/api/rule") => {
+            let mut g = q.lock().unwrap();
+            if let Err(f) = crate::rules::change(&mut g.settings, body["at"].as_str().unwrap_or(""), body["key"].as_str(), body["value"].as_str().unwrap_or("")) {
+                return send("400 Bad Request", "text/plain", &f.msg);
+            }
+            if let Some(z) = body["zone"].as_i64().filter(|z| z.abs() <= 14 * 60) {
+                g.settings["zone"] = z.into();
+            }
+            g.share_limit();
+            g.save();
+            send("200 OK", "application/json", "{}")
+        }
         ("POST", "/api/settings") => {
             let mut g = q.lock().unwrap();
             if let Some(n) = body["at_once"].as_u64().filter(|n| (1..=10).contains(n)) {
@@ -1015,7 +1048,7 @@ pub fn hours(s: &str) -> Option<(i64, i64)> {
     Some((one(a)?, one(b)?)).filter(|(a, b)| a != b)
 }
 /// Monday is 1.
-const ALL: &str = "1234567";
+pub const ALL: &str = "1234567";
 /// "mon-fri", "sat,sun" or "67" as the numbers of the days.
 pub fn days(s: &str) -> Option<String> {
     let s = s.trim().to_lowercase();
@@ -1033,7 +1066,7 @@ pub fn days(s: &str) -> Option<String> {
     Some(ALL.chars().zip(on).filter(|d| d.1).map(|d| d.0).collect())
 }
 /// Such hours may go over midnight, and then belong to the day they begin on.
-fn within((a, b): (i64, i64), days: &str, minute: i64) -> bool {
+pub fn within((a, b): (i64, i64), days: &str, minute: i64) -> bool {
     let (day, m) = (minute.div_euclid(1440), minute.rem_euclid(1440));
     let on = |day: i64| days.contains(char::from(b'1' + (day + 3).rem_euclid(7) as u8)); // 1 January 1970 was a Thursday
     if a < b { on(day) && (a..b).contains(&m) } else { on(day) && m >= a || on(day - 1) && m < b }
