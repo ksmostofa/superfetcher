@@ -244,7 +244,7 @@ pub fn get(net: &Net, url: &str, o: &Opts, dir: &Path) -> Res<bool> {
                 while !jobs.iter().all(|j| j.is_finished()) {
                     let net = g.got.load(SeqCst);
                     // Nobody says how big it will be, but the time that is done tells.
-                    let whole = (!live && been > 0. && all > 0.).then(|| (before as f64 / been * all) as u64);
+                    let whole = (!live && been > 0. && all > 0.).then_some((before as f64 / been * all) as u64);
                     show(before);
                     ui.progress(net.max(before), net, whole.filter(|w| *w > net.max(before)), row.len());
                     thread::sleep(Duration::from_millis(20));
