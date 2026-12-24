@@ -337,6 +337,11 @@ impl Job {
         }
         match o.res.status().as_u16() {
             206 if content_range(&o.res) == Some((a, self.size)) => self.copy(id, Box::new(o.res.into_body().into_reader())),
+            // All of it instead of the part, and still the same file: this one computer behind the
+            // address cannot do parts. The next answer may come from another.
+            200 if header(&o.res, "content-length").and_then(|n| n.parse().ok()) == Some(self.size) && validator(&o.res) == src.tag => {
+                Err(Trouble::Retry("The server cannot continue".into()))
+            }
             206 | 200 | 416 => Err(Trouble::Fatal(Fail {
                 code: NETWORK,
                 msg: CHANGED.into(),
@@ -402,7 +407,8 @@ impl Job {
                 s.boss.iter().for_each(thread::Thread::unpark);
             }
             let Some(act) = s.active.get_mut(&id) else { return Err(Trouble::Gone) };
-            act.pos = pos + n;
+            // Somebody may have taken over the rest of it while this was being written.
+            act.pos = (pos + n).min(act.end);
             act.moved = Instant::now();
             let (p, e) = (act.pos, act.end);
             // Finished, or a duplicate got there first.

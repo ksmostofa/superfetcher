@@ -19,7 +19,7 @@ pub fn known(url: &str) -> bool {
 /// Something a player can open right away, for watching while the best version is on its way:
 /// picture and sound in one file, and what to send along when asking for it.
 pub fn simple(url: &str, audio: bool) -> Option<(String, Vec<(String, String)>)> {
-    let info = site::remembered(url).or_else(|| site::look(url, &[], true).ok()?)?;
+    let info = site::remembered(url).or_else(|| site::look(url, &[], true, site::login().as_deref()).ok()?)?;
     match site::choose(&info, audio, 0, false, false) {
         site::Way::File(f) => {
             let more = f["http_headers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())));
@@ -32,7 +32,8 @@ pub fn simple(url: &str, audio: bool) -> Option<(String, Vec<(String, String)>)>
 /// Ok(false): not a video page after all, so treat it as a plain file.
 pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
     // Get it if this is surely about a video. For any other page it is not worth the wait.
-    if known(url) || o.audio || stream || tools::ytdlp().is_some() {
+    let photos = !o.audio && !stream && site::gallery(url);
+    if known(url) || photos || o.audio || stream || tools::ytdlp().is_some() {
         tools::prepare(&Ui::new("", o.json, o.quiet)).or_else(|f| if tools::ytdlp().is_some() { Ok(()) } else { Err(f) })?;
     }
     let Some(tool) = tools::ytdlp() else {
@@ -42,16 +43,27 @@ pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
         return Ok(false);
     };
     // One video without extras we do ourselves: that is faster, and it can be watched meanwhile.
+    let mut known = None;
     if !o.subs || !tools::ffmpeg() {
         let mut kept = site::remembered(url).filter(|_| !o.fresh);
         for _ in 0..3 {
             let info = match kept.take() {
                 Some(i) => i,
-                None => match site::look(url, &o.headers, stream)? {
-                    Some(i) => { site::remember(url, &i); i }
-                    None => return Ok(false),
+                None => match site::look(url, &o.headers, stream, site::login().as_deref()) {
+                    Ok(Some(i)) => { site::remember(url, &i); i }
+                    Ok(None) => return if photos { site::album(url, o, dir) } else { Ok(false) },
+                    // No video, but photos will do.
+                    Err(f) if photos && f.code != PAUSED => return match site::album(url, o, dir) {
+                        Err(p) if p.code == PAUSED => Err(p),
+                        Ok(true) => Ok(true),
+                        _ => Err(f),
+                    },
+                    Err(f) => return Err(f),
                 },
             };
+            if photos && info["_type"] == "playlist" && !site::filled(&info) {
+                return site::album(url, o, dir);
+            }
             if info["_type"] == "playlist" && !tools::ffmpeg() {
                 return list(url, o, dir, &info).map(|_| true);
             }
@@ -60,9 +72,11 @@ pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
             }
             match site::get(url, o, dir, &info) {
                 Ok(true) => return Ok(true),
-                Ok(false) => break,
+                Ok(false) => { known = Some(info); break }
                 // The addresses only live for some hours, and then new ones are needed.
                 Err(f) if f.msg == crate::fetch::EXPIRED || f.code == NOT_FOUND => site::forget(url),
+                // Turned away, while yt-dlp may know what this site wants to hear.
+                Err(f) if f.msg.starts_with("The server answered 4") => { known = Some(info); break }
                 Err(f) => return Err(f),
             }
         }
@@ -71,10 +85,11 @@ pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
     let lock = deliver::hold(&shop)?;
     let files = shop.join("files");
     let mut ui = Ui::new(crate::net::host(url), o.json, o.quiet);
-    let mut first = fetch(tool, url, o, &files, stream, &mut ui)?;
-    if first.missing > 0 && !finished(&files).is_empty() {
+        let mut first = fetch(tool, url, o, &files, stream, &mut ui, known.as_ref(), &[])?;
+    let more = if site::login().is_none() { crate::around::tube(url, &first.said) } else { &[] };
+    if first.missing > 0 && (!finished(&files).is_empty() || !more.is_empty()) {
         // Often it was only a hiccup. What is already here is not fetched again.
-        let again = fetch(tools::ytdlp().unwrap_or_else(|| Command::new("yt-dlp")), url, o, &files, stream, &mut ui)?;
+        let again = fetch(tools::ytdlp().unwrap_or_else(|| Command::new("yt-dlp")), url, o, &files, stream, &mut ui, None, more)?;
         first = Run { net: first.net + again.net, list: again.list.or(first.list), ..again };
     }
     let mut done = finished(&files);
@@ -122,7 +137,7 @@ fn list(url: &str, o: &Opts, dir: &Path, info: &serde_json::Value) -> Res<()> {
         let begins = format!("{:02} - ", n + 1);
         let here = |to: &Path| std::fs::read_dir(to).into_iter().flatten().flatten().find(|f| f.file_name().to_string_lossy().starts_with(&begins));
         if here(&to).is_none() {
-            let r = site::look(url, &o.headers, true).and_then(|i| {
+            let r = site::look(url, &o.headers, true, site::login().as_deref()).and_then(|i| {
                 let Some(mut i) = i else { return fail(NOT_FOUND, "There is no video") };
                 i["title"] = format!("{begins}{}", site::title(&i)).into();
                 if site::get(url, &quiet, &to, &i)? { Ok(()) } else { fail(USAGE, "This one needs ffmpeg") }
@@ -172,7 +187,9 @@ struct Run {
     said: String,
 }
 
-fn fetch(mut c: Command, url: &str, o: &Opts, files: &Path, stream: bool, ui: &mut Ui) -> Res<Run> {
+/// `known`: what `look` found, so that nobody asks the site again.
+#[allow(clippy::too_many_arguments)]
+fn fetch(mut c: Command, url: &str, o: &Opts, files: &Path, stream: bool, ui: &mut Ui, known: Option<&serde_json::Value>, more: &[&str]) -> Res<Run> {
     // Without the generic extractor, pages it does not know are refused at once.
     c.args(["--use-extractors", if stream { "default" } else { "default,-generic" }, "--no-playlist", "--ignore-errors", "--no-simulate", "--progress", "--newline", "--color", "never",
         "--embed-metadata", "-o", "%(playlist_index&{:0>2} - |)s%(title).150B.%(ext)s", "--print", "before_dl:@name %(playlist_index&{} of |)s%(playlist_count&{}: |)s%(title)s",
@@ -200,7 +217,13 @@ fn fetch(mut c: Command, url: &str, o: &Opts, files: &Path, stream: bool, ui: &m
     for (k, v) in &o.headers {
         c.args(["--add-headers", &format!("{k}:{v}")]);
     }
-    let mut child = c.args(["--", url]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    c.args(more);
+    let note = files.with_file_name("info.json");
+    match known.filter(|k| crate::app::write_private(&note, &k.to_string()).is_ok()) {
+        Some(_) => { c.arg("--load-info-json").arg(&note); }
+        None => { c.args(["--", url]); }
+    }
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let (send, lines) = mpsc::channel();
     let out = child.stdout.take().unwrap();
     thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).for_each(|l| drop(send.send(l))));

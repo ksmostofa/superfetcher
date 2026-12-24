@@ -1,7 +1,7 @@
 //! Videos and sound from sites. yt-dlp says where things are; everything else we do ourselves:
 //! getting picture and sound at once over several connections, joining them (mp4.rs), and
 //! letting someone watch meanwhile.
-use crate::{Opts, deliver, fetch::{EXPIRED, Job, STOP, Source}, mp4, net::*, play, tools, ui::Ui, util::*};
+use crate::{Opts, around, deliver, fetch::{EXPIRED, Job, STOP, Source}, mp4, net::*, play, tools, ui::Ui, util::*};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -13,20 +13,39 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-/// What the site has at this address, in yt-dlp's words. Err: why not. Ok(None): it does not know the site.
-pub fn look(url: &str, headers: &[(String, String)], any: bool) -> Res<Option<Value>> {
-    let Some(mut c) = tools::ytdlp() else { return Ok(None) };
-    pass(&mut c, url, login().as_deref());
-    c.args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--use-extractors", if any { "default" } else { "default,-generic" }]);
+/// One question to yt-dlp: what it found, and what it said.
+pub fn ask(url: &str, more: &[&str], headers: &[(String, String)], login: Option<&str>) -> Res<(Option<Value>, String)> {
+    let Some(mut c) = tools::ytdlp() else { return Ok((None, String::new())) };
+    pass(&mut c, url, login);
+    c.args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--use-extractors", "default,-generic"]).args(more);
     for (k, v) in headers {
         c.args(["--add-headers", &format!("{k}:{v}")]);
     }
-    let (out, said) = answer(c.args(["--", url]))?;
-    match serde_json::from_slice::<Value>(&out) {
-        Ok(v) if v.is_object() => Ok(Some(v)),
-        _ if said.contains("No suitable extractor") || said.contains("Unsupported URL") => Ok(None),
-        _ => fail(NETWORK, why(&said)),
+    let (out, said) = answer(c.args(["--", url]), 90)?;
+    Ok((serde_json::from_slice::<Value>(&out).ok().filter(|v| v.is_object()), said))
+}
+
+/// What the site has at this address, in yt-dlp's words. Err: why not. Ok(None): it does not know the site.
+pub fn look(url: &str, headers: &[(String, String)], any: bool, login: Option<&str>) -> Res<Option<Value>> {
+    // Closed to strangers in any case, so do not even knock.
+    if login.is_none() && let Some(o) = around::first(url) && let (Some(mut v), _) = ask(&o.url, o.more, headers, None)? {
+        o.sign(&mut v, url);
+        return Ok(Some(v));
     }
+    if login.is_none() && around::shut(url) {
+        return fail(NETWORK, if around::read(url) { "There is no video" } else { "The site did not answer. Try again in a moment" });
+    }
+    let (found, said) = ask(url, if any { &["--use-extractors", "default"] } else { &[] }, headers, login)?;
+    if found.is_some() { return Ok(found) }
+    if said.is_empty() || said.contains("No suitable extractor") || said.contains("Unsupported URL") {
+        return Ok(around::card(url));
+    }
+    if login.is_none() && let Some(o) = around::other(url, &said) && let (Some(mut v), _) = ask(&o.url, o.more, headers, None)? {
+        o.sign(&mut v, url);
+        return Ok(Some(v));
+    }
+    if let Some(v) = around::card(url) { return Ok(Some(v)) }
+    fail(NETWORK, why(&said))
 }
 
 /// From the command line; the app says it with the variable below.
@@ -38,7 +57,7 @@ pub fn login() -> Option<String> {
 }
 
 /// (what the tools call it, where it keeps its things: Linux, Mac, Windows)
-pub const BROWSERS: [(&str, &str, &str, &str); 7] = [
+pub const BROWSERS: [(&str, &str, &str, &str); 11] = [
     ("firefox", ".mozilla/firefox", "Library/Application Support/Firefox", "AppData/Roaming/Mozilla/Firefox"),
     ("chrome", ".config/google-chrome", "Library/Application Support/Google/Chrome", "AppData/Local/Google/Chrome"),
     ("brave", ".config/BraveSoftware", "Library/Application Support/BraveSoftware", "AppData/Local/BraveSoftware"),
@@ -46,13 +65,24 @@ pub const BROWSERS: [(&str, &str, &str, &str); 7] = [
     ("chromium", ".config/chromium", "Library/Application Support/Chromium", "AppData/Local/Chromium"),
     ("vivaldi", ".config/vivaldi", "Library/Application Support/Vivaldi", "AppData/Local/Vivaldi"),
     ("safari", "-", "Library/Safari", "-"),
+    ("opera", ".config/opera", "Library/Application Support/com.operasoftware.Opera", "AppData/Roaming/Opera Software/Opera Stable"),
+    // Relatives the tools do not know by name: they get the folder.
+    ("zen", ".zen", "Library/Application Support/zen", "AppData/Roaming/zen"),
+    ("librewolf", ".librewolf", "Library/Application Support/librewolf", "AppData/Roaming/librewolf"),
+    ("ardia", ".local/share/ardia-gpui/Chromium", "-", "-"),
 ];
+
+fn place(b: &(&str, &str, &str, &str)) -> PathBuf {
+    crate::app::home().join(if cfg!(windows) { b.3 } else if cfg!(target_os = "macos") { b.2 } else { b.1 })
+}
 
 /// Lets a tool in where the person is logged in: with their browser, or with what the window for
 /// it in the Android app left behind (Main.java).
 pub fn pass(c: &mut std::process::Command, url: &str, browser: Option<&str>) {
     if let Some(b) = browser {
-        c.args(["--cookies-from-browser", b]);
+        let like = match b { "zen" | "librewolf" => "firefox", "ardia" => "chromium", _ => "" };
+        let folder = BROWSERS.iter().find(|x| x.0 == b).map(place).filter(|_| !like.is_empty());
+        c.args(["--cookies-from-browser", &folder.map_or(b.to_string(), |p| format!("{like}:{}", p.display()))]);
     } else if cfg!(target_os = "android") {
         let h = host(url).to_lowercase();
         let base = h.rsplitn(3, '.').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(".");
@@ -75,21 +105,21 @@ pub fn browsers() -> Vec<&'static str> {
         }).max()
     }
     let mut all: Vec<_> = BROWSERS.iter().filter_map(|b| {
-        Some((used(&crate::app::home().join(if cfg!(windows) { b.3 } else if cfg!(target_os = "macos") { b.2 } else { b.1 }), 4)?, b.0))
+        Some((used(&place(b), 4)?, b.0))
     }).filter(|b| b.0.elapsed().is_ok_and(|e| e < Duration::from_secs(60 * 86400))).collect();
     all.sort_by_key(|a| std::cmp::Reverse(a.0));
     all.into_iter().map(|b| b.1).take(3).collect()
 }
 
 /// What a tool prints, and what it complains about.
-fn answer(c: &mut std::process::Command) -> Res<(Vec<u8>, String)> {
+fn answer(c: &mut std::process::Command, most: u64) -> Res<(Vec<u8>, String)> {
     let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let out = thread::spawn(move || { let mut b = vec![]; let _ = out.read_to_end(&mut b); b });
     let err = thread::spawn(move || { let mut b = vec![]; let _ = err.read_to_end(&mut b); String::from_utf8_lossy(&b).into_owned() });
     let begun = Instant::now();
     while child.try_wait()?.is_none() {
-        if STOP.load(SeqCst) || begun.elapsed() > Duration::from_secs(90) {
+        if STOP.load(SeqCst) || begun.elapsed() > Duration::from_secs(most) {
             let _ = child.kill();
             let _ = child.wait();
             return if STOP.load(SeqCst) { fail(PAUSED, "Paused") } else { fail(NETWORK, "The site did not answer") };
@@ -102,9 +132,9 @@ fn answer(c: &mut std::process::Command) -> Res<(Vec<u8>, String)> {
 /// The photos at this address, in full size. None: gallery-dl does not know such pages.
 fn photos(url: &str, login: Option<&str>) -> Res<Option<Vec<Value>>> {
     let Some(mut c) = tools::gallery() else { return Ok(None) };
-    c.args(["--config-ignore", "-j", "--range", "1-200"]);
+    c.args(["--config-ignore", "-j", "--range", "1-200", "-R", "1", "--http-timeout", "20", "-o", "ratelimit=abort", "-o", "sleep-429=5"]);
     pass(&mut c, url, login);
-    let (out, said) = answer(c.args(["--", url]))?;
+    let (out, said) = answer(c.args(["--", url]), 45)?;
     if said.contains("Unsupported URL") || said.contains("No suitable extractor") {
         return Ok(None);
     }
@@ -124,9 +154,94 @@ fn photos(url: &str, login: Option<&str>) -> Res<Option<Vec<Value>>> {
     Ok(Some(found))
 }
 
+/// The photos at this address. The download that follows a look does not ask the site again.
+fn stills(url: &str, login: Option<&str>) -> Res<Option<Vec<Value>>> {
+    let key = format!("{url}#photos");
+    if let Some(Value::Array(v)) = remembered(&key) { return Ok(Some(v)) }
+    let found = find_stills(url, login)?;
+    if let Some(v) = found.as_ref().filter(|v| !v.is_empty()) { remember(&key, &json!(v)) }
+    Ok(found)
+}
+
+fn find_stills(url: &str, login: Option<&str>) -> Res<Option<Vec<Value>>> {
+    // gallery-dl is turned away there without a login, so it goes last or not at all.
+    if login.is_none() && around::knows(url) {
+        let v = around::photos(url);
+        if !v.is_empty() { return Ok(Some(v)) }
+        if around::shut(url) { return fail(NETWORK, if around::read(url) { "There is nothing to download in this post" } else { "The site did not answer. Try again in a moment" }) }
+    }
+    tools::prepare_gallery().and_then(|_| photos(url, login))
+}
+
+/// A list with something in it. Of a post with photos only the empty places are left.
+pub fn filled(info: &Value) -> bool {
+    info["_type"] == "playlist" && info["entries"].as_array().is_some_and(|e| e.iter().any(|e| e.is_object()))
+}
+
+/// Names for the photos of one post.
+fn named(pictures: &[Value], title: &str, by: Option<&str>) -> (String, Vec<Value>) {
+    // Without the links in it. A post without words is called after whoever wrote it.
+    let words = title.split_whitespace().filter(|w| !w.starts_with("http://") && !w.starts_with("https://")).collect::<Vec<_>>().join(" ");
+    let words = if words.is_empty() { by.unwrap_or("") } else { &words };
+    let short = if words.is_empty() { String::new() } else { clean_name(&words.replace(['/', '\\'], "-").chars().take(80).collect::<String>()) };
+    let count = pictures.len();
+    let all = pictures.iter().enumerate().map(|(n, p)| {
+        let stem = if short.is_empty() { "Photo" } else { short.trim_end_matches('.') };
+        json!({"url": p["url"], "name": format!("{stem}{}.{}", if count > 1 { format!(" {}", n + 1) } else { String::new() }, p["ext"].as_str().unwrap_or("jpg")), "width": p["width"], "height": p["height"]})
+    }).collect();
+    (short, all)
+}
+
+/// Gets every photo of a post. Ok(false): there are none.
+pub fn album(url: &str, o: &Opts, dir: &Path) -> Res<bool> {
+    let found = stills(url, login().as_deref())?.unwrap_or_default();
+    let Some(first) = found.first() else { return Ok(false) };
+    let (short, all) = named(&found, first["title"].as_str().unwrap_or(""), first["by"].as_str());
+    let one = |p: &Value, o: Opts| {
+        let at = p["url"].as_str().unwrap_or("");
+        crate::get(&Arc::new(Net::new(vec![], &[])), at, &Opts { name: p["name"].as_str().map(String::from), raw: true, audio: false, only: None, ..o })
+    };
+    if let [p] = &all[..] {
+        return one(p, o.clone()).map(|_| true);
+    }
+    let title = if short.is_empty() { "Photos" } else { short.trim_end_matches('.') };
+    let to = match &o.out { Some(p) => p.clone(), None => dir.join(title) };
+    fs::create_dir_all(&to)?;
+    let mut ui = Ui::new(title, o.json, o.quiet);
+    ui.event(json!({"event": "start", "url": url, "name": title}));
+    let (mut size, mut why) = (0, vec![]);
+    for (n, p) in all.iter().enumerate() {
+        ui.event(json!({"event": "stage", "stage": format!("{} of {}", n + 1, all.len())}));
+        let file = to.join(p["name"].as_str().unwrap_or("Photo"));
+        // What an earlier run finished stays.
+        if !file.is_file() {
+            match one(p, Opts { json: false, quiet: true, out: Some(file.clone()), sort: false, unpack: false, ..o.clone() }) {
+                Err(f) if f.code == PAUSED => return Err(f),
+                Err(f) => why.push(format!("{}: {}", n + 1, f.msg)),
+                Ok(()) => {}
+            }
+        }
+        size += file.metadata().map_or(0, |m| m.len());
+    }
+    ui.event(json!({"event": "stage", "stage": ""}));
+    if why.len() == all.len() {
+        let _ = fs::remove_dir(&to);
+        return fail(NETWORK, why.swap_remove(0));
+    }
+    if !why.is_empty() {
+        let note = format!("{} of {} could not be downloaded", why.len(), all.len());
+        ui.say(&format!("{note}:\n  {}", why.join("\n  ")));
+        ui.event(json!({"event": "note", "note": note, "details": why}));
+    }
+    ui.ok(&format!("{}  {} photos, {}", to.display(), all.len(), crate::ui::size(size)));
+    ui.event(json!({"event": "done", "url": url, "path": to, "size": size, "network_bytes": size, "reused_bytes": 0}));
+    Ok(true)
+}
+
 /// Pages that are often about photos.
-fn gallery(url: &str) -> bool {
+pub fn gallery(url: &str) -> bool {
     let h = host(url).to_lowercase();
+    if h.ends_with("tiktok.com") { return url.contains("/photo/") }
     ["x.com", "twitter.com", "pinterest.", "pin.it", "instagram.com", "reddit.com", "redd.it", "tumblr.com", "flickr.com", "imgur.com", "bsky.app", "facebook.com", "threads.", "deviantart.com", "artstation.com", "unsplash.com", "pixiv.net", "vk.com", "weibo.", "behance.net", "linkedin.com"].iter().any(|k| h == *k || h.ends_with(&format!(".{k}")) || k.ends_with('.') && (h.starts_with(k) || h.contains(&format!(".{k}"))))
 }
 
@@ -136,17 +251,11 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
     let film = || -> Res<Option<Value>> {
         if let Some(i) = remembered(url).filter(|_| login.is_none()) { return Ok(Some(i)) }
         tools::prepare(&Ui::new("", false, true)).or_else(|f| if tools::ytdlp().is_some() { Ok(()) } else { Err(f) })?;
-        let Some(mut c) = tools::ytdlp() else { return Ok(None) };
-        c.args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--use-extractors", "default,-generic"]);
-        pass(&mut c, url, login);
-        let (out, said) = answer(c.args(["--", url]))?;
-        match serde_json::from_slice::<Value>(&out) {
-            Ok(v) if v.is_object() => { remember(url, &v); Ok(Some(v)) }
-            _ if said.contains("No suitable extractor") || said.contains("Unsupported URL") => Ok(None),
-            _ => fail(NETWORK, why(&said)),
-        }
+        let found = look(url, &[], false, login)?;
+        if let Some(v) = &found { remember(url, v) }
+        Ok(found)
     };
-    let still = || tools::prepare_gallery().and_then(|_| photos(url, login));
+    let still = || stills(url, login);
     let (info, stills) = if gallery(url) {
         thread::scope(|s| {
             let t = s.spawn(still);
@@ -167,7 +276,7 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
         Ok(json!({"known": true, "error": msg, "logins": if wall && login.is_none() { browsers() } else { vec![] }}))
     };
     let pictures = stills.as_ref().ok().and_then(|s| s.clone()).unwrap_or_default();
-    let Some(info) = info.as_ref().ok().and_then(|i| i.clone()).filter(|i| i["_type"] == "playlist" || i["formats"].as_array().is_some_and(|f| !f.is_empty())).or_else(|| (!pictures.is_empty()).then(|| json!({}))) else {
+    let Some(info) = info.as_ref().ok().and_then(|i| i.clone()).filter(|i| filled(i) || i["formats"].as_array().is_some_and(|f| !f.is_empty())).or_else(|| (!pictures.is_empty()).then(|| json!({}))) else {
         return match (info, stills) {
             (Ok(_), Ok(_)) => Ok(json!({"known": false})),
             // A post with photos: that it has no video is not the reason.
@@ -192,15 +301,7 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
     let sound = !list && formats().any(|f| f["acodec"] != "none" && !f["acodec"].is_null() || f["vcodec"] == "none");
     let name = info["title"].as_str().filter(|t| !t.is_empty()).or(pictures.first().and_then(|p| p["title"].as_str())).unwrap_or("").to_string();
     let by = info["channel"].as_str().or(info["uploader"].as_str()).or(pictures.first().and_then(|p| p["by"].as_str()));
-    // Without the links in it. A post without words is called after whoever wrote it.
-    let words = name.split_whitespace().filter(|w| !w.starts_with("http://") && !w.starts_with("https://")).collect::<Vec<_>>().join(" ");
-    let words = if words.is_empty() { by.unwrap_or("") } else { &words };
-    let short = if words.is_empty() { String::new() } else { clean_name(&words.replace(['/', '\\'], "-").chars().take(80).collect::<String>()) };
-    let count = pictures.len();
-    let stills: Vec<Value> = pictures.iter().enumerate().map(|(n, p)| {
-        let stem = if short.is_empty() { "Photo" } else { short.trim_end_matches('.') };
-        json!({"url": p["url"], "name": format!("{stem}{}.{}", if count > 1 { format!(" {}", n + 1) } else { String::new() }, p["ext"].as_str().unwrap_or("jpg")), "width": p["width"], "height": p["height"]})
-    }).collect();
+    let (short, stills) = named(&pictures, &name, by);
     // Its own picture, best and small.
     let covers: Vec<&Value> = info["thumbnails"].as_array().into_iter().flatten().filter(|t| t["url"].as_str().is_some_and(|u| u.starts_with("http"))).collect();
     let jpg = |t: &&&Value| t["url"].as_str().is_some_and(|u| u.split('?').next().is_some_and(|u| u.ends_with(".jpg")));
@@ -209,7 +310,7 @@ pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
     let shown = small.and_then(picture).filter(|b| b.len() < 3 << 20).and_then(|b| Some(format!("data:{};base64,{}", look_of(&b)?, base64(&b))));
     Ok(json!({"known": true, "title": name, "by": by,
         "seconds": info["duration"], "thumb": shown, "live": info["is_live"] == true, "picks": picks, "sound": sound.then(|| size(&choose(&info, true, 0, ff, true))),
-        "list": if list { info["entries"].as_array().map(|e| e.len()) } else { None }, "photos": stills,
+        "list": if list { info["entries"].as_array().map(|e| e.iter().filter(|e| e.is_object()).count()) } else { None }, "photos": stills,
         "cover": best.filter(|_| pictures.is_empty() && !list).map(|u| json!({"url": u, "name": format!("{}.jpg", if short.is_empty() { "Cover" } else { short.trim_end_matches('.') })}))}))
 }
 
@@ -231,6 +332,7 @@ pub fn why(said: &str) -> String {
         let l = said.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no answer");
         return format!("The video could not be found: {}", l.chars().take(200).collect::<String>());
     };
+    if l.contains("DRM") { return "This video is copy protected".into() }
     let l = l.strip_prefix('[').and_then(|l| l.split_once("] ")).map_or(l, |x| x.1);
     let l = l.split_once(": ").filter(|x| !x.0.contains(' ')).map_or(l, |x| x.1);
     l.split(". ").next().unwrap_or(l).split("; please report").next().unwrap_or(l).trim_end_matches('.').to_string()
@@ -512,10 +614,7 @@ fn tags(info: &Value) -> mp4::Tags {
 
 /// A small picture from the web.
 pub fn picture(url: &str) -> Option<Vec<u8>> {
-    let r = Net::new(vec![], &[]).open(url, None, None).ok().filter(|r| r.res.status() == 200)?;
-    let mut b = vec![];
-    r.res.into_body().into_reader().take(4 << 20).read_to_end(&mut b).ok()?;
-    Some(b)
+    Net::new(vec![], &[]).small(url, None, 4 << 20, Duration::from_secs(10))?.1
 }
 
 /// What `look` found, kept for the download that follows, so that nobody waits for it twice.
@@ -565,5 +664,6 @@ fn ways() {
     let post = json!({"formats": [f("hls", "m3u8_native", "mp4", "avc1", "mp4a", 720), {"format_id": "http", "url": "https://h/y", "protocol": "https", "ext": "mp4", "height": 1280, "width": 720}]});
     assert_eq!(ids(choose(&post, false, 0, true, true)), "file \"http\"");
     assert_eq!(why("ERROR: [youtube] abc: Private video. Sign in if you were invited"), "Private video");
+    assert_eq!(why("ERROR: This format is DRM protected; Try selecting another format"), "This video is copy protected");
     assert_eq!(why("ERROR: [twitter] 1: Error(s) while querying API: Not found"), "Error(s) while querying API: Not found");
 }

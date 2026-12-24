@@ -1,5 +1,6 @@
 mod ahead;
 mod app;
+mod around;
 mod aria;
 mod browser;
 mod clip;
@@ -416,16 +417,25 @@ fn unpack(o: &Opts) {
 /// sends 10 packets, then 20, 40, 80, 160: this is what fits in those five rounds.
 const PROBE: u64 = 432 << 10;
 
+/// "Network is down" or "unreachable", on Linux and Android, Mac, and Windows.
+fn offline(e: &str) -> bool {
+    let codes: &[u32] = if cfg!(windows) { &[10050, 10051] } else if cfg!(target_os = "macos") { &[50, 51] } else { &[100, 101] };
+    codes.iter().any(|c| e.contains(&format!("(os error {c})")))
+}
+
 fn probe(net: &Net, url: &str, ask: u64) -> Res<Opened> {
-    let mut last = String::new();
-    for n in 0..5 {
+    let (mut last, mut n, begun) = (String::new(), 0, Instant::now());
+    while n < 5 {
         if n > 0 {
             thread::sleep(Duration::from_millis(250 << n));
         }
         if STOP.load(SeqCst) {
             return fail(PAUSED, "Paused");
         }
+        n += 1;
         match net.open(url, Some((0, ask)), None) {
+            // This device has no network at all right now. That often passes: a phone in a lift, a laptop waking up.
+            Err(e) if offline(&e) && begun.elapsed() < Duration::from_secs(60) => (last, n) = (e, 1),
             Err(e) => last = e,
             Ok(o) => match o.res.status().as_u16() {
                 200 | 206 => return Ok(o),

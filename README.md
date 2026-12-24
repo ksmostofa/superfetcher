@@ -40,7 +40,7 @@ superfetcher mcp                             # give an AI agent all of this
 ## What it does
 
 - **Takes any link.** Files, magnet links, `.torrent` and Metalink files need nothing else; FTP uses the curl your system has.
-- **Videos and photos from almost any site.** Paste a link from YouTube, X, Instagram, TikTok, Facebook, Pinterest, LinkedIn or thousands of others, and choose: the size, only the sound, the photos. No ads, no website in between: your own computer or phone asks the site. It finds them with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [gallery-dl](https://github.com/mikf/gallery-dl), which it fetches the first time and keeps fresh, and does the downloading itself. Some posts are only for people who are logged in; it can use your own login from your browser if you say so.
+- **Videos and photos from almost any site.** Paste a link from YouTube, X, Instagram, TikTok, Facebook, Pinterest, LinkedIn or thousands of others, and choose: the size, only the sound, the photos. No ads, no website in between: your own computer or phone asks the site. It finds them with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [gallery-dl](https://github.com/mikf/gallery-dl), which it fetches the first time and keeps fresh, and does the downloading itself. Where a site turns strangers away, it looks in the public player that YouTube, Vimeo and Reddit make for other pages, and on a site that no tool knows it takes the video the page itself names. Some posts are only for people who are logged in; it can use your own login from your browser if you say so.
 - **Watch while it comes.** Press play on a video, a song or a torrent that is still downloading, and jump anywhere in it. In the app, or in mpv, VLC and others.
 - **Every browser.** [A button](#the-browser-button) sends any link, or takes over downloads over 10 MB, including from sites you are logged in to. The browser's own download is cancelled only after Superfetcher has accepted it. In Safari and others, [a bookmark](https://superfetcher.pages.dev/#get) sends the page you are on.
 - **Only what you want.** Pick files from a torrent, even while it runs. Choose a video's quality, its subtitles, or just the sound.
@@ -184,7 +184,7 @@ That result is treated as a guess. It is accepted only if the whole file matches
 - Files packed as one block (`.tar.gz`, `.tar.zst`, most Linux packages) are downloaded in full.
 - ZIPs over 4 GB are downloaded in full.
 - A link works only while the computer that shares it is on. No iPhone app yet.
-- Sites change often, and some posts need a login. What yt-dlp and gallery-dl cannot find, we cannot either. Films with copy protection (Netflix and such) do not work.
+- Sites change often, and some posts need a login. Not everything can be found. Films with copy protection (Netflix and such) do not work.
 - Torrents stop sharing when they are done, unless you turn on *Keep sharing torrents afterwards*. That works for whole torrents, not for a choice of files, and it does not open ports on your router, so it reaches fewer people.
 - The browser button is not in the browser stores yet, so it is loaded by hand once.
 - Young software: version 0.3.0.

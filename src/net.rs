@@ -27,7 +27,8 @@ pub fn host(url: &str) -> &str {
 }
 
 pub fn join(base: &str, to: &str) -> String {
-    if to.contains("://") {
+    // An address of its own begins with a scheme; one inside a question does not count.
+    if to.split_once("://").is_some_and(|x| !x.0.is_empty() && x.0.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))) {
         return to.into();
     }
     let (scheme, rest) = base.split_once("://").unwrap_or(("https", base));
@@ -35,12 +36,25 @@ pub fn join(base: &str, to: &str) -> String {
         return format!("{scheme}://{r}");
     }
     let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    if to.starts_with('/') {
-        return format!("{scheme}://{authority}{to}");
-    }
     let path = rest[authority.len()..].split(['?', '#']).next().unwrap_or("");
-    let dir = path.rsplit_once('/').map_or("", |x| x.0);
-    format!("{scheme}://{authority}{dir}/{to}")
+    if to.is_empty() || to.starts_with('?') {
+        return format!("{scheme}://{authority}{path}{to}");
+    }
+    let full = if to.starts_with('/') { to.to_string() } else { format!("{}/{to}", path.rsplit_once('/').map_or("", |x| x.0)) };
+    let (path, more) = full.split_at(full.find(['?', '#']).unwrap_or(full.len()));
+    // Up one folder for every "..", as browsers do it. Strict servers refuse them.
+    let mut out: Vec<&str> = vec![];
+    let all: Vec<&str> = path.split('/').skip(1).collect();
+    for (n, s) in all.iter().enumerate() {
+        match *s {
+            "." | ".." => {
+                if *s == ".." { out.pop(); }
+                if n + 1 == all.len() { out.push("") }
+            }
+            s => out.push(s),
+        }
+    }
+    format!("{scheme}://{authority}/{}{more}", out.join("/"))
 }
 
 pub fn header<'a>(r: &'a Response<Body>, name: &str) -> Option<&'a str> {
@@ -114,6 +128,27 @@ impl Net {
             }
         }
         Err("Too many redirects".into())
+    }
+
+    /// Something small and only nice to have, so never worth a long wait: where it was in the end, and what it is.
+    pub fn small(&self, url: &str, agent: Option<&str>, limit: u64, wait: Duration) -> Option<(String, Option<Vec<u8>>)> {
+        let (mut url, begun) = (url.to_string(), std::time::Instant::now());
+        for _ in 0..6 {
+            let mut q = self.agent.get(&url);
+            if let Some(a) = agent { q = q.header("User-Agent", a) }
+            let mut r = q.config().timeout_global(Some(wait.checked_sub(begun.elapsed())?)).build().call().ok()?;
+            if let Some(to) = header(&r, "location").filter(|_| r.status().is_redirection()) {
+                let next = join(&url, to);
+                if url.starts_with("https:") && !next.starts_with("https:") { return None }
+                url = next;
+                continue;
+            }
+            if r.status() != 200 { return Some((url, None)) }
+            let mut b = vec![];
+            r.body_mut().with_config().limit(limit).reader().read_to_end(&mut b).ok()?;
+            return Some((url, Some(b)));
+        }
+        None
     }
 
     fn text(&self, url: &str, accept: &str, limit: u64) -> Option<String> {
@@ -281,6 +316,10 @@ mod tests {
         assert_eq!(join("https://a.b/c/d?x", "e"), "https://a.b/c/e");
         assert_eq!(join("https://a.b/c/d", "/e"), "https://a.b/e");
         assert_eq!(join("http://a.b", "//z/y"), "http://z/y");
+        assert_eq!(join("https://a.b/k(1)/v/1/x.m3u8?t=/q/", "../../f(2)/v/y.ts?s=../z"), "https://a.b/k(1)/f(2)/v/y.ts?s=../z");
+        assert_eq!(join("https://a.b/c/d", "../../../e/./f/.."), "https://a.b/e/");
+        assert_eq!(join("https://a.b/c/d?x=1", "?y=http://z/"), "https://a.b/c/d?y=http://z/");
+        assert_eq!(join("https://a.b/c/d", "e?u=http://z/"), "https://a.b/c/e?u=http://z/");
         assert_eq!(host("https://u:p@h.com:8/x@y"), "h.com:8");
     }
     #[test]
