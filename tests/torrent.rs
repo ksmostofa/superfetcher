@@ -119,6 +119,54 @@ async fn files_folders_and_magnets() {
     assert!(found.len() == 1 && fs::read(&found[0]).unwrap() == three, "{found:?}");
     let left: Vec<_> = fs::read_dir(&get).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).filter(|n| n.starts_with('.')).collect();
     assert!(left.is_empty(), "{left:?}");
-    s.stop().await;
+    // The app goes on sharing, and somebody gets everything from it alone.
+    let (r, m, p, stop) = (root.clone(), magnets[1].clone(), port.clone(), s.clone());
+    let rt = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let home = r.join("app");
+        let (out, data) = (home.join("out"), home.join("data"));
+        fs::create_dir_all(&out).unwrap();
+        let mut app = Command::new(env!("CARGO_BIN_EXE_superfetcher")).args(["app", "--no-open"]).env("XDG_DATA_HOME", &data).env("HOME", &home).env("SUPERFETCHER_SILENT", "1").stdout(Stdio::piped()).spawn().unwrap();
+        BufReader::new(app.stdout.as_mut().unwrap()).read_line(&mut String::new()).unwrap();
+        let ask = |a: &[&str]| -> serde_json::Value {
+            let o = Command::new(env!("CARGO_BIN_EXE_superfetcher")).args(a).arg("--json").env("XDG_DATA_HOME", &data).env("HOME", &home).output().unwrap();
+            serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{a:?} {o:?}"))
+        };
+        let until = |what: &str, fits: &dyn Fn(&serde_json::Value) -> bool| {
+            let begun = std::time::Instant::now();
+            loop {
+                let i = ask(&["list"])["items"][0].clone();
+                if fits(&i) { return i }
+                assert!(begun.elapsed().as_secs() < 60, "never {what}: {i}");
+                thread::sleep(std::time::Duration::from_millis(200));
+            }
+        };
+        ask(&["set", "dir", out.to_str().unwrap()]);
+        assert_eq!(ask(&["set", "share", "1"])["share"], "1");
+        ask(&["add", &m]);
+        let i = until("sharing", &|i| i["state"] == "done" && i["giving"] == true && i["port"].is_u64());
+        assert_eq!(ask(&["clear"]), serde_json::json!({}));
+        assert_eq!(ask(&["list"])["items"].as_array().unwrap().len(), 1, "what is shared stays in sight");
+        rt.block_on(stop.stop());
+        p.store(i["port"].as_u64().unwrap() as u16, SeqCst);
+        let last = r.join("last");
+        fs::create_dir_all(&last).unwrap();
+        let before: Vec<_> = ["a.bin", "disc/b.bin"].map(|f| fs::metadata(out.join("album").join(f)).unwrap().modified().unwrap()).into();
+        let (code, said) = run(&last, &m, &[]);
+        assert_eq!(code, Some(0), "{said}");
+        assert!(fs::read(last.join("album/a.bin")).unwrap() == two && fs::read(last.join("album/disc/b.bin")).unwrap() == three);
+        // Given once in full: that was the limit.
+        let i = until("over", &|i| i["giving"].is_null());
+        assert!(i["gave"].as_u64().unwrap() >= i["size"].as_u64().unwrap() && i["note"].is_null(), "{i}");
+        let after: Vec<_> = ["a.bin", "disc/b.bin"].map(|f| fs::metadata(out.join("album").join(f)).unwrap().modified().unwrap()).into();
+        assert_eq!(before, after, "shared files are never written to");
+        let _ = app.kill();
+        let _ = app.wait();
+        // Files that were changed since are left as they are, and not fetched again.
+        fs::write(out.join("album/a.bin"), "edited").unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_superfetcher")).arg("--give").arg(r.join("album.torrent")).arg(out.join("album")).env("XDG_DATA_HOME", &data).stdin(Stdio::piped()).output().unwrap();
+        assert!(o.status.code() != Some(0) || o.stdout.is_empty(), "{o:?}");
+        assert_eq!(fs::read(out.join("album/a.bin")).unwrap(), b"edited");
+    }).await.unwrap();
     let _ = fs::remove_dir_all(root);
 }

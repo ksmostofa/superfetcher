@@ -29,6 +29,8 @@ pub struct Queue {
     /// Newest last. Each item is the JSON the page shows.
     pub items: Vec<Value>,
     running: HashMap<u64, Child>,
+    /// Finished torrents that are being shared (give.rs).
+    pub giving: HashMap<u64, Child>,
     pub settings: Value,
     pub next: u64,
     file: PathBuf,
@@ -72,6 +74,9 @@ impl Queue {
     pub fn save(&self) {
         let _ = write_private(&self.file, &json!({"items": self.items, "settings": self.settings, "next": self.next}).to_string());
     }
+    pub fn folder(&self) -> &Path {
+        self.file.parent().unwrap_or(Path::new("."))
+    }
     pub fn item(&mut self, id: u64) -> Option<&mut Value> {
         self.items.iter_mut().find(|i| i["id"] == id)
     }
@@ -95,6 +100,11 @@ impl Queue {
             if let Some(i) = &mut c.stdin {
                 let _ = writeln!(i, "limit {each}");
             }
+        }
+        // What goes out does not slow what comes in, so sharing has the limit to itself.
+        let each = if total == 0 { 0 } else { (total / self.giving.len().max(1) as u64).max(1) };
+        for i in self.giving.values_mut().filter_map(|c| c.stdin.as_mut()) {
+            let _ = writeln!(i, "limit {each}");
         }
     }
     pub fn add(&mut self, url: &str) -> u64 {
@@ -162,14 +172,14 @@ pub fn run(args: &[String]) -> Res<()> {
     }
     items.retain(|i| i["to"] != "your phone");
     let downloads = std::env::var_os("SUPERFETCHER_DOWNLOADS").map_or(home().join("Downloads"), PathBuf::from);
-    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "days": ALL, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "follow": [], "sum": {"files": 0, "bytes": 0, "saved": 0, "since": now()}});
-    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "days", "sort", "unpack", "zone", "aria2", "follow", "sum"] {
+    let mut settings = json!({"dir": downloads, "at_once": 3, "limit": 0, "quality": 0, "subs": false, "night": false, "hours": "01:00-06:00", "days": ALL, "sort": false, "unpack": false, "after": "", "zone": 0, "nearby": false, "known": {}, "name": null, "aria2": null, "share": "off", "clipboard": false, "follow": [], "sum": {"files": 0, "bytes": 0, "saved": 0, "since": now()}});
+    for k in ["nearby", "known", "name", "dir", "at_once", "limit", "quality", "subs", "night", "hours", "days", "sort", "unpack", "zone", "aria2", "share", "clipboard", "follow", "sum"] {
         if !saved["settings"][k].is_null() {
             settings[k] = saved["settings"][k].clone();
         }
     }
     let q: Shared = Arc::new(Mutex::new(Queue {
-        items, running: HashMap::new(), settings, next: saved["next"].as_u64().unwrap_or(1), file, phone: None, tickets: vec![],
+        items, running: HashMap::new(), giving: HashMap::new(), settings, next: saved["next"].as_u64().unwrap_or(1), file, phone: None, tickets: vec![],
         near: None, moving: HashMap::new(), outs: HashMap::new(), staged: HashMap::new(), shows: vec![], aria: false,
     }));
     if let Some(b) = swap::outbox() {
@@ -182,6 +192,16 @@ pub fn run(args: &[String]) -> Res<()> {
 
     if q.lock().unwrap().settings["aria2"].is_string() {
         let _ = crate::aria::turn(&q, true);
+    }
+
+    if q.lock().unwrap().settings["clipboard"] == true {
+        // If it does not work today it may tomorrow, so the setting stays.
+        let _ = crate::clip::turn(&q, true);
+    }
+    {
+        let mut g = q.lock().unwrap();
+        let on: Vec<u64> = g.items.iter().filter(|i| i["giving"] == true).filter_map(|i| i["id"].as_u64()).collect();
+        on.into_iter().for_each(|id| crate::give::start(&q, &mut g, id));
     }
 
     let q2 = q.clone();
@@ -199,6 +219,8 @@ pub fn run(args: &[String]) -> Res<()> {
         let mut q = q3.lock().unwrap();
         q.save();
         let mut all: Vec<Child> = q.running.drain().map(|c| c.1).collect();
+        all.extend(q.giving.drain().map(|c| c.1));
+        crate::clip::stop();
         all.iter_mut().for_each(|c| drop(c.stdin.take()));
         all.iter_mut().for_each(|c| drop(c.wait()));
         std::process::exit(0);
@@ -255,7 +277,7 @@ fn schedule(q: &Shared) {
     let mut g = q.lock().unwrap();
     let limit = g.settings["at_once"].as_u64().unwrap_or(3) as usize;
     let (quality, subs) = (g.settings["quality"].as_u64().unwrap_or(0), g.settings["subs"] == true);
-    let (open, both) = (!g.asleep(), g.settings.clone());
+    let (open, both, sheets) = (!g.asleep(), g.settings.clone(), g.folder().join("torrents"));
     loop {
         // Whoever is waiting to watch something does not stand in line.
         let full = g.running.len() >= limit;
@@ -280,6 +302,9 @@ fn schedule(q: &Shared) {
             }
             if subs {
                 c.arg("--subs");
+            }
+            if crate::give::rule(both["share"].as_str().unwrap_or("")).is_some() {
+                c.arg("--keep-torrent").arg(sheets.join(format!("{id}.torrent")));
             }
             if let Some(w) = i["only"].as_str() {
                 c.args(["--only", w]);
@@ -355,7 +380,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
         let Some(i) = g.item(id) else { continue };
         let kind = v["event"].as_str().unwrap_or("").to_string();
         for k in ["name", "done", "total", "bytes_per_second", "seconds_left", "connections", "network_bytes", "reused_bytes",
-            "seconds", "path", "size", "sha256", "verified_against", "note", "files", "folder", "page", "stage"] {
+            "seconds", "path", "size", "sha256", "verified_against", "note", "files", "folder", "page", "stage", "gave"] {
             if !v[k].is_null() {
                 i[k] = v[k].clone();
             }
@@ -406,6 +431,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
     {
         i["state"] = "waiting".into();
     }
+    crate::give::start(q, &mut g, id);
     // Say so once everything is through, not for every file of a batch.
     if !g.items.iter().any(|i| ["active", "waiting"].contains(&i["state"].as_str().unwrap_or(""))) {
         if g.settings["after"] != "" {
@@ -600,9 +626,10 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
         }
         ("GET", "/api/race") => send("200 OK", "application/json", &crate::race::state().to_string()),
         ("POST", "/api/race") => {
+            let busy = { let g = q.lock().unwrap(); !g.running.is_empty() || !g.giving.is_empty() };
             if body["on"] != true {
                 crate::race::stop();
-            } else if !q.lock().unwrap().running.is_empty() {
+            } else if busy {
                 return send("400 Bad Request", "text/plain", "Your downloads would slow the race. Pause them first");
             } else if let Err(f) = crate::race::start(body["rounds"].as_u64().unwrap_or(1)) {
                 return send("400 Bad Request", "text/plain", &f.msg);
@@ -703,6 +730,10 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             Ok(()) => send("200 OK", "application/json", "{}"),
             Err(f) => send("400 Bad Request", "text/plain", &f.msg),
         },
+        ("POST", "/api/clipboard") => match crate::clip::turn(q, body["on"] == true) {
+            Ok(()) => send("200 OK", "application/json", "{}"),
+            Err(f) => send("400 Bad Request", "text/plain", &f.msg),
+        },
         ("POST", "/api/answer") => {
             swap::answer(&mut q.lock().unwrap(), body["id"].as_u64().unwrap_or(0), body["yes"] == true, body["always"] == true);
             send("200 OK", "application/json", "{}")
@@ -747,6 +778,13 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             }
             if let Some(d) = body["days"].as_str().and_then(days) {
                 g.settings["days"] = d.into();
+            }
+            if let Some(s) = body["share"].as_str().filter(|s| *s == "off" || crate::give::rule(s).is_some()) {
+                g.settings["share"] = s.trim().to_lowercase().into();
+                if s == "off" {
+                    let all: Vec<u64> = g.giving.keys().copied().collect();
+                    all.into_iter().for_each(|id| crate::give::stop(&mut g, id));
+                }
             }
             if let Some(z) = body["zone"].as_i64().filter(|z| z.abs() <= 14 * 60) {
                 g.settings["zone"] = z.into();
@@ -817,6 +855,11 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
                     Err(f) => send("400 Bad Request", "text/plain", &f.msg),
                 };
             }
+            if body["action"] == "move" {
+                let (id, to) = (body["id"].as_u64().unwrap_or(0), body["to"].as_u64());
+                line_up(&mut q.lock().unwrap(), id, |line, _| line.iter().position(|x| Some(*x) == to));
+                return send("200 OK", "application/json", "{}");
+            }
             act(&mut q.lock().unwrap(), body["id"].as_u64(), body["action"].as_str().unwrap_or(""));
             send("200 OK", "application/json", "{}")
         }
@@ -824,9 +867,21 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
     }
 }
 
+/// Moves a download among those that have not begun. `to` gets their ids in order and its place now.
+fn line_up(g: &mut Queue, id: u64, to: impl Fn(&[u64], usize) -> Option<usize>) {
+    let line: Vec<usize> = (0..g.items.len()).filter(|n| ["waiting", "paused"].contains(&g.items[*n]["state"].as_str().unwrap_or("")) && g.items[*n]["url"] != "").collect();
+    let ids: Vec<u64> = line.iter().map(|n| g.items[*n]["id"].as_u64().unwrap_or(0)).collect();
+    let Some(at) = ids.iter().position(|x| *x == id) else { return };
+    let Some(to) = to(&ids, at).filter(|n| *n < line.len()) else { return };
+    let i = g.items.remove(line[at]);
+    g.items.insert(line[to], i);
+    g.save();
+}
+
 pub fn act(g: &mut Queue, id: Option<u64>, action: &str) {
     if action == "clear" {
-        g.items.retain(|i| i["state"] != "done"); // the list only; files stay
+        // The list only; files stay. So does what is being shared, or nobody would see that it is.
+        g.items.retain(|i| i["state"] != "done" || i["giving"] == true);
         return g.save();
     }
     let Some(id) = id else { return };
@@ -852,8 +907,14 @@ pub fn act(g: &mut Queue, id: Option<u64>, action: &str) {
         // Not until the paused run has let go, or its end would be taken for this one's.
         ("resume", "paused" | "failed") if !g.running.contains_key(&id) => g.item(id).unwrap()["state"] = "waiting".into(),
         ("resume", "waiting") => g.item(id).unwrap()["now"] = true.into(),
+        ("pause", "done") => crate::give::stop(g, id),
+        ("first", _) => return line_up(g, id, |_, _| Some(0)),
+        ("last", _) => return line_up(g, id, |l, _| l.len().checked_sub(1)),
+        ("up", _) => return line_up(g, id, |_, at| at.checked_sub(1)),
+        ("down", _) => return line_up(g, id, |_, at| Some(at + 1)),
         ("remove", _) => {
             hush(g);
+            crate::give::stop(g, id);
             g.shows.iter().filter(|s| s.id == id).for_each(|s| s.end());
             g.shows.retain(|s| s.id != id);
             g.items.retain(|i| i["id"] != id);

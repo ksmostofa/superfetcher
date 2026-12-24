@@ -55,9 +55,12 @@ struct App {
 
 impl App {
     fn start(dir: PathBuf) -> App {
+        App::with(dir, &[])
+    }
+    fn with(dir: PathBuf, more: &[(&str, &str)]) -> App {
         fs::create_dir_all(dir.join("out")).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_superfetcher")).args(["app", "--no-open"])
-            .env("XDG_DATA_HOME", dir.join("data")).env("HOME", &dir).env("SUPERFETCHER_SILENT", "1").stdout(Stdio::piped()).spawn().unwrap();
+            .env("XDG_DATA_HOME", dir.join("data")).env("HOME", &dir).env("SUPERFETCHER_SILENT", "1").envs(more.iter().copied()).stdout(Stdio::piped()).spawn().unwrap();
         let mut line = String::new();
         BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
         let (a, token) = line.trim().split_once("/#").unwrap();
@@ -130,6 +133,68 @@ fn queue_pause_resume_restart() {
     assert_eq!(app.call("GET", "/api/state", Value::Null)["items"].as_array().unwrap().len(), 3, "file:// must be refused");
     app.call("POST", "/api/act", json!({"action": "clear"}));
     assert!(intact(done["path"].as_str().unwrap()), "clearing the list keeps the files");
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn what_waits_can_change_places() {
+    let (base, dir) = (files(), temp("order"));
+    let app = App::start(dir.clone());
+    app.call("POST", "/api/settings", json!({"dir": app.dir.join("out"), "at_once": 1}));
+    app.call("POST", "/api/add", json!({"urls": (["a", "b", "c", "d"].map(|n| format!("{base}/{n}.bin")))}));
+    app.wait(0, "active");
+    let order = || app.call("GET", "/api/state", Value::Null)["items"].as_array().unwrap().iter().map(|i| i["id"].as_u64().unwrap()).collect::<Vec<_>>();
+    let act = |b: Value| { app.call("POST", "/api/act", b); order() };
+    assert_eq!(act(json!({"id": 4, "action": "first"})), [1, 4, 2, 3], "never before one that runs");
+    assert_eq!(act(json!({"id": 4, "action": "down"})), [1, 2, 4, 3]);
+    assert_eq!(act(json!({"id": 3, "action": "up"})), [1, 2, 3, 4]);
+    assert_eq!(act(json!({"id": 2, "action": "last"})), [1, 3, 4, 2]);
+    assert_eq!(act(json!({"id": 2, "action": "move", "to": 3})), [1, 2, 3, 4]);
+    for (id, a) in [(2, "up"), (4, "down"), (1, "last"), (9, "first")] {
+        assert_eq!(act(json!({"id": id, "action": a})), [1, 2, 3, 4], "{id} {a}");
+    }
+    act(json!({"id": 4, "action": "first"}));
+    app.wait(1, "done");
+    let s = app.call("GET", "/api/state", Value::Null);
+    assert!(s["items"][1]["id"] == 4 && s["items"][3]["state"] == "waiting", "the one put first came first: {s}");
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// With stand-ins for xclip and pbpaste, so that nobody's own clipboard is touched.
+#[test]
+#[cfg(unix)]
+fn copied_links_are_taken_only_when_asked() {
+    use std::os::unix::fs::PermissionsExt;
+    let (base, dir) = (files(), temp("clip"));
+    let copy = |t: &str| { fs::write(dir.join("new"), t).unwrap(); fs::rename(dir.join("new"), dir.join("board")).unwrap() };
+    for n in ["xclip", "pbpaste"] {
+        fs::write(dir.join(n), format!("#!/bin/sh\nexec cat '{}'\n", dir.join("board").display())).unwrap();
+        fs::set_permissions(dir.join(n), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    let app = App::with(dir.clone(), &[("PATH", &path), ("DISPLAY", ":9"), ("WAYLAND_DISPLAY", "")]);
+    app.call("POST", "/api/settings", json!({"dir": app.dir.join("out")}));
+    let count = || app.call("GET", "/api/state", Value::Null)["items"].as_array().unwrap().len();
+    let rest = || thread::sleep(Duration::from_millis(2500));
+    copy(&format!("{base}/before.bin"));
+    rest();
+    assert_eq!(count(), 0, "off until asked for");
+    app.call("POST", "/api/clipboard", json!({"on": true}));
+    rest();
+    assert_eq!(count(), 0, "what was copied before does not count");
+    copy("my password");
+    rest();
+    copy(&format!("{base}/page"));
+    rest();
+    assert_eq!(count(), 0);
+    copy(&format!("{base}/a.bin\n"));
+    assert!(intact(app.wait(0, "done")["path"].as_str().unwrap()));
+    app.call("POST", "/api/clipboard", json!({"on": false}));
+    copy(&format!("{base}/b.bin"));
+    rest();
+    assert_eq!(count(), 1, "off means off");
     drop(app);
     let _ = fs::remove_dir_all(dir);
 }

@@ -10,6 +10,7 @@ keywords = ["download", "http", "cli", "delta", "zip"]
 categories = ["command-line-utilities"]
 
 [dependencies]
+anyhow = "1"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 flate2 = "1"
 ctrlc = { version = "3", features = ["termination"] }

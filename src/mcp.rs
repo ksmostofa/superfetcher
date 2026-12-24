@@ -40,10 +40,10 @@ fn tools() -> Value {
             &[], json!({"url": text("The feed or page"), "only": text("Just names that fit, like *1080p* or *.pdf"), "audio": yes("Only the sound of videos."), "stop": yes("Stop following it.")}), (false, false)),
         tool("stats", "How much so far", "How many downloads the app has finished, how many bytes, how many of them did not have to be fetched, and since when.", &[], json!({}), (true, false)),
         tool("list", "Show the list", "Everything in the app's list with its id, state, progress and path, messages that came in, and whoever nearby is asking to send something.", &[], json!({}), (true, false)),
-        tool("control", "Pause, resume or remove", "Change downloads in the list. Removing takes them off the list; finished files stay on disk. Clear removes all finished ones.",
-            &["action"], json!({"action": {"type": "string", "enum": ["pause", "resume", "remove", "open", "folder", "clear"]}, "ids": {"type": "array", "items": {"type": "integer"}, "description": "Ids from list. Leave out for all of them."}}), (false, true)),
+        tool("control", "Pause, resume, move or remove", "Change downloads in the list. First, last, up and down move ones that have not begun, and need ids. Pausing a finished torrent ends sharing it. Removing takes them off the list; finished files stay on disk. Clear removes all finished ones.",
+            &["action"], json!({"action": {"type": "string", "enum": ["pause", "resume", "first", "last", "up", "down", "remove", "open", "folder", "clear"]}, "ids": {"type": "array", "items": {"type": "integer"}, "description": "Ids from list. Leave out for all of them."}}), (false, true)),
         tool("torrent_files", "Choose files of a torrent or ZIP", "Lists the files of a torrent or ZIP in the list, or gets only some. Of a ZIP, only those parts are downloaded.", &["id"], json!({"id": {"type": "integer"}, "only": text("Numbers to get, like 1,3-5")}), (false, false)),
-        tool("settings", "Read or change settings", "Without arguments, shows the app's settings. With key and value, changes one. Keys: dir, at-once (1-10), limit (500K, 2M, off), quality (1080 or best), subs, night (on, off, or hours like 23:00-07:30, or with days like mon-fri 23:00-07:30: start new downloads only then), sort (a folder for each kind of file), unpack (archives), nearby, phone, aria2 (its RPC, for programs made for aria2) (on or off), after (nothing, sleep or off, once everything is done), name.",
+        tool("settings", "Read or change settings", "Without arguments, shows the app's settings. With key and value, changes one. Keys: dir, at-once (1-10), limit (500K, 2M, off), quality (1080 or best), subs, night (on, off, or hours like 23:00-07:30, or with days like mon-fri 23:00-07:30: start new downloads only then), sort (a folder for each kind of file), unpack (archives), nearby, phone, aria2 (its RPC, for programs made for aria2) (on or off), after (nothing, sleep or off, once everything is done), clipboard (on or off: download links to files as the person copies them), share (keep sharing torrents afterwards: off, always, 2 for twice their size, or 24h), name.",
             &[], json!({"key": text("Which setting"), "value": text("What it should be")}), (false, false)),
         tool("nearby", "Devices nearby", "Phones and computers on this network that can receive files, with Superfetcher, LocalSend or Quick Share open.", &[], json!({}), (true, false)),
         tool("send", "Send to a device nearby", "Send files, folders or text to a phone or computer on this network. The person there has to accept. Only send what the user asked to send.",
@@ -78,7 +78,7 @@ fn command(tool: &str, a: &Value) -> Result<Vec<String>, String> {
         "race" => c.push("--quick".into()),
         "control" => {
             let (act, ids) = (need("action")?, list("ids"));
-            if !["pause", "resume", "remove", "open", "folder", "clear"].contains(&act.as_str()) { return Err(format!("Unknown action {act}")) }
+            if !["pause", "resume", "first", "last", "up", "down", "remove", "open", "folder", "clear"].contains(&act.as_str()) { return Err(format!("Unknown action {act}")) }
             if act != "clear" { c.extend(if ids.is_empty() { vec!["all".into()] } else { ids }) }
             c.insert(0, act);
             return Ok(c);

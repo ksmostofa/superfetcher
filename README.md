@@ -44,12 +44,13 @@ superfetcher mcp                             # give an AI agent all of this
 - **Watch while it comes.** Press play on a video, a song or a torrent that is still downloading, and jump anywhere in it. In the app, or in mpv, VLC and others.
 - **Every browser.** [A button](#the-browser-button) sends any link, or takes over downloads over 10 MB, including from sites you are logged in to. The browser's own download is cancelled only after Superfetcher has accepted it. In Safari and others, [a bookmark](https://superfetcher.pages.dev/#get) sends the page you are on.
 - **Only what you want.** Pick files from a torrent, even while it runs. Choose a video's quality, its subtitles, or just the sound.
-- **Out of your way.** A queue, a speed limit you can change at any time, downloads at night, and proxies.
+- **Out of your way.** A queue you can reorder, a speed limit you can change at any time, downloads at night, and proxies.
 - **Your phone too.** On Android, share any link to the app. Or, on any phone, turn on *Use on your phone* on your computer, scan the code, and add links or save finished files over your own Wi-Fi.
 - **Sends to the next room.** Files, folders and text, to any device with Superfetcher or [LocalSend](https://localsend.org) open on the same network. It also speaks Quick Share, which Android has built in: this computer shows up in the phone's own share menu. (Checked against rquickshare, not yet with a real phone.) A phone with neither scans a code and uses its browser. Between two Superfetchers a broken transfer goes on where it stopped, even after a crash.
 - **Sends to anyone, with a link.** It opens in any browser, with nothing installed, while your app is open. The files go from your computer through [a small relay](link/) that keeps nothing and cannot read them: the key is in the part of the link that browsers never send. No account. Safari and private windows keep the whole file in memory first, so very large files are better in Chrome, Firefox or Superfetcher. The free relay we run has a daily limit for everybody together, and you can run your own.
 - **Every file of a page, and what comes next.** `--grab` takes all files a page links to. `follow` watches a podcast, a torrent feed, a channel or a page, and gets what is new.
 - **Streams.** Saves HLS streams by itself, also live ones until they end.
+- **Copy a link, get the file.** If you turn it on, links to files and torrents are downloaded as you copy them. Anything else you copy is ignored.
 - **Tidy, if you like.** A folder for each kind of file, archives unpacked, and sleep or shut down when everything is done.
 - **Speaks 19 languages.** Translated by a machine: corrections are welcome.
 - **Fits what you use.** Programs and buttons made for aria2 work with it after `superfetcher set aria2 on`.
@@ -184,7 +185,7 @@ That result is treated as a guess. It is accepted only if the whole file matches
 - ZIPs over 4 GB are downloaded in full.
 - A link works only while the computer that shares it is on. No iPhone app yet.
 - Sites change often, and some posts need a login. What yt-dlp and gallery-dl cannot find, we cannot either. Films with copy protection (Netflix and such) do not work.
-- Torrents are shared while they download and stop when done; it does not keep seeding.
+- Torrents stop sharing when they are done, unless you turn on *Keep sharing torrents afterwards*. That works for whole torrents, not for a choice of files, and it does not open ports on your router, so it reaches fewer people.
 - The browser button is not in the browser stores yet, so it is loaded by hand once.
 - Young software: version 0.3.0.
 

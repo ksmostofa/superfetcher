@@ -45,7 +45,7 @@ section h2 button { margin-left: auto; color: inherit; border-radius: var(--r-sm
 ul { list-style: none; padding: 0; margin-top: var(--s1) }
 li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s3); min-height: var(--row); padding: var(--s2) var(--s2) var(--s2) var(--s3); border-radius: var(--r-md); transition: background var(--fast) }
 li:hover, li:focus-within { background: var(--hover) }
-li + li { margin-top: 1px }
+li + li { margin-top: 1px } li[draggable=true] { cursor: grab } li.over { box-shadow: inset 0 0 0 1px var(--accent) }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .meta { color: var(--ink-3); font-size: var(--text-sm); display: flex; gap: var(--s2); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums }
 .meta > * { overflow: hidden; text-overflow: ellipsis }
@@ -140,6 +140,8 @@ dialog::backdrop { background: #0007 }
   <div class="field" data-pc><span>Start new downloads</span><div class="seg" id="night"></div><div id="hours" hidden><input type="time" aria-label="From"> – <input type="time" aria-label="To"><div id="days"></div></div></div>
   <div class="field" data-pc><span>A folder for each kind of file</span><div class="seg" id="sort"></div></div>
   <div class="field" data-pc><span>Unpack archives</span><div class="seg" id="unpack"></div></div>
+  <div class="field" id="copied" data-pc><span>Download links to files when you copy them</span><div class="seg"><button>Off</button><button>On</button></div></div>
+  <div class="field" data-pc><span>Keep sharing torrents afterwards<br><small>Times their size</small></span><div class="seg" id="share"></div></div>
   <div class="field" id="rest" data-pc><span>When everything is done</span><div class="seg" id="after"></div></div>
   <div class="field" data-pc><span>Best video quality</span><div class="seg" id="quality"></div></div>
   <div class="field" data-pc><span>Subtitles in videos</span><div class="seg" id="subs"></div></div>
@@ -183,7 +185,7 @@ const api = async (path, body) => {
 };
 let timer; const note = t => { $('#note').textContent = t; $('#note').classList.add('on'); clearTimeout(timer); timer = setTimeout(() => $('#note').classList.remove('on'), 2600) };
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e };
-const icons = { play: 'M4 5h16v14H4zM10 9v6l5-3z', list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01', active: 'M12 4v11M7 11l5 5 5-5M5 20h14', pause: 'M9 6v12M15 6v12', resume: 'M8 5.5v13l10-6.5z', retry: 'M19 12a7 7 0 1 1-2-5M19 4v4h-4', remove: 'M6 6l12 12M18 6L6 18', folder: 'M4 18V7a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z', open: 'M13 5h6v6M19 5l-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4' };
+const icons = { first: 'M12 20V9M7 13l5-5 5 5M5 4h14', play: 'M4 5h16v14H4zM10 9v6l5-3z', list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01', active: 'M12 4v11M7 11l5 5 5-5M5 20h14', pause: 'M9 6v12M15 6v12', resume: 'M8 5.5v13l10-6.5z', retry: 'M19 12a7 7 0 1 1-2-5M19 4v4h-4', remove: 'M6 6l12 12M18 6L6 18', folder: 'M4 18V7a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z', open: 'M13 5h6v6M19 5l-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4' };
 const svg = d => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', icons[d]); s.append(p); return s };
 
 const size = n => { n = +n || 0; for (const [u, d] of [['GB', 1e9], ['MB', 1e6], ['KB', 1e3]]) if (n >= d) return (n / d < 10 ? (n / d).toFixed(1) : Math.round(n / d)) + ' ' + u; return n + ' B' };
@@ -225,6 +227,7 @@ function meta(i) {
   else {
     add(size(i.size));
     if (reused > i.size / 100) add(reused === i.size ? T('Already on this computer') : T('Only {0} downloaded', size(i.network_bytes)), 'hi');
+    if (i.giving || i.gave > 1e5) add(T(i.giving ? 'Sharing, {0} given' : 'Shared {0}', size(i.gave)), i.giving && 'hi');
     if (i.verified_against) add(T('Verified'), 'good');
     if (i.note) add(i.note, 'bad');
   }
@@ -238,13 +241,23 @@ async function copy(t) {
 }
 const copier = i => { const x = el('button', { className: 'icon', title: T('Copy'), onclick: () => copy(i.text) }, svg('copy')); x.setAttribute('aria-label', 'Copy: ' + i.name); return x };
 const rows = new Map();
+// Drag what is waiting to where it should come.
+let carried = null, over = null;
+const onto = li => { over?.classList.remove('over'); over = li; li?.classList.add('over') };
+function carry(li, id) {
+  li.ondragstart = e => { carried = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text', '') };
+  li.ondragover = e => { if (carried == null || !li.draggable) return; e.preventDefault(); onto(carried === id ? null : li) };
+  li.ondrop = e => { if (carried == null || !li.draggable) return; e.preventDefault(); if (carried !== id) api('act', { id: carried, action: 'move', to: id }).then(poll, e => note(e.message)) };
+  li.ondragend = () => { carried = null; onto(null) };
+}
 function row(i) {
   let r = rows.get(i.id);
-  if (!r) { r = { li: el('li'), name: el('div', { className: 'name' }), meta: el('div', { className: 'meta' }), acts: el('div', { className: 'acts' }), bar: el('div', { className: 'bar' }, el('i')), files: el('ul', { className: 'files', hidden: true }) }; r.li.append(el('div', { style: 'min-width:0' }, r.name, r.meta), r.acts, r.bar, r.files); rows.set(i.id, r) }
+  if (!r) { r = { li: el('li'), name: el('div', { className: 'name' }), meta: el('div', { className: 'meta' }), acts: el('div', { className: 'acts' }), bar: el('div', { className: 'bar' }, el('i')), files: el('ul', { className: 'files', hidden: true }) }; r.li.append(el('div', { style: 'min-width:0' }, r.name, r.meta), r.acts, r.bar, r.files); rows.set(i.id, r); carry(r.li, i.id) }
   r.name.textContent = i.name; r.name.title = i.url;
   if (i.text != null) r.name.title = i.text;
   else if (i.state === 'done' && !i.to) { r.name.role = 'button'; r.name.tabIndex = 0; r.name.style.cursor = 'pointer'; r.name.title = T('Open'); r.name.onclick = () => act(i, 'open'); r.name.onkeydown = e => e.key === 'Enter' && act(i, 'open') } r.meta.replaceChildren(...meta(i));
-  const zip = zipped(i), many = (zip || i.files?.length > 1) && !state.phone && ['active', 'paused', ...(zip ? ['waiting', 'failed'] : [])].includes(i.state), key = i.state + many + playable(i) + (i.state === 'waiting' && state.asleep && !i.now);
+  const zip = zipped(i), many = (zip || i.files?.length > 1) && !state.phone && ['active', 'paused', ...(zip ? ['waiting', 'failed'] : [])].includes(i.state), key = i.state + many + playable(i) + (i.state === 'waiting' && state.asleep && !i.now) + !!i.giving + later(i);
+  r.li.draggable = !state.phone && line().length > 1 && line().includes(i);
   if (!many) r.files.hidden = true;
   if (r.state !== key) {
     const had = r.acts.contains(document.activeElement);
@@ -252,13 +265,15 @@ function row(i) {
     const b = (a, label, icon = a, quiet = '') => { const x = el('button', { className: 'icon ' + quiet, title: label, onclick: () => act(i, a) }, svg(icon)); x.setAttribute('aria-label', `${label}: ${i.name}`); return x };
     const play = playable(i) && el('button', { className: 'icon', title: T('Play'), onclick: () => watch(i.id) }, svg('play')); if (play) play.setAttribute('aria-label', 'Play: ' + i.name);
     const pick = many && el('button', { className: 'icon', title: T('Choose files'), onclick: () => choose(i.id, r) }, svg('list')); if (pick) pick.setAttribute('aria-label', 'Choose files: ' + i.name);
-    r.acts.replaceChildren(...(play ? [play] : []), ...(pick ? [pick] : []), ...{ active: [...(i.link ? [copier({ text: i.link, name: i.name })] : []), i.url ? b('pause', T('Pause')) : b('pause', T('Stop'), 'remove')], waiting: state.asleep && !i.now ? [b('resume', T('Start now'))] : [b('pause', T('Pause'))], paused: [b('resume', T('Resume'))], failed: [b('resume', T('Try again'), 'retry')], done: i.text != null ? [copier(i)] : i.to && !state.phone ? [] : state.phone ? [b('save', T('Save to this phone'), 'active')] : [b('folder', T('Show in folder'), 'folder', 'quiet')] }[i.state] || [], ...(state.phone || !i.url && i.state === 'active' ? [] : [b('remove', T('Remove from list'), 'remove', 'quiet')]));
+    r.acts.replaceChildren(...(later(i) ? [b('first', T('Download first'), 'first', 'quiet')] : []), ...(i.giving && !state.phone ? [b('pause', T('Stop sharing'))] : []), ...(play ? [play] : []), ...(pick ? [pick] : []), ...{ active: [...(i.link ? [copier({ text: i.link, name: i.name })] : []), i.url ? b('pause', T('Pause')) : b('pause', T('Stop'), 'remove')], waiting: state.asleep && !i.now ? [b('resume', T('Start now'))] : [b('pause', T('Pause'))], paused: [b('resume', T('Resume'))], failed: [b('resume', T('Try again'), 'retry')], done: i.text != null ? [copier(i)] : i.to && !state.phone ? [] : state.phone ? [b('save', T('Save to this phone'), 'active')] : [b('folder', T('Show in folder'), 'folder', 'quiet')] }[i.state] || [], ...(state.phone || !i.url && i.state === 'active' ? [] : [b('remove', T('Remove from list'), 'remove', 'quiet')]));
     if (had) r.acts.firstChild.focus();
   }
   r.bar.hidden = !['active', 'paused'].includes(i.state) || !i.total;
   r.bar.firstChild.style.width = (i.total ? Math.min(100, (i.done || 0) / i.total * 100) : 0) + '%';
   return r.li;
 }
+// Those that have not begun, in the order they will.
+const line = () => state.items.filter(i => i.url && ['waiting', 'paused'].includes(i.state)), later = i => !state.phone && i.state === 'waiting' && line()[0] !== i;
 // Watching or listening, while it downloads and after.
 const plays = /\.(mp4|m4v|mov|webm|mkv|ts|m2ts|avi|wmv|flv|mpe?g|ogv|3gp|mp3|m4[ab]|aac|flac|wav|og[ga]|opus|wma)$/i;
 const playable = i => !!i.url && i.text == null && !i.link && (i.state !== 'done' || state.phone) && (i.files?.length > 1 ? i.files.some(f => plays.test(f.name)) : plays.test(i.name || '') || i.page && i.state === 'active');
@@ -555,9 +570,9 @@ async function walk(entry, at = '') {
 addEventListener('paste', e => { if (e.clipboardData.files.length) return choice(e.clipboardData.files); if (!/INPUT|TEXTAREA/.test(e.target.tagName)) throwIn(e.clipboardData.getData('text')) });
 // Pasted, dropped or shared: a page gets its choices first, everything else begins at once.
 const throwIn = t => { const u = t.trim(); if (/^https?:\/\/\S+$/i.test(u) && !fileish.test(u) && logos.some(l => l.at.test(u))) { $('#url').value = u; $('#url').oninput(); $('#url').focus() } else addText(t) };
-addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop') });
+addEventListener('dragover', e => { if (carried != null) return; e.preventDefault(); document.body.classList.add('drop') });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop') });
-addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); const dropped = [...e.dataTransfer.items].filter(i => i.kind === 'file').map(i => i.webkitGetAsEntry()).filter(Boolean); if (dropped.length) return Promise.all(dropped.map(d => walk(d))).then(l => choice(l.flat()), () => note('That could not be read')); throwIn(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text')) });
+addEventListener('drop', e => { if (carried != null) return; e.preventDefault(); document.body.classList.remove('drop'); const dropped = [...e.dataTransfer.items].filter(i => i.kind === 'file').map(i => i.webkitGetAsEntry()).filter(Boolean); if (dropped.length) return Promise.all(dropped.map(d => walk(d))).then(l => choice(l.flat()), () => note('That could not be read')); throwIn(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text')) });
 addEventListener('keydown', e => { if (e.key === '/' && !/INPUT/.test(e.target.tagName)) { e.preventDefault(); $('#url').focus() } });
 
 // Ordered dithering: a dot shows where brightness beats its cell in a Bayer matrix.
@@ -604,7 +619,9 @@ for (const [v, t] of [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']
 for (const n of [1, 2, 3, 5, 10]) { const b = el('button', { textContent: n, onclick: () => api('settings', { at_once: n }).then(poll).then(once) }); b.dataset.v = n; $('#atonce').append(b) }
 for (const [n, t] of [[0, 'Off'], [5e5, '0.5'], [1e6, '1'], [2e6, '2'], [5e6, '5'], [1e7, '10']]) { const b = el('button', { textContent: t, onclick: () => api('settings', { limit: n }).then(poll).then(once) }); b.dataset.v = n; $('#limit').append(b) }
 for (const [k, list] of [['quality', [[0, 'Best'], [2160, '4K'], [1080, '1080p'], [720, '720p'], [480, '480p']]], ['subs', [[0, 'Off'], [1, 'On']]], ['night', [[0, 'Right away'], [1, 'At night']]], ['sort', [[0, 'Off'], [1, 'On']]], ['unpack', [[0, 'Off'], [1, 'On']]]]) for (const [n, t] of list) { const b = el('button', { textContent: t, onclick: () => api('settings', { [k]: k === 'quality' ? n : !!n, zone: new Date().getTimezoneOffset() }).then(poll).then(once) }); b.dataset.v = n; $('#' + k).append(b) }
-for (const [v, t] of [['', 'Stay on'], ['sleep', 'Sleep'], ['off', 'Shut down']]) { const b = el('button', { textContent: t, onclick: () => api('settings', { after: v }).then(poll).then(once) }); b.dataset.v = v; $('#after').append(b) } $('#rest').hidden = !!window.droid;
+for (const [v, t] of [['', 'Stay on'], ['sleep', 'Sleep'], ['off', 'Shut down']]) { const b = el('button', { textContent: t, onclick: () => api('settings', { after: v }).then(poll).then(once) }); b.dataset.v = v; $('#after').append(b) } $('#rest').hidden = $('#copied').hidden = !!window.droid;
+for (const [v, t] of [['off', 'Off'], ['1', '1×'], ['2', '2×'], ['always', 'Always']]) { const b = el('button', { textContent: t, onclick: () => api('settings', { share: v }).then(poll).then(once) }); b.dataset.v = v; $('#share').append(b) }
+$('#copied .seg').onclick = e => e.target.matches('button') && api('clipboard', { on: e.target === $('#copied .seg').lastChild }).then(poll, e => note(e.message)).then(once);
 const hourly = t => new Date('2026-01-01T' + t.trim().padStart(5, '0')).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 $('#hours').onchange = () => { const h = [...document.querySelectorAll('#hours input')].map(i => i.value); if (h[0] && h[1] && h[0] !== h[1]) api('settings', { hours: h.join('-'), zone: new Date().getTimezoneOffset() }).then(poll) };
 // When the next hours begin; with the day, if that is not simply tonight.
@@ -617,7 +634,7 @@ const nextUp = () => {
 };
 const weekday = (d, long) => new Date(Date.UTC(2024, 0, d)).toLocaleDateString(document.documentElement.lang || undefined, { weekday: long ? 'long' : 'narrow', timeZone: 'UTC' }); // 1 January 2024 was a Monday
 for (let d = 1; d < 8; d++) { const b = el('button', { type: 'button', onclick: () => { const on = new Set(state.settings.days || '1234567'); on.has('' + d) ? on.delete('' + d) : on.add('' + d); if (on.size) api('settings', { days: [...on].join(''), zone: new Date().getTimezoneOffset() }).then(poll).then(once) } }); $('#days').append(b) }
-const once = () => { const sum = state.settings.sum || {}; $('#sum').hidden = !sum.files; $('#sum').textContent = [T('Files: {0}', sum.files), size(sum.bytes), sum.saved && T('{0} you didn’t download again', size(sum.saved))].filter(Boolean).join(' · '); [...$('#days').children].forEach((b, n) => { b.textContent = weekday(n + 1); b.title = weekday(n + 1, true); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', (state.settings.days || '1234567').includes(n + 1)) }); $('#hours').hidden = !state.settings.night; if (!$('#hours').contains(document.activeElement)) (state.settings.hours || '01:00-06:00').split('-').forEach((t, n) => document.querySelectorAll('#hours input')[n].value = t);  document.querySelectorAll('#after button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.after || ''))); [['#atonce', 'at_once'], ['#limit', 'limit'], ['#quality', 'quality'], ['#subs', 'subs'], ['#night', 'night'], ['#sort', 'sort'], ['#unpack', 'unpack']].forEach(([s, k]) => document.querySelectorAll(s + ' button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === +(state.settings[k] || 0)))) };
+const once = () => { const sum = state.settings.sum || {}; $('#sum').hidden = !sum.files; $('#sum').textContent = [T('Files: {0}', sum.files), size(sum.bytes), sum.saved && T('{0} you didn’t download again', size(sum.saved))].filter(Boolean).join(' · '); [...$('#days').children].forEach((b, n) => { b.textContent = weekday(n + 1); b.title = weekday(n + 1, true); b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', (state.settings.days || '1234567').includes(n + 1)) }); $('#hours').hidden = !state.settings.night; if (!$('#hours').contains(document.activeElement)) (state.settings.hours || '01:00-06:00').split('-').forEach((t, n) => document.querySelectorAll('#hours input')[n].value = t);  document.querySelectorAll('#share button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.share || 'off'))); [...$('#copied .seg').children].forEach((b, n) => b.setAttribute('aria-pressed', !!n === !!state.settings.clipboard)); document.querySelectorAll('#after button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (state.settings.after || ''))); [['#atonce', 'at_once'], ['#limit', 'limit'], ['#quality', 'quality'], ['#subs', 'subs'], ['#night', 'night'], ['#sort', 'sort'], ['#unpack', 'unpack']].forEach(([s, k]) => document.querySelectorAll(s + ' button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === +(state.settings[k] || 0)))) };
 $('#phone .seg').onclick = e => e.target.matches('button') && api('phone', { on: e.target === $('#phone .seg').lastChild }).then(poll, e => note(e.message));
 $('#gear').onclick = () => { $('#dir').value = state.settings.dir || ''; once(); $('#settings').showModal() };
 $('#dir').onchange = () => api('settings', { dir: $('#dir').value }).then(() => { note(T('Saved')); poll() }, e => { note(e.message); $('#dir').value = state.settings.dir });

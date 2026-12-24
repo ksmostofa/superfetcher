@@ -3,7 +3,7 @@
 use crate::{app, ui::{size, span}, util::*};
 use serde_json::{Value, json};
 
-pub const JOBS: [&str; 16] = ["stats", "add", "look", "play", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
+pub const JOBS: [&str; 20] = ["first", "last", "up", "down", "stats", "add", "look", "play", "follow", "link", "list", "pause", "resume", "remove", "open", "folder", "clear", "set", "answer", "files"];
 const HELP: &str = "\
 These work on the list in the app. It starts in the background if it is not open.
 
@@ -18,6 +18,7 @@ These work on the list in the app. It starts in the background if it is not open
                                    the address, for any player)
   superfetcher list                what is in it, and who wants to send you something
   superfetcher pause ID...         or resume, remove, open, folder. \"all\" works too
+  superfetcher first ID...         move what is waiting: first, last, up or down
   superfetcher files ID [1,3-5]    the files of a torrent or ZIP, or get only some
   superfetcher link FILE...        a link to files that opens in any browser, anywhere,
                                    while the app is open (--text TEXT: a message)
@@ -29,6 +30,9 @@ These work on the list in the app. It starts in the background if it is not open
   superfetcher set                 show the settings
   superfetcher set KEY VALUE       change one: dir, at-once, limit, quality, subs,
                                    night, sort, unpack, after, nearby, phone, name,
+                                   clipboard (take links to files as you copy them),
+                                   share (torrents afterwards: off, always, 2 for twice
+                                   their size, or 24h; pause ID stops one),
                                    night takes hours and days too, like 'mon-fri 23:00-07:30';
                                    aria2 (lets AriaNg and buttons made for aria2 in)
   superfetcher answer yes|no       to someone nearby (--always: also from now on)
@@ -55,6 +59,7 @@ fn line(i: &Value) -> String {
         "active" if i["link"].is_string() => format!("downloaded {} times, {}", n("times"), i["link"].as_str().unwrap_or("")),
         "failed" => i["error"].as_str().unwrap_or("").into(),
         "done" if i["text"].is_string() => "text".into(),
+        "done" if i["giving"] == true => format!("{}, sharing, gave {}", size(n("size")), size(n("gave"))),
         "done" => size(n("size")),
         _ => String::new(),
     };
@@ -197,17 +202,19 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             }
             say(json!({"items": v["items"], "asks": ask, "asleep": v["asleep"]}), if text.is_empty() { "Nothing in the list".into() } else { text.join("\n") });
         }
-        "pause" | "resume" | "remove" | "open" | "folder" => {
+        "pause" | "resume" | "remove" | "open" | "folder" | "first" | "last" | "up" | "down" => {
             let v = call("GET", "/api/state", Value::Null)?;
             let all: Vec<u64> = v["items"].as_array().into_iter().flatten().filter_map(|i| i["id"].as_u64()).collect();
-            let ids: Vec<u64> = if what == ["all"] && !["open", "folder"].contains(&job) {
+            let ids: Vec<u64> = if what == ["all"] && ["pause", "resume", "remove"].contains(&job) {
                 let fits = |i: &&Value| match job { "pause" => ["active", "waiting"].contains(&i["state"].as_str().unwrap_or("")), "resume" => ["paused", "failed"].contains(&i["state"].as_str().unwrap_or("")), _ => true };
                 v["items"].as_array().into_iter().flatten().filter(fits).filter_map(|i| i["id"].as_u64()).collect()
             } else {
                 what.iter().map(|w| w.parse().ok().filter(|id| all.contains(id)).ok_or(Fail { code: NOT_FOUND, msg: format!("There is no {w} in the list. See: superfetcher list") })).collect::<Res<_>>()?
             };
             if ids.is_empty() && what != ["all"] { return fail(USAGE, "Say which, with its number from superfetcher list") }
-            for id in &ids {
+            // Several that go first, or down, keep their order.
+            let turned: Vec<u64> = if ["first", "down"].contains(&job) { ids.iter().rev().copied().collect() } else { ids.clone() };
+            for id in &turned {
                 call("POST", "/api/act", json!({"id": id, "action": job}))?;
             }
             say(json!({"action": job, "ids": ids}), String::new());
@@ -243,7 +250,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                 let Some(v) = what.get(1) else { return fail(USAGE, format!("Say what {k} should be")) };
                 let number = |v: &str| v.parse::<u64>().map_err(|_| Fail { code: USAGE, msg: format!("{k} needs a number") });
                 match *k {
-                    "nearby" | "phone" | "aria2" => call("POST", &format!("/api/{k}"), json!({"on": on(v)?}))?,
+                    "nearby" | "phone" | "aria2" | "clipboard" => call("POST", &format!("/api/{k}"), json!({"on": on(v)?}))?,
                     "night" => {
                         let zone = std::process::Command::new("date").arg("+%z").output().ok().and_then(|o| {
                             let z = String::from_utf8(o.stdout).ok()?.trim().parse::<i64>().ok()?;
@@ -261,13 +268,14 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                         call("POST", "/api/settings", b)?
                     }
                     "subs" | "sort" | "unpack" => call("POST", "/api/settings", json!({*k: on(v)?}))?,
+                    "share" => call("POST", "/api/settings", json!({"share": if *v == "off" || crate::give::rule(v).is_some() { v } else { return fail(USAGE, "share is off, always, how many times the size, like 2, or how long, like 24h") }}))?,
                     "after" => call("POST", "/api/settings", json!({"after": match *v { "nothing" | "stay" => "", "sleep" | "off" => v, _ => return fail(USAGE, "after is nothing, sleep or off") }}))?,
                     "at-once" => call("POST", "/api/settings", json!({"at_once": Some(number(v)?).filter(|n| (1..=10).contains(n)).ok_or(Fail { code: USAGE, msg: "at-once goes from 1 to 10".into() })?}))?,
                     "quality" => call("POST", "/api/settings", json!({"quality": if *v == "best" { 0 } else { number(v.trim_end_matches('p'))? }}))?,
                     "limit" => call("POST", "/api/settings", json!({"limit": if *v == "off" { 0 } else { crate::speed(v).ok_or(Fail { code: USAGE, msg: "limit is a speed like 500K or 2M, or off".into() })? }}))?,
                     "dir" => call("POST", "/api/settings", json!({"dir": if v.starts_with('~') { v.to_string() } else { std::path::absolute(v)?.to_string_lossy().into_owned() }}))?,
                     "name" => call("POST", "/api/settings", json!({"name": v}))?,
-                    _ => return fail(USAGE, format!("There is no setting {k}. There is: dir, at-once, limit, quality, subs, night, sort, unpack, after, nearby, phone, aria2, name")),
+                    _ => return fail(USAGE, format!("There is no setting {k}. There is: dir, at-once, limit, quality, subs, night, sort, unpack, after, nearby, phone, aria2, clipboard, share, name")),
                 };
             }
             let v = call("GET", "/api/state", Value::Null)?;
@@ -276,7 +284,7 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
             let on = s["days"].as_str().unwrap_or("");
             let names: Vec<&str> = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].into_iter().zip('1'..).filter(|d| on.contains(d.1)).map(|d| d.0).collect();
             let when = if (1..7).contains(&names.len()) { format!("{} {}", names.join(","), s["hours"].as_str().unwrap_or("")) } else { s["hours"].as_str().unwrap_or("").into() };
-            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": if s["night"] == true { json!(when) } else { json!(false) }, "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "name": v["nearby"]["name"]});
+            let all = json!({"dir": s["dir"], "at-once": s["at_once"], "limit": s["limit"], "quality": s["quality"], "subs": s["subs"], "night": if s["night"] == true { json!(when) } else { json!(false) }, "sort": s["sort"], "unpack": s["unpack"], "after": if s["after"] == "" { json!("nothing") } else { s["after"].clone() }, "nearby": v["nearby"]["on"], "phone": v["door"], "aria2": s["aria2"].as_str().map(|k| format!("http://127.0.0.1:{}/jsonrpc with the secret {k}", crate::aria::port())), "clipboard": s["clipboard"], "share": s["share"], "name": v["nearby"]["name"]});
             let show = |k: &str| match (k, &all[k]) {
                 ("limit", v) if v == 0 => "off".into(),
                 ("limit", v) => format!("{}/s", size(v.as_u64().unwrap_or(0))),
@@ -286,8 +294,8 @@ pub fn cli(job: &str, args: &[String]) -> Res<()> {
                 (_, Value::String(s)) => s.clone(),
                 (_, v) => v.to_string(),
             };
-            let keys = ["dir", "at-once", "limit", "quality", "subs", "night", "sort", "unpack", "after", "nearby", "phone", "aria2", "name"];
-            say(all.clone(), keys.iter().filter(|k| what.first().is_none_or(|w| w == *k)).map(|k| format!("{k:<8} {}", show(k))).collect::<Vec<_>>().join("\n"));
+            let keys = ["dir", "at-once", "limit", "quality", "subs", "night", "sort", "unpack", "after", "nearby", "phone", "aria2", "clipboard", "share", "name"];
+            say(all.clone(), keys.iter().filter(|k| what.first().is_none_or(|w| w == *k)).map(|k| format!("{k:<9} {}", show(k))).collect::<Vec<_>>().join("\n"));
         }
     }
     Ok(())

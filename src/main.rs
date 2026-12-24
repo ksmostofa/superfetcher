@@ -2,11 +2,13 @@ mod ahead;
 mod app;
 mod aria;
 mod browser;
+mod clip;
 mod deliver;
 mod fetch;
 mod extras;
 mod follow;
 mod ftp;
+mod give;
 mod hls;
 mod index;
 mod inside;
@@ -56,7 +58,7 @@ photo[01-20].jpg means twenty links.
   superfetcher send FILE...        send to a phone or computer nearby (LocalSend works too)
   superfetcher receive             get files from one
   superfetcher add URL...          put links in the app's list; see also list, pause,
-                                   resume, remove, set, follow (superfetcher list --help)
+                                   resume, first, remove, set, follow (superfetcher list --help)
   superfetcher look URL            what a page has: sizes of a video, sound, photos
   superfetcher play URL            watch or listen while it downloads
   superfetcher app                 open the app (--no-open only prints its address)
@@ -111,6 +113,8 @@ pub struct Opts {
     /// A folder for each kind of file.
     sort: bool,
     unpack: bool,
+    /// Where to leave the .torrent of what was downloaded, for sharing it afterwards.
+    keep: Option<PathBuf>,
     urls: Vec<String>,
     out: Option<PathBuf>,
     dir: PathBuf,
@@ -218,6 +222,7 @@ fn parse() -> Res<Opts> {
             },
             "--" => o.urls.extend(args.by_ref()),
             "--child" => o.child = true,
+            "--keep-torrent" => o.keep = Some(value()?.into()),
             "--limit" => match speed(&value()?) {
                 Some(n) => LIMIT.store(n, SeqCst),
                 None => return fail(USAGE, "A speed looks like 500K or 2M"),
@@ -287,6 +292,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--python") {
         tools::python_main(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "--give") {
+        exit(give::run(&args[1..]));
     }
     if browser::called(&args) {
         return browser::answer(&args);

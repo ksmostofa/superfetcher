@@ -191,6 +191,13 @@ async fn run(url: &str, file: Option<Vec<u8>>, o: &Opts, dir: &Path) -> Res<()> 
                 e.abort();
                 let _ = e.await;
             }
+            // Only a whole torrent can be shared later: of others the pieces are incomplete.
+            if let Some(k) = o.keep.as_ref().filter(|_| picked.is_none()) {
+                let sheet = h.with_metadata(|m| m.torrent_bytes.clone()).map_err(plain)?;
+                let _ = k.parent().map(fs::create_dir_all);
+                let _ = fs::write(k, &sheet);
+                ui.event(serde_json::json!({"event": "gave", "gave": s.uploaded_bytes}));
+            }
             session.stop().await;
             drop((lock, h, session));
             // Pieces do not end where files do, so parts of the others came along.

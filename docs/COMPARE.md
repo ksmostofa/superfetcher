@@ -29,6 +29,9 @@ Speed is on [another page](../README.md#speed), measured.
 | Unpacks archives | yes | ? | ? | ? | ? | yes |
 | Downloads only at certain hours | any hours and days | any schedule | any schedule | any schedule for speeds | any schedule | yes |
 | Sleep or shut down when done | yes | yes | yes | yes | yes | with an add-on |
+| Changing the order of what waits | yes | yes | ? | ? | yes | ? |
+| Takes links as you copy them | yes, links to files | yes | ? | ? | ? | yes |
+| Keeps sharing torrents, up to a limit | yes, whole torrents | no torrents | ? | ? | yes | no torrents |
 | Browser button | yes, not in the stores yet | yes | yes | yes | yes | yes |
 | Command line | everything | starting downloads | no | ? | yes | yes |
 | For AI agents (MCP) | everything | ? | ? | ? | yes | ? |
@@ -53,7 +56,9 @@ Speed is on [another page](../README.md#speed), measured.
 ## What others have and we don't
 
 - An iPhone app: LocalSend and Feem. With us an iPhone scans a code and uses its browser.
-- ED2K links: Rayburst.
+- ED2K links: Rayburst and Gopeed.
+- Several queues: IDM and MDM. Saving a whole website: IDM. Rules for each site: MDM. Add-ons: FDM and Gopeed.
+- A tray icon: Rayburst, MDM and LocalSend.
 - Paid "debrid" accounts and solving captchas on file hosts: JDownloader and MDM, in part. We are not planning it.
 - Themes that look like Windows 7, screen reader tests: MDM.
 - Being in the app stores and the browser stores. We are not there yet.

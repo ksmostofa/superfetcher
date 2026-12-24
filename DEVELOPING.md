@@ -10,6 +10,7 @@
 | `app.rs` | The queue and the local web page in `ui/` |
 | `race.rs` | The race between downloaders on this computer |
 | `torrent.rs`, `video.rs`, `ftp.rs` | Torrents (librqbit), videos (yt-dlp), FTP (curl) |
+| `give.rs`, `clip.rs` | Sharing torrents afterwards, and links from the clipboard |
 | `metalink.rs` | Lists of files with mirrors and checksums |
 | `deliver.rs` | Hands over what those three made, once it is complete |
 | `browser.rs` | `superfetcher setup`, and the link with `extension/` |
@@ -31,6 +32,7 @@ Rules worth keeping:
 cargo test --profile quick              # everything, about a minute
 sh bench/quick.sh 3 superf              # all ten lines at once, about a minute (Linux; PROFILE_DIR=quick)
 python3 bench/life.py                   # the ten everyday troubles
+python3 tests/sites.py target/quick/superfetcher   # the real sites: does each still work?
 python3 ui/demo.py out.html             # the app's page with sample data
 python3 site/build.py                   # the site and README.md, from bench/*.json
 ```

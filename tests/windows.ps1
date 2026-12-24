@@ -13,4 +13,10 @@ if (-not (Get-Item 'HKCU:\Software\Mozilla\NativeMessagingHosts\com.superfetcher
 Start-Process 'superfetcher:http://127.0.0.1:8125/linked.bin'
 foreach ($i in 1..40) { if (Test-Path "$HOME\Downloads\linked.bin") { break }; Start-Sleep 1 }
 if ((Get-FileHash "$HOME\Downloads\linked.bin").Hash -ne (Get-FileHash "$d\linked.bin").Hash) { throw 'The file is not the same' }
+Copy-Item "$d\linked.bin" "$d\copied.bin"
+& target\quick\superfetcher.exe set clipboard on
+if ($LASTEXITCODE) { throw 'The clipboard could not be watched' }
+Set-Clipboard 'only words'; Start-Sleep 2; Set-Clipboard 'http://127.0.0.1:8125/copied.bin'
+foreach ($i in 1..30) { if (Test-Path "$HOME\Downloads\copied.bin") { break }; Start-Sleep 1 }
+if ((Get-FileHash "$HOME\Downloads\copied.bin").Hash -ne (Get-FileHash "$d\linked.bin").Hash) { throw 'What was copied did not come' }
 'passed'
