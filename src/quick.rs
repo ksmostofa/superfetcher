@@ -1012,8 +1012,10 @@ mod tests {
         let b = Me::start("B", Box::new(move |_| Some(to.clone())), Box::new(|_| {})).ok().unwrap().with_quick_share(true);
         let at: SocketAddr = (Ipv4Addr::LOCALHOST, b.port).into();
         let a = Me::hidden("A").ok().unwrap();
-        assert_eq!(a.find(at).ok().unwrap().name, "B", "LocalSend's way");
         let peer = Peer { name: "B".into(), model: MODEL.into(), kind: String::new(), print: String::new(), at, https: true, sure: false };
+        // Both have this computer's identity here, so find() would rightly say "that is me".
+        let r = super::super::talk(&peer, "register", &a.card(), Duration::from_secs(5));
+        assert!(r.is_ok_and(|(code, card, _)| code == 200 && card["alias"] == "B"), "LocalSend's way");
         let r = a.quick_send(&peer, &gather(&[d.join("a.txt")]).ok().unwrap(), &Arc::new(Transfer::default()), None);
         assert!(r.is_ok(), "{}", r.err().unwrap().msg);
         assert_eq!(fs::read(d.join("in/a.txt")).unwrap(), b"through the same door");
