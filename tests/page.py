@@ -76,6 +76,11 @@ try:
     mouse('mouseReleased', t); cdp('Input.setInterceptDrags', {'enabled': False})
     ok('dragged to the front', lambda: names()[0] == 'slow-f.bin'); shot('order')
     ActionChains(b).move_to_element(li('slow-e')).perform(); li('slow-e').find_element(By.CSS_SELECTOR, '[title="Download first"]').click(); ok('and with the button', lambda: names()[0] == 'slow-e.bin')
+    ok('no two parts share a name', lambda: b.execute_script("const n=[...document.querySelectorAll('[id]')].map(e=>e.id);return n.length===new Set(n).size"))
+    b.execute_script("api('nearby',{on:true}).then(poll)"); time.sleep(2); (d / 'gift.txt').write_text('for you'); other = {**os.environ, 'HOME': str(d / 'other'), 'XDG_DATA_HOME': str(d / 'other')}
+    giver = subprocess.Popen([me, 'send', str(d / 'gift.txt'), '--to', '127.0.0.1'], env=other)
+    ok('who asks and what is coming can be read', lambda: 'gift.txt' in one('#ask').text and '7 B' in one('#ask').text and 'wants to send you' in one('#who').text); shot('ask')
+    [x for x in b.find_elements(By.CSS_SELECTOR, '#ask button') if x.text == 'Accept'][0].click(); ok('and it arrives', lambda: giver.poll() == 0 and (d / 'out/gift.txt').read_text() == 'for you')
     begun = time.time(); app.terminate(); app.wait(20); ok('it closes at once although the server is silent', lambda: time.time() - begun < 5)
     print('passed')
 finally: b.quit(); app.kill()

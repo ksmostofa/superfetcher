@@ -198,7 +198,7 @@ dialog::backdrop { background: #0007 }
   <div class="scan" hidden><svg aria-label="Code to scan with your phone"></svg><p>Scan this with the phone’s camera, on the same Wi-Fi. Files you choose here can be saved there, and files chosen there land in your downloads.</p></div>
 </div></dialog>
 <dialog id="ask"><div class="sheet" tabindex="-1" autofocus>
-  <h2 id="who"></h2><p id="offer"></p>
+  <h2 id="who"></h2><p id="gift"></p>
   <label id="always"><input type="checkbox"> Always accept from this device</label>
   <div class="yesno"><button class="btn" data-yes="">Decline</button><button class="btn main" data-yes="1">Accept</button></div>
 </div></dialog>
@@ -602,7 +602,7 @@ function around() {
   const key = JSON.stringify([all]); if ($('#peers').dataset.key !== key) { $('#peers').dataset.key = key;
     $('#peers').replaceChildren(...all.map(p => { const b = el('button', { className: 'peer', onclick: () => give(p) }, svg(p.kind === 'mobile' ? 'mobile' : 'desktop'), el('span', {}, p.name, el('small', { textContent: (p.app || p.address) + (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(p.address) ? ' · Tailscale' : '') }))); return el('li', {}, b) })) }
   const a = near.ask; if (a && $('#ask').dataset.id != a.id) {
-    $('#ask').dataset.id = a.id; $('#who').textContent = T('{0} wants to send you', a.from); $('#offer').textContent = `${a.what}${a.count > 1 && !/^\d+ files$/.test(a.what) ? ', ' + T('Files: {0}', a.count) : ''}, ${size(a.size)}${a.pin ? '. ' + T('The other device should show {0}.', a.pin) : ''}`; $('#always').hidden = !a.sure; $('#always input').checked = false;
+    $('#ask').dataset.id = a.id; $('#who').textContent = T('{0} wants to send you', a.from); $('#gift').textContent = `${a.what}${a.count > 1 && !/^\d+ files$/.test(a.what) ? ', ' + T('Files: {0}', a.count) : ''}, ${size(a.size)}${a.pin ? '. ' + T('The other device should show {0}.', a.pin) : ''}`; $('#always').hidden = !a.sure; $('#always input').checked = false;
     if (!$('#ask').open) $('#ask').showModal();
   } else if (!a && $('#ask').open) $('#ask').close();
 }
