@@ -142,7 +142,9 @@ fn photos(url: &str, login: Option<&str>) -> Res<Option<Vec<Value>>> {
     let mut found = vec![];
     for e in all.as_array().into_iter().flatten() {
         if e[0] == -1 {
-            return fail(NETWORK, e[1]["message"].as_str().unwrap_or("").trim_matches('\'').to_string());
+            // Sometimes it only names the thing it missed. That tells nobody anything.
+            let m = e[1]["message"].as_str().unwrap_or("").trim_matches('\'');
+            return if m.contains(' ') { fail(NETWORK, m.to_string()) } else { Ok(Some(vec![])) };
         }
         let (at, m) = (e[1].as_str().unwrap_or(""), &e[2]);
         let ext = m["extension"].as_str().unwrap_or("").to_lowercase();
@@ -247,10 +249,11 @@ pub fn gallery(url: &str) -> bool {
 
 /// Everything there is to choose from at an address, for showing it: title, picture, sizes, photos.
 pub fn offer(url: &str, login: Option<&str>) -> Res<Value> {
+    let url = &around::real(url)[..];
     let login = login.filter(|b| BROWSERS.iter().any(|x| x.0 == *b));
     let film = || -> Res<Option<Value>> {
         if let Some(i) = remembered(url).filter(|_| login.is_none()) { return Ok(Some(i)) }
-        tools::prepare(&Ui::new("", false, true)).or_else(|f| if tools::ytdlp().is_some() { Ok(()) } else { Err(f) })?;
+        tools::prepare().or_else(|f| if tools::ytdlp().is_some() { Ok(()) } else { Err(f) })?;
         let found = look(url, &[], false, login)?;
         if let Some(v) = &found { remember(url, v) }
         Ok(found)

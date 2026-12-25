@@ -69,7 +69,7 @@ for k, v in fill.items():
     text = text.replace('{{' + k + '}}', v)
 assert '{{' not in text, text[text.index('{{'):][:40]
 (out / 'index.html').write_text(text)
-for a, b in (('ui/icon.svg', 'icon.svg'), ('ui/inter.woff2', 'inter.woff2'), ('docs/app.png', 'app.png'), ('docs/race.png', 'race.png'), ('install.sh', 'install'), ('install.ps1', 'install.ps1'), ('site/card.png', 'card.png'), ('docs/BENCHMARK.md', 'rules.txt'), ('bench/v1.json', 'results.json')):
+for a, b in (('ui/icon.svg', 'icon.svg'), ('ui/inter.woff2', 'inter.woff2'), ('docs/app.png', 'app.png'), ('docs/race.png', 'race.png'), ('docs/phone.png', 'phone.png'), ('install.sh', 'install'), ('install.ps1', 'install.ps1'), ('site/card.png', 'card.png'), ('docs/BENCHMARK.md', 'rules.txt'), ('bench/v1.json', 'results.json')):
     if (root / a).exists():
         shutil.copy(root / a, out / b)
 if '--soon' in sys.argv:  # 0.1.0 has no "setup": it is not in a menu yet

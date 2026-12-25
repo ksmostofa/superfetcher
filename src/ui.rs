@@ -87,7 +87,8 @@ impl Ui {
         };
         let every = Duration::from_millis(if self.mode == Mode::Json { 500 } else { 30_000 });
         match self.mode {
-            Mode::Quiet => {}
+            // Someone else may show it: see tools.rs.
+            Mode::Quiet => crate::tools::here(have),
             Mode::Terminal if self.drawn && self.logged.elapsed() < Duration::from_millis(100) => {}
             Mode::Terminal => {
                 self.logged = Instant::now();

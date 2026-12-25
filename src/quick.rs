@@ -508,33 +508,15 @@ impl Drop for Free<'_> {
 impl Me {
     /// Shows up in Android's share menu, and takes what comes from there.
     pub(super) fn quick(self: &Arc<Self>) -> Res<()> {
-        let l = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        let (port, me) = (l.local_addr()?.port(), self.clone());
-        l.set_nonblocking(true)?;
-        thread::spawn(move || {
-            while me.open.load(SeqCst) {
-                let Ok((c, from)) = l.accept() else { thread::sleep(Duration::from_millis(50)); continue };
-                let me = me.clone();
-                static LIVE: AtomicUsize = AtomicUsize::new(0);
-                if LIVE.fetch_add(1, SeqCst) >= 16 {
-                    LIVE.fetch_sub(1, SeqCst);
-                    continue;
-                }
-                thread::spawn(move || {
-                    let _ = c.set_nonblocking(false);
-                    let _ = me.quick_take(c, from);
-                    LIVE.fetch_sub(1, SeqCst);
-                });
-            }
-        });
-        self.clone().signs(Some(port))
+        self.quick.store(true, SeqCst);
+        self.clone().signs(Some(self.port))
     }
 
     fn busy(&self) -> bool {
         self.session.lock().unwrap().as_ref().is_some_and(|s| s.moved.elapsed() < PATIENCE)
     }
 
-    fn quick_take(&self, c: TcpStream, from: SocketAddr) -> Res<()> {
+    pub(super) fn quick_take(&self, c: TcpStream, from: SocketAddr) -> Res<()> {
         let (mut l, who) = answer(c)?;
         let pin = pin_of(&l.auth);
         l.papers(None)?;
@@ -876,16 +858,17 @@ fn found(b: &[u8], from: IpAddr) -> Vec<(String, SocketAddr, Info)> {
     says.into_iter().filter_map(|(name, i)| Some((name.clone(), (from, *ports.get(&name)?).into(), i))).collect()
 }
 
-fn ears() -> Option<UdpSocket> {
+fn ears() -> Option<(UdpSocket, Groups)> {
     let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).ok()?;
     let _ = s.set_reuse_address(true); // the system itself listens here as well
     #[cfg(all(unix, not(target_os = "solaris")))]
     let _ = s.set_reuse_port(true);
     s.bind(&SockAddr::from(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 5353))).ok()?;
-    addresses().iter().for_each(|a| drop(s.join_multicast_v4(DNS.ip(), a)));
+    let mut groups = Groups::new(*DNS.ip());
+    groups.join(&s);
     let s: UdpSocket = s.into();
     s.set_read_timeout(Some(Duration::from_millis(300))).ok()?;
-    Some(s)
+    Some((s, groups))
 }
 
 /// Says something on every network we are on.
@@ -906,7 +889,7 @@ fn question() -> Bytes {
 impl Me {
     /// Looks for others, and shows us if there is a door to knock on.
     pub(super) fn signs(self: Arc<Self>, port: Option<u16>) -> Res<()> {
-        let Some(s) = ears() else { return fail(NETWORK, "Another program does not share the network's list of devices") };
+        let Some((s, mut groups)) = ears() else { return fail(NETWORK, "Another program does not share the network's list of devices") };
         let id = letters()?;
         let name = url64(&[&[0x23], id.as_bytes(), &[0xFC, 0x9F, 0x5E, 0, 0]].concat());
         let txt = format!("n={}", url64(&info(&self.name)?));
@@ -914,6 +897,7 @@ impl Me {
         thread::spawn(move || {
             let (mut buf, mut times, mut next) = ([0; 9000], 0, Instant::now());
             while self.open.load(SeqCst) {
+                groups.join(&s);
                 if Instant::now() >= next {
                     if port.is_some() {
                         shout(&s, |a| sign.packet(0, a, 120));
@@ -949,7 +933,7 @@ impl Me {
 
     /// Waits for the phone that scans `code`.
     pub fn scanned(&self, code: &Code) -> Res<Peer> {
-        let Some(s) = ears() else { return fail(NETWORK, "Another program does not share the network's list of devices") };
+        let Some((s, _)) = ears() else { return fail(NETWORK, "Another program does not share the network's list of devices") };
         let (mut buf, mut next) = ([0; 9000], Instant::now());
         while !crate::fetch::STOP.load(SeqCst) {
             if Instant::now() >= next {
@@ -1016,6 +1000,24 @@ mod tests {
         assert!(a.quick_send(&to, &[Going::text("https://a.b/c ✓").ok().unwrap()], &t, None).is_ok());
         thread::sleep(Duration::from_millis(300));
         assert_eq!(*news.lock().unwrap(), ["Ann’s laptop 2 None true", "Ok(())", "Ann’s laptop 1 Some(\"https://a.b/c ✓\") false"]);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn one_door_for_both() {
+        let d = std::env::temp_dir().join(format!("sf-door-{}", std::process::id()));
+        fs::create_dir_all(d.join("in")).unwrap();
+        fs::write(d.join("a.txt"), b"through the same door").unwrap();
+        let to = d.join("in");
+        let b = Me::start("B", Box::new(move |_| Some(to.clone())), Box::new(|_| {})).ok().unwrap().with_quick_share(true);
+        let at: SocketAddr = (Ipv4Addr::LOCALHOST, b.port).into();
+        let a = Me::hidden("A").ok().unwrap();
+        assert_eq!(a.find(at).ok().unwrap().name, "B", "LocalSend's way");
+        let peer = Peer { name: "B".into(), model: MODEL.into(), kind: String::new(), print: String::new(), at, https: true, sure: false };
+        let r = a.quick_send(&peer, &gather(&[d.join("a.txt")]).ok().unwrap(), &Arc::new(Transfer::default()), None);
+        assert!(r.is_ok(), "{}", r.err().unwrap().msg);
+        assert_eq!(fs::read(d.join("in/a.txt")).unwrap(), b"through the same door");
+        b.close();
         fs::remove_dir_all(d).unwrap();
     }
 

@@ -46,7 +46,7 @@ superfetcher mcp                             # give an AI agent all of this
 - **Only what you want.** Pick files from a torrent, even while it runs. Choose a video's quality, its subtitles, or just the sound.
 - **Out of your way.** A queue you can reorder, a speed limit you can change at any time, downloads at night, and proxies.
 - **Your phone too.** On Android, share any link to the app. Or, on any phone, turn on *Use on your phone* on your computer, scan the code, and add links or save finished files over your own Wi-Fi.
-- **Sends to the next room.** Files, folders and text, to any device with Superfetcher or [LocalSend](https://localsend.org) open on the same network. It also speaks Quick Share, which Android has built in: this computer shows up in the phone's own share menu. (Checked against rquickshare, not yet with a real phone.) A phone with neither scans a code and uses its browser. Between two Superfetchers a broken transfer goes on where it stopped, even after a crash.
+- **Sends to the next room.** Files, folders and text, to any device with Superfetcher or [LocalSend](https://localsend.org) open on the same network. It also speaks Quick Share, which Android has built in: this computer shows up in the phone's own share menu. (Checked against rquickshare, not yet with a real phone.) With [Tailscale](https://tailscale.com) your own devices find each other from anywhere, not only on the same Wi-Fi. A phone with neither scans a code and uses its browser. Between two Superfetchers a broken transfer goes on where it stopped, even after a crash.
 - **Sends to anyone, with a link.** It opens in any browser, with nothing installed, while your app is open. The files go from your computer through [a small relay](link/) that keeps nothing and cannot read them: the key is in the part of the link that browsers never send. No account. Safari and private windows keep the whole file in memory first, so very large files are better in Chrome, Firefox or Superfetcher. The free relay we run has a daily limit for everybody together, and you can run your own.
 - **Every file of a page, and what comes next.** `--grab` takes all files a page links to. `follow` watches a podcast, a torrent feed, a channel or a page, and gets what is new.
 - **A whole website, for reading offline.** The app offers it for any page, or use `--site`. It saves every page below an address, with its pictures and styles, and the links between them lead to the saved copies. It respects what the site asks robots to leave alone.
@@ -74,7 +74,7 @@ superfetcher mcp                             # give an AI agent all of this
 
 Middle result of @ROUNDS@ rounds; bold is the best, or within 3% of it. These are simulated lines on a GitHub server. [The rules](docs/BENCHMARK.md) were written before the first run, and [every single result](bench/v1.json) is public.
 
-**Check it on your own network:** press the stopwatch in the app, or run `superfetcher race`. It races every downloader it finds on your computer, with the same real files, in random order. To repeat the table above, fork the project and press *Run workflow*.
+**Check it on your own network:** open Race in the app, or run `superfetcher race`. It races every downloader it finds on your computer, with the same real files, in random order. To repeat the table above, fork the project and press *Run workflow*.
 
 On a clean line no program can beat the line, so good downloaders are close to each other. Updates are where it differs:
 

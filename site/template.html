@@ -58,7 +58,7 @@ h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680 }
 /* Words in the middle, things to compare at the left. */
 .hero, .mid { text-align: center } .hero > p, .hero .get, .mid .lede, .hero .lede { margin-left: auto; margin-right: auto } .hero .tabs { justify-content: center } .hero .lanes { text-align: left } .hero .lanes b, .grid b { text-align: right } .box { text-align: left } .grid, .tiles { text-align: left } .mid > .small { text-align: center }
 @media (max-width: 800px) { .side, .yours { text-align: center } .side .lede, .yours .lede, .side .scene { margin-left: auto; margin-right: auto } } @media (max-width: 800px) { .tiles > :last-child { grid-column: 1 / -1 } .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)) } .yours { grid-template-columns: 1fr } .side { grid-template-columns: 1fr } .side .scene { max-width: 420px } }
-@media (max-width: 600px) { .tiles { gap: 28px 14px } .pic { height: 128px; padding: 10px } .pic.seg { flex-wrap: wrap } .seg b { padding: 5px 8px } .grid, .grid > div { gap: 3px } .grid > div { grid-template-columns: 88px repeat(10, 1fr) 40px; font-size: 14px } .grid i { height: 24px; border-radius: 3px } .lanes li { grid-template-columns: 92px 1fr 62px; gap: 10px; font-size: 15px } .ups li { grid-template-columns: 1fr 76px } .ups span { grid-row: auto; grid-column: 1/-1 } .frame { border-radius: 14px } }
+@media (max-width: 600px) { .tiles { gap: 28px 14px } .pic { height: 128px; padding: 10px } .pic.seg { flex-wrap: wrap } .chips b:nth-child(n+7) { display: none } .seg b { padding: 5px 8px } .grid, .grid > div { gap: 3px } .grid > div { grid-template-columns: 88px repeat(10, 1fr) 40px; font-size: 14px } .grid i { height: 24px; border-radius: 3px } .lanes li { grid-template-columns: 92px 1fr 62px; gap: 10px; font-size: 15px } .ups li { grid-template-columns: 1fr 76px } .ups span { grid-row: auto; grid-column: 1/-1 } .frame { border-radius: 14px } }
 @media (prefers-color-scheme: dark) { .leap path[fill=currentColor] { color: #0b0b0d; stroke: #fff; stroke-width: 5; paint-order: stroke } .scene .ink { stroke: #fff; stroke-width: 3.5; paint-order: stroke } .leap .disc { stroke: #fff; stroke-width: 0 } }
 .soon { max-width: 60ch; margin: 14px auto 0 }
 </style>
@@ -73,7 +73,7 @@ h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680 }
   <div class="way" data-for="linux"><div class="box"><code>curl -fsSL https://superfetcher.pages.dev/install | sh</code><button>Copy</button></div><p class="small">Paste it into a terminal. It adds the app to your menu. Or <a href="https://github.com/ksmostofa/superfetcher/releases/latest">take a package</a> for Debian, Ubuntu, Fedora, openSUSE, Arch or Alpine.</p></div>
   <div class="way" data-for="mac" hidden><div class="box"><code>curl -fsSL https://superfetcher.pages.dev/install | sh</code><button>Copy</button></div><p class="small">Paste it into a terminal. It adds the app to your menu.</p></div>
   <div class="way" data-for="windows" hidden><div class="box"><code>irm https://superfetcher.pages.dev/install.ps1 | iex</code><button>Copy</button></div><p class="small">Paste it into PowerShell. It adds the app to your Start menu.</p></div>
-  <div class="way" data-for="android" hidden><div class="box"><code>superfetcher-android.apk</code><a class="btn" href="https://github.com/ksmostofa/superfetcher/releases/latest/download/superfetcher-android.apk">Download</a></div><p class="small">Then share any link to it, from any browser. Files, videos, photos, torrents and updates.</p></div>
+  <div class="way" data-for="android" hidden><div class="box"><span>The app for Android</span><a class="btn" href="https://github.com/ksmostofa/superfetcher/releases/latest/download/superfetcher-android.apk">Download</a></div><p class="small">Then share any link to it, from any browser. Files, videos, photos, torrents and updates.</p></div>
   <div class="way" data-for="iphone" hidden><div class="box"><span>Turn on <b>Use on your phone</b> in the app on your computer, and scan the code.</span></div><p class="small">Add links and save files over your own Wi-Fi. There is no app in the App Store yet.</p></div>
   <div class="way" data-for="browser" hidden><div class="box"><span>Drag this to your bookmarks:</span><a class="btn" id="mark" href="javascript:location.href='superfetcher:'+location.href">Superfetch</a></div><p class="small">It sends the page you are on to the app, in Safari, Firefox and every other browser on a computer. Chrome, Edge, Brave and their relatives can have <a href="https://github.com/ksmostofa/superfetcher#the-browser-button">the full button</a>.</p></div></div>
   {{leap}}
@@ -90,12 +90,12 @@ h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680 }
   <h2>When things go wrong</h2>
   <p class="lede">Ten everyday troubles, from a dying battery to a damaged file. Filled: you end up with the right file. Empty: it gave up. Crossed: a wrong file, called a success.</p>
   <div class="grid" role="table" aria-label="Which downloader ends up with the right file">{{troubles}}</div>
-  <p class="small" id="trouble" aria-live="polite">Point at a square to see what happened.</p>
+  <p class="small" id="trouble" aria-live="polite">Point at a square, or tap it, to see what happened.</p>
 </section>
 
 <section class="yours">
   <div><h2>Don’t trust us. Race them.</h2>
-  <p class="lede">Press the stopwatch in the app. It races every downloader on your computer, on your own network, and you watch it live. Same files, random order, and only the right file counts.</p>
+  <p class="lede">Open Race in the app. It races every downloader on your computer, on your own network, and you watch it live. Same files, random order, and only the right file counts.</p>
   <div class="box"><code>superfetcher race</code><button>Copy</button></div></div>
   <img src="race.png" width="900" height="760" alt="A race between downloaders in the app" loading="lazy">
 </section>
@@ -112,11 +112,11 @@ h3 { font-size: 18px; letter-spacing: -.02em; font-weight: 680 }
 <section class="mid">
   <h2>Paste a link. That’s it.</h2>
   <p class="lede">The rest is there when you need it, and out of the way when you don’t.</p>
-  <img class="shot" src="app.png" width="1280" height="900" alt="Superfetcher showing a list of downloads" loading="lazy">
+  <picture><source media="(max-width: 560px)" srcset="phone.png" width="824" height="1500"><img class="shot" src="app.png" width="1280" height="900" alt="Superfetcher showing a list of downloads" loading="lazy"></picture>
   <div class="tiles">
     <div><div class="pic chips"><b>Files</b><b>Videos</b><b>Music</b><b>Playlists</b><b>Torrents</b><b>FTP</b><b>Metalink</b><b>photo[01-20].jpg</b></div><h3>Any link</h3><p>One box takes them all.</p></div>
     <div><div class="pic"><div class="bar"><i></i></div><div class="bar on"><i></i></div></div><h3>Never starts over</h3><p>Lost Wi-Fi, a crash, an expired link: it carries on.</p></div>
-    <div><div class="pic chips"><b>Pixel 10</b><b>Living room</b><b>Anna’s Mac</b></div><h3>Sends to the next room</h3><p>To any device with Superfetcher or LocalSend. Speaks Android’s Quick Share too.</p></div>
+    <div><div class="pic chips"><b>Pixel 10</b><b>Living room</b><b>Anna’s Mac</b></div><h3>Sends to the next room</h3><p>To any device with Superfetcher or LocalSend, or your own through Tailscale. Speaks Android’s Quick Share too.</p></div>
     <div><div class="pic list"><label><i class="on"></i>Algebra.pdf</label><label><i></i>Biology.pdf</label><label><i class="on"></i>Chemistry.pdf</label></div><h3>Only the files you want</h3><p>Pick from a torrent, even while it runs.</p></div>
     <div><div class="pic seg"><b>4K</b><b class="on">1080p</b><b>720p</b><b>Sound</b><b>Photos</b></div><h3>Videos and photos</h3><p>YouTube, X, Instagram, TikTok and thousands more. Pick a size, or just the sound.</p></div>
     <div><div class="pic"><div class="tab"><u></u><u></u><u></u><em>{{logo}}</em></div></div><h3>In every browser</h3><p>A button, a bookmark, or let it take over big downloads.</p></div>

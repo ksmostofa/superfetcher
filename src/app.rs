@@ -422,7 +422,7 @@ fn follow(q: &Shared, id: u64, out: impl Read) {
         let Some(i) = g.item(id) else { continue };
         let kind = v["event"].as_str().unwrap_or("").to_string();
         for k in ["name", "done", "total", "bytes_per_second", "seconds_left", "connections", "network_bytes", "reused_bytes",
-            "seconds", "path", "size", "sha256", "verified_against", "note", "files", "folder", "page", "stage", "gave"] {
+            "seconds", "path", "size", "sha256", "verified_against", "note", "files", "folder", "page", "stage", "ready", "gave"] {
             if !v[k].is_null() {
                 i[k] = v[k].clone();
             }
@@ -662,7 +662,7 @@ fn serve(q: &Shared, c: TcpStream, hosts: &[String], token: &str, phone: bool) -
             if phone {
                 settings.as_object_mut().map(|o| (o.remove("aria2"), o.remove("known"), o.remove("rules")));
             }
-            let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": settings, "asleep": g.asleep(), "nearby": near, "version": env!("CARGO_PKG_VERSION")});
+            let v = json!({"items": shown, "phone": phone, "door": door, "qr": door.as_deref().map(qr), "settings": settings, "asleep": g.asleep(), "nearby": near, "ready": crate::tools::getting(), "version": env!("CARGO_PKG_VERSION")});
             drop(g);
             send("200 OK", "application/json", &v.to_string())
         }

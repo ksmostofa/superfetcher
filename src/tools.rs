@@ -3,7 +3,7 @@
 //! Python: that one comes from python.org, and our own program runs it.
 use crate::{Opts, net::Net, ui::Ui, util::*};
 use serde_json::json;
-use std::{fs, path::{Path, PathBuf}, process::{Command, Stdio}, sync::Arc, time::Duration};
+use std::{fs, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering::SeqCst}}, thread, time::Duration};
 
 const YTDLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
 /// (kind of processor, checksum) of python-3.14.11-*-linux-android.tar.gz
@@ -30,6 +30,47 @@ const WHEELS: [(&str, &str); 5] = [
     ("6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl", "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"),
     ("d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl", "96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132"),
 ];
+
+/// Say how far getting ready is, one JSON line at a time: for downloads that the app started.
+pub static TELL: AtomicBool = AtomicBool::new(false);
+static BUSY: AtomicU64 = AtomicU64::new(0);
+/// Bytes of the files that are here, and of the one that is coming.
+static GOT: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+pub const READY: &str = "Getting ready for videos, just this once";
+
+/// The file that is coming has this much.
+pub fn here(n: u64) {
+    if BUSY.load(SeqCst) > 0 { GOT[1].store(n, SeqCst) }
+}
+
+/// What this program itself has fetched while getting ready. None: it is not doing that.
+pub fn getting() -> Option<u64> {
+    (BUSY.load(SeqCst) > 0).then(|| GOT[0].load(SeqCst) + GOT[1].load(SeqCst))
+}
+
+/// As long as it lives, people hear that something is being prepared.
+struct Busy;
+impl Busy {
+    fn new() -> Self {
+        if BUSY.fetch_add(1, SeqCst) == 0 {
+            GOT.iter().for_each(|g| g.store(0, SeqCst));
+            if TELL.load(SeqCst) {
+                thread::spawn(|| while let Some(n) = getting() {
+                    Ui::new("", true, false).event(json!({"event": "stage", "stage": READY, "ready": n}));
+                    thread::sleep(Duration::from_millis(500));
+                });
+            }
+        }
+        Busy
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        if BUSY.fetch_sub(1, SeqCst) == 1 && TELL.load(SeqCst) {
+            Ui::new("", true, false).event(json!({"event": "stage", "stage": ""}));
+        }
+    }
+}
 
 fn own() -> Option<PathBuf> {
     Some(crate::index::data_dir()?.join("bin"))
@@ -90,6 +131,7 @@ pub fn prepare_gallery() -> Res<()> {
     if gallery().is_some() && !old {
         return Ok(());
     }
+    let _busy = Busy::new();
     fs::create_dir_all(own.join("wheels"))?;
     let lock = fs::File::create(own.join(".lock"))?;
     let _ = lock.lock();
@@ -135,7 +177,7 @@ pub fn ffmpeg() -> bool {
 }
 
 /// Makes sure that videos work here, and says so if that takes a moment.
-pub fn prepare(ui: &Ui) -> Res<()> {
+pub fn prepare() -> Res<()> {
     let Some(own) = own() else { return fail(DISK, "No home folder to keep yt-dlp in") };
     let phone = cfg!(target_os = "android");
     let mine = own.join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
@@ -144,6 +186,7 @@ pub fn prepare(ui: &Ui) -> Res<()> {
     if ytdlp().is_some() && !old {
         return Ok(());
     }
+    let _busy = Busy::new();
     fs::create_dir_all(&own)?;
     // Two downloads may both want it.
     let lock = fs::File::create(own.join(".lock"))?;
@@ -151,12 +194,10 @@ pub fn prepare(ui: &Ui) -> Res<()> {
     let base = own.join("python");
     if phone && !base.join("ready").is_file() {
         let Some((cpu, sum)) = PYTHON.iter().find(|p| p.0 == std::env::consts::ARCH) else { return fail(USAGE, "Videos need a phone with a 64-bit processor") };
-        ui.event(json!({"event": "stage", "stage": "Getting ready for videos, just this once"}));
         python(&own, &base, cpu, sum)?;
     }
     let old = fs::metadata(&mine).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > Duration::from_secs(5 * 86400)));
     if !mine.is_file() && (phone || ytdlp().is_none()) || old {
-        ui.event(json!({"event": "stage", "stage": "Getting ready for videos, just this once"}));
         let name = match (std::env::consts::OS, std::env::consts::ARCH) {
             ("android", _) => "yt-dlp",
             ("windows", "aarch64") => "yt-dlp_arm64.exe",
@@ -181,14 +222,16 @@ pub fn prepare(ui: &Ui) -> Res<()> {
             Err(f) => return Err(f),
         }
     }
-    ui.event(json!({"event": "stage", "stage": ""}));
     Ok(())
 }
 
 fn fetch(url: &str, to: &Path, sum: Option<&str>) -> Res<()> {
     let _ = fs::remove_file(to);
     let o = Opts { out: Some(to.into()), sha256: sum.map(String::from), raw: true, quiet: true, ..Default::default() };
-    crate::get(&Arc::new(Net::new(vec![], &[])), url, &o)
+    let r = crate::get(&Arc::new(Net::new(vec![], &[])), url, &o);
+    GOT[1].store(0, SeqCst);
+    GOT[0].fetch_add(fs::metadata(to).map_or(0, |m| m.len()), SeqCst);
+    r
 }
 
 fn python(own: &Path, base: &Path, cpu: &str, sum: &str) -> Res<()> {

@@ -1,6 +1,6 @@
 # Who does what
 
-Superfetcher next to the programs people use for downloading and sending. From their own pages, manuals and releases, and from our tests, on 23 December 2026. **?** means we did not find it, not that it is missing. Something wrong? [Tell us](https://github.com/ksmostofa/superfetcher/issues) and we fix it.
+Superfetcher next to the programs people use for downloading and sending. From their own pages, manuals and releases, and from our tests, on 25 December 2026. **?** means we did not find it, not that it is missing. Something wrong? [Tell us](https://github.com/ksmostofa/superfetcher/issues) and we fix it.
 
 Speed is on [another page](../README.md#speed), measured.
 
@@ -48,6 +48,7 @@ Speed is on [another page](../README.md#speed), measured.
 | Sends to LocalSend | yes | yes | no | no |
 | Sends to Android's own Quick Share | yes, tested with another program that speaks it, not yet with a phone | no | no | yes |
 | To a device with nothing installed, on the same Wi-Fi | yes, scan a code | yes, a link | ? | from a phone, with a code |
+| Finds your own devices through Tailscale, away from home | yes | no, you type the address | ? | no |
 | Goes on where it stopped, even after a crash | between two Superfetchers | no | yes | ? |
 | 1 GB between two programs on one computer | 0.5 s | 3.7 s | not measured | not measured |
 | 1000 small files over Wi-Fi | 1.1 s | over 11 s | not measured | not measured |

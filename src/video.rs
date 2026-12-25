@@ -19,6 +19,7 @@ pub fn known(url: &str) -> bool {
 /// Something a player can open right away, for watching while the best version is on its way:
 /// picture and sound in one file, and what to send along when asking for it.
 pub fn simple(url: &str, audio: bool) -> Option<(String, Vec<(String, String)>)> {
+    let url = &crate::around::real(url)[..];
     let info = site::remembered(url).or_else(|| site::look(url, &[], true, site::login().as_deref()).ok()?)?;
     match site::choose(&info, audio, 0, false, false) {
         site::Way::File(f) => {
@@ -31,10 +32,12 @@ pub fn simple(url: &str, audio: bool) -> Option<(String, Vec<(String, String)>)>
 
 /// Ok(false): not a video page after all, so treat it as a plain file.
 pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
+    let url = &crate::around::real(url)[..];
+    tools::TELL.store(o.json, std::sync::atomic::Ordering::SeqCst);
     // Get it if this is surely about a video. For any other page it is not worth the wait.
     let photos = !o.audio && !stream && site::gallery(url);
     if known(url) || photos || o.audio || stream || tools::ytdlp().is_some() {
-        tools::prepare(&Ui::new("", o.json, o.quiet)).or_else(|f| if tools::ytdlp().is_some() { Ok(()) } else { Err(f) })?;
+        tools::prepare().or_else(|f| if tools::ytdlp().is_some() { Ok(()) } else { Err(f) })?;
     }
     let Some(tool) = tools::ytdlp() else {
         if known(url) || o.audio || stream {
@@ -46,6 +49,9 @@ pub fn get(url: &str, o: &Opts, dir: &Path, stream: bool) -> Res<bool> {
     let mut known = None;
     if !o.subs || !tools::ffmpeg() {
         let mut kept = site::remembered(url).filter(|_| !o.fresh);
+        if photos || self::known(url) {
+            Ui::new("", o.json, o.quiet).event(serde_json::json!({"event": "stage", "stage": "Looking…"}));
+        }
         for _ in 0..3 {
             let info = match kept.take() {
                 Some(i) => i,

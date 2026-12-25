@@ -23,6 +23,38 @@ fn steps(url: &str) -> Vec<&str> {
     rest.split('/').skip(1).filter(|s| !s.is_empty()).collect()
 }
 
+/// What apps and short links hand out, facebook.com/share/r/abc or fb.watch/abc, only says where the post is.
+pub fn real(url: &str) -> String {
+    let points = (at(url, "facebook.com") || at(url, "instagram.com")) && steps(url).first() == Some(&"share") || ["fb.watch", "fb.me", "t.co", "lnkd.in"].iter().any(|h| at(url, h));
+    if !points { return url.into() }
+    // Looking and downloading want the same answer, and one question is enough.
+    static KNOWN: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+    if let Some(k) = KNOWN.lock().ok().and_then(|k| k.iter().find(|k| k.0 == url).map(|k| k.1.clone())) { return k }
+    // Facebook shows the way only to what looks like someone who tapped the link.
+    let net = Net::new(vec![("Sec-Fetch-Mode".into(), "navigate".into())], &[url.into(), "https://www.facebook.com/".into(), "https://www.instagram.com/".into()]);
+    const TAPS: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+    let Some((to, _)) = net.small(url, Some(TAPS), 4 << 20, Duration::from_secs(20)).filter(|x| x.0 != url) else { return url.into() };
+    let to = place(&to);
+    if let Ok(mut k) = KNOWN.lock() {
+        k.push((url.into(), to.clone()));
+        if k.len() > 50 { k.remove(0); }
+    }
+    to
+}
+
+/// The address without the notes on who shared it. A page that asks to log in says where it would have gone on.
+fn place(to: &str) -> String {
+    let (path, query) = to.split_once('?').unwrap_or((to, ""));
+    let all = || query.split('#').next().unwrap_or("").split('&').filter(|p| !p.is_empty());
+    if (path.trim_end_matches('/').ends_with("/login") || path.contains("/login.php") || path.contains("/accounts/login"))
+        && let Some(next) = all().find_map(|p| p.strip_prefix("next=")).map(percent_decode_plus)
+    {
+        return if next.starts_with("http") { place(&next) } else { join(to, &next) };
+    }
+    let kept: Vec<&str> = all().filter(|p| !["rdid", "share_url", "fs", "mibextid", "igsh", "_rdr", "_rdc"].contains(&p.split('=').next().unwrap_or(""))).collect();
+    if kept.is_empty() { path.into() } else { format!("{path}?{}", kept.join("&")) }
+}
+
 /// YouTube's player for other pages, for when it takes this line for a robot.
 pub fn tube(url: &str, said: &str) -> &'static [&'static str] {
     let robot = (at(url, "youtube.com") || at(url, "youtu.be")) && said.contains("not a bot");
@@ -260,6 +292,15 @@ fn reads_posts() {
     assert_eq!(at("<video class=v controls><source src=\"e.webm\"></video>").unwrap(), "https://a.b/c/e.webm");
     assert!(at("<video autoplay muted src=\"back.mp4\"></video><a href=\"x.mp4\">x</a><meta name=\"é\">").is_none());
     assert!(tube("https://youtu.be/x", "Sign in to confirm you’re not a bot").len() == 2 && tube("https://youtu.be/x", "Private video").is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn finds_the_real_place() {
+    assert_eq!(place("https://www.facebook.com/reel/144/?fs=e&rdid=T&share_url=https%3A%2F%2Fwww.facebook.com%2Fshare%2Fr%2F1E%2F"), "https://www.facebook.com/reel/144/");
+    assert_eq!(place("https://www.facebook.com/watch/?v=12&rdid=T"), "https://www.facebook.com/watch/?v=12");
+    assert_eq!(place("https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Fann%2Fposts%2F1%2F%3Frdid%3DT"), "https://www.facebook.com/ann/posts/1/");
+    assert_eq!(real("https://www.facebook.com/reel/144/"), "https://www.facebook.com/reel/144/");
 }
 
 #[cfg(test)]

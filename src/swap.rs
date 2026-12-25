@@ -39,7 +39,7 @@ pub fn view(g: &mut Queue) -> Value {
         n.called = Instant::now();
         n.me.call();
     }
-    json!({"on": true, "name": name, "peers": n.me.peers().iter().map(crate::share::show).collect::<Vec<_>>(), "ask": n.ask.as_ref().map(|a| &a.1)})
+    json!({"on": true, "name": name, "peers": n.me.peers().iter().map(crate::share::show).collect::<Vec<_>>(), "ask": n.ask.as_ref().map(|a| &a.1), "vpn": vpn()})
 }
 
 pub fn turn(q: &Shared, on: bool) -> Res<()> {

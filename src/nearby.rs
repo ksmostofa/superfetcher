@@ -132,6 +132,8 @@ pub struct Me {
     session: Mutex<Option<Session>>,
     /// Somebody is being asked right now.
     asking: AtomicBool,
+    /// Quick Share may knock as well
+    quick: AtomicBool,
     open: AtomicBool,
     ask: Box<Ask>,
     tell: Box<Tell>,
@@ -189,6 +191,86 @@ pub fn addresses() -> Vec<Ipv4Addr> {
     }).collect()
 }
 
+/// Where devices were seen, the newest first.
+fn met_before() -> Vec<SocketAddr> {
+    let Some(f) = crate::index::data_dir().map(|d| d.join("met.json")) else { return vec![] };
+    fs::read(f).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default().iter().filter_map(|a| a.parse().ok()).collect()
+}
+
+fn keep_in_mind(at: SocketAddr) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock();
+    let mut all = met_before();
+    if at.ip().is_loopback() || all.first() == Some(&at) {
+        return;
+    }
+    all.retain(|a| *a != at);
+    all.insert(0, at);
+    all.truncate(12);
+    if let Some(d) = crate::index::data_dir() {
+        let _ = fs::write(d.join("met.json"), json!(all.iter().map(|a| a.to_string()).collect::<Vec<_>>()).to_string());
+    }
+}
+
+/// Tailscale's own addresses: 100.64.0.0/10.
+fn tail(a: Ipv4Addr) -> bool {
+    a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64
+}
+
+/// The other devices in this person's Tailscale that are on now. Android keeps that to itself, so there the others knock.
+fn tailnet() -> Vec<Ipv4Addr> {
+    if cfg!(target_os = "android") || !addresses().into_iter().any(tail) {
+        return vec![];
+    }
+    let mac = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+    let mut c = std::process::Command::new(if cfg!(target_os = "macos") && Path::new(mac).exists() { mac } else { "tailscale" });
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // no black window
+    let Ok(o) = c.args(["status", "--json"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() else { return vec![] };
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+    own_devices(&v)
+}
+
+/// Only the person's own: a company's network may hold thousands of others.
+fn own_devices(v: &Value) -> Vec<Ipv4Addr> {
+    v["Peer"].as_object().into_iter().flatten().filter(|(_, p)| p["Online"] == true && p["UserID"] == v["Self"]["UserID"])
+        .filter_map(|(_, p)| p["TailscaleIPs"].as_array()?.iter().find_map(|a| a.as_str()?.parse().ok())).take(20).collect()
+}
+
+/// Is a VPN on? It may keep devices on the same Wi-Fi from seeing each other.
+pub fn vpn() -> bool {
+    use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
+    NetworkInterface::show().unwrap_or_default().iter().any(|i| ["tun", "wg", "ppp", "ipsec", "tailscale", "nordlynx", "proton"].iter().any(|n| i.name.starts_with(n)) && i.addr.iter().any(|a| matches!(a, Addr::V4(a) if !tail(a.ip))))
+}
+
+/// Calls to everyone are heard only on networks we have joined, and a phone or laptop moves between networks.
+struct Groups {
+    at: Ipv4Addr,
+    joined: Vec<Ipv4Addr>,
+    looked: Option<Instant>,
+}
+
+impl Groups {
+    fn new(at: Ipv4Addr) -> Self {
+        Groups { at, joined: vec![], looked: None }
+    }
+    /// Joins what is new. Cheap to call often.
+    fn join<'a>(&mut self, s: impl Into<socket2::SockRef<'a>>) {
+        if self.looked.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        self.looked = Some(Instant::now());
+        let (s, now) = (s.into(), addresses());
+        // A network that comes back has to be joined again.
+        self.joined.retain(|a| now.contains(a));
+        for a in now {
+            if !self.joined.contains(&a) && s.join_multicast_v4(&self.at, &a).is_ok() {
+                self.joined.push(a);
+            }
+        }
+    }
+}
+
 impl Me {
     /// Becomes visible, listens, and calls out to the others.
     pub fn start(name: &str, ask: Box<Ask>, tell: Box<Tell>) -> Res<Arc<Me>> {
@@ -200,7 +282,7 @@ impl Me {
         let l = TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)).or_else(|_| TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)))?;
         let me = Arc::new(Me {
             name: name.into(), port: l.local_addr()?.port(), print, tls: Arc::new(tls), peers: Mutex::default(), session: Mutex::default(),
-            asking: AtomicBool::new(false), open: AtomicBool::new(true), ask, tell,
+            asking: AtomicBool::new(false), quick: AtomicBool::new(false), open: AtomicBool::new(true), ask, tell,
         });
         let m = me.clone();
         thread::spawn(move || {
@@ -216,7 +298,7 @@ impl Me {
                 }
                 let m = m.clone();
                 thread::spawn(move || {
-                    m.serve(c);
+                    m.door(c);
                     LIVE.fetch_sub(1, SeqCst);
                 });
             }
@@ -239,7 +321,7 @@ impl Me {
         let tls = ServerConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().map_err(oops)?
             .with_no_client_auth().with_single_cert(vec![cert], key.into()).map_err(oops)?;
         Ok(Arc::new(Me { name: name.into(), port: PORT, print, tls: Arc::new(tls), peers: Mutex::default(), session: Mutex::default(),
-            asking: AtomicBool::new(false), open: AtomicBool::new(false), ask: Box::new(|_| None), tell: Box::new(|_| {}) }))
+            asking: AtomicBool::new(false), quick: AtomicBool::new(false), open: AtomicBool::new(false), ask: Box::new(|_| None), tell: Box::new(|_| {}) }))
     }
 
     /// Somebody the running app has met.
@@ -283,6 +365,8 @@ impl Me {
             old.1 = Instant::now();
         } else if all.len() < 200 {
             all.push((p.clone(), Instant::now()));
+            drop(all);
+            keep_in_mind(p.at);
         }
         Some(p)
     }
@@ -296,15 +380,15 @@ impl Me {
         if s.bind(&SockAddr::from(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, PORT))).is_err() {
             return; // the search by address still finds everyone
         }
-        for a in addresses() {
-            let _ = s.join_multicast_v4(&GROUP, &a);
-        }
+        let mut groups = Groups::new(GROUP);
+        groups.join(&s);
         let s: UdpSocket = s.into();
         let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
         let me = self.clone();
         thread::spawn(move || {
             let mut buf = [0; 4096];
             while me.open.load(SeqCst) {
+                groups.join(socket2::SockRef::from(&s));
                 let Ok((n, from)) = s.recv_from(&mut buf) else { continue };
                 let Ok(v) = serde_json::from_slice::<Value>(&buf[..n]) else { continue };
                 if let Some(p) = me.met(&v, from.ip())
@@ -336,15 +420,32 @@ impl Me {
     pub fn call(self: &Arc<Self>) {
         let me = self.clone();
         thread::spawn(move || {
+            let known = me.clone();
+            thread::spawn(move || known.knock());
             for wait in [0, 100, 500] {
                 thread::sleep(Duration::from_millis(wait));
                 me.shout(true);
             }
             thread::sleep(Duration::from_millis(500));
-            if me.peers().is_empty() {
+            if me.peers().iter().all(|p| p.model == quick::MODEL) {
                 me.search();
             }
         });
+    }
+
+    /// Devices that calling out on the Wi-Fi does not reach: those we met before, and the person's own in
+    /// Tailscale. Each one that answers learns of us too, so it is enough if one side can do this.
+    fn knock(self: &Arc<Self>) {
+        let here: Vec<IpAddr> = self.peers().iter().filter(|p| p.model != quick::MODEL).map(|p| p.at.ip()).collect();
+        let mut all = met_before();
+        all.extend(tailnet().into_iter().map(|ip| SocketAddr::from((ip, PORT))));
+        all.sort();
+        all.dedup();
+        for at in all.into_iter().filter(|a| !here.contains(&a.ip()) && !addresses().iter().any(|m| a.ip() == *m)).take(40) {
+            let me = self.clone();
+            // The way there may lead around half the world.
+            thread::spawn(move || drop(me.find_in(at, Duration::from_secs(5))));
+        }
     }
 
     fn search(self: &Arc<Self>) {
@@ -368,10 +469,14 @@ impl Me {
 
     /// The device at this address.
     pub fn find(&self, at: SocketAddr) -> Res<Peer> {
+        self.find_in(at, Duration::from_millis(700))
+    }
+
+    fn find_in(&self, at: SocketAddr, patience: Duration) -> Res<Peer> {
         let mut last = Fail { code: NETWORK, msg: format!("Nobody answers at {}", at.ip()) };
         for https in [true, false] {
             let p = Peer { name: String::new(), model: String::new(), kind: String::new(), print: String::new(), at, https, sure: false };
-            match talk(&p, "register", &self.card(), Duration::from_millis(700)) {
+            match talk(&p, "register", &self.card(), patience) {
                 Ok((200, mut v, print)) => {
                     v["port"] = at.port().into();
                     v["protocol"] = if https { "https" } else { "http" }.into();
@@ -388,6 +493,18 @@ impl Me {
             }
         }
         Err(last)
+    }
+
+    /// One door for LocalSend and Quick Share, because a firewall often leaves only this one open.
+    /// Quick Share begins with a length, whose first byte is always 0. Nothing in LocalSend's way does.
+    fn door(&self, c: TcpStream) -> Option<()> {
+        let _ = c.set_read_timeout(Some(Duration::from_secs(20)));
+        let mut first = [0];
+        if self.quick.load(SeqCst) && c.peek(&mut first).ok()? == 1 && first[0] == 0 {
+            let from = c.peer_addr().ok()?;
+            return self.quick_take(c, from).ok();
+        }
+        self.serve(c)
     }
 
     fn serve(&self, c: TcpStream) -> Option<()> {
@@ -1129,6 +1246,13 @@ fn get(p: &Peer, what: &str) -> Res<(u16, Value, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_my_own_devices() {
+        let v = json!({"Self": {"UserID": 1}, "Peer": {"a": {"UserID": 1, "Online": true, "TailscaleIPs": ["fd7a::1", "100.108.2.3"]}, "b": {"UserID": 2, "Online": true, "TailscaleIPs": ["100.1.1.1"]}, "c": {"UserID": 1, "Online": false, "TailscaleIPs": ["100.1.1.2"]}}});
+        assert_eq!(own_devices(&v), [Ipv4Addr::new(100, 108, 2, 3)]);
+        assert!(own_devices(&Value::Null).is_empty() && tail(Ipv4Addr::new(100, 108, 2, 3)) && !tail(Ipv4Addr::new(100, 1, 1, 1)));
+    }
 
     #[test]
     fn names_stay_inside() {

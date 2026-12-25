@@ -136,6 +136,9 @@ impl Net {
         for _ in 0..6 {
             let mut q = self.agent.get(&url);
             if let Some(a) = agent { q = q.header("User-Agent", a) }
+            if self.hosts.iter().any(|h| h == host(&url)) {
+                for (k, v) in &self.headers { q = q.header(k, v) }
+            }
             let mut r = q.config().timeout_global(Some(wait.checked_sub(begun.elapsed())?)).build().call().ok()?;
             if let Some(to) = header(&r, "location").filter(|_| r.status().is_redirection()) {
                 let next = join(&url, to);
